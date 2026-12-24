@@ -1272,6 +1272,83 @@ _BROKEN_SINGLE_OPTIONS = {
 }
 
 
+_DANGLING_OPTION_ENDINGS = {
+    "cũng", "và", "hoặc", "của", "thì", "mà", "với", "từ", "để", "khi", "nếu", "nhưng", "bởi", "rằng",
+}
+
+_SECTION_LABEL_OPTION_RE = re.compile(
+    r"^(?:vấn\s*đề|chương|bài|mục|phần|dạng|chuyên\s*đề|tiết|trang|nguồn)\s*(?:[ivxlcdm]{1,6}|\d{1,3})\b\.?$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _normalize_sympy_expr_str(raw: str) -> str:
+    s = (raw or "").strip()
+    for sup, rep in (("²", "**2"), ("³", "**3"), ("⁴", "**4"), ("⁵", "**5")):
+        s = s.replace(sup, rep)
+    s = s.replace("^", "**").replace("×", "*").replace("·", "*").replace("−", "-").replace("–", "-")
+    return s
+
+
+def _verify_algebraic_quiz_options(
+    prompt_str: str,
+    options: List[str],
+    ans_idx: int,
+) -> Optional[int]:
+    """
+    Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (nếu parse được):
+    - Nếu đúng 1 phương án tương đương đại số với biểu thức trong đề -> trả về index đó.
+    - Nếu parse được biểu thức đề và >= 2 phương án nhưng KHÔNG có phương án nào đúng -> trả None để loại bỏ câu sai toán.
+    - Nếu không phải câu rút gọn đại số hoặc không parse được -> giữ nguyên ans_idx.
+    """
+    p_low = (prompt_str or "").lower()
+    if not any(k in p_low for k in ("rút gọn", "khai triển", "kết quả", "biểu thức", "hằng đẳng thức", "bằng")):
+        return ans_idx
+    # Tìm biểu thức tích/lũy thừa dạng (a + b)(a - b) hoặc (x + 2y + 3z)(x - 2y + 3z) hoặc (a + b)²
+    expr_m = re.search(
+        r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d|\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\))+)",
+        prompt_str,
+    )
+    if not expr_m:
+        return ans_idx
+    raw_expr = expr_m.group(1).strip()
+    try:
+        from sympy import expand, simplify
+        from sympy.parsing.sympy_parser import (
+            implicit_multiplication_application,
+            parse_expr,
+            standard_transformations,
+        )
+
+        transforms = standard_transformations + (implicit_multiplication_application,)
+        target_expr = expand(parse_expr(_normalize_sympy_expr_str(raw_expr), transformations=transforms))
+    except Exception:
+        return ans_idx
+
+    parsed_count = 0
+    matched_idxs: List[int] = []
+    for idx, opt in enumerate(options):
+        opt_norm = _normalize_sympy_expr_str(opt)
+        if not opt_norm or len(opt_norm) > 90 or re.search(r"[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]", opt_norm.lower()):
+            continue
+        try:
+            opt_expr = expand(parse_expr(opt_norm, transformations=transforms))
+            parsed_count += 1
+            if simplify(opt_expr - target_expr) == 0:
+                matched_idxs.append(idx)
+        except Exception:
+            continue
+
+    if parsed_count < 2:
+        return ans_idx
+    if len(matched_idxs) == 1:
+        return matched_idxs[0]
+    if len(matched_idxs) == 0 or len(matched_idxs) > 1:
+        # Không có đáp án nào đúng hoặc có >= 2 đáp án tương đương nhau -> loại câu lỗi toán
+        return None
+    return ans_idx
+
+
 def _is_clean_quiz_question(prompt: str, options: List[str]) -> bool:
     """Cổng kiểm định chất lượng tổng quát cho mọi câu hỏi Quiz (dù từ LLM hay fallback, áp dụng cho mọi loại tài liệu)."""
     p = (prompt or "").strip()
@@ -1298,6 +1375,13 @@ def _is_clean_quiz_question(prompt: str, options: List[str]) -> bool:
         if _STUDY_BOILERPLATE_LINE_RE.search(o) or re.search(r"(?i)\[(?:trang|page)\s+\d+\]", o):
             return False
         if re.search(r"(?i)^không\s+đề\s+cập\s+trong\s+đoạn\s+này", o):
+            return False
+        # Chặn phương án chỉ là tên đề mục ('VẤN ĐỀ 1', 'CHƯƠNG 2', 'BÀI 3')
+        if _SECTION_LABEL_OPTION_RE.match(o):
+            return False
+        # Chặn phương án bị cắt cụt kết thúc bằng từ nối/phó từ ('Số 0 cũng', 'Giá trị của')
+        opt_words = re.findall(r"[A-Za-zÀ-ỹ0-9]+", o.lower())
+        if len(opt_words) >= 2 and opt_words[-1] in _DANGLING_OPTION_ENDINGS:
             return False
         seen_opts.add(o.lower())
     return True
@@ -1467,6 +1551,32 @@ def _extract_and_normalize_llm_questions(
                 ]
                 if len(exp_hits) == 1:
                     ans_idx = exp_hits[0]
+
+            # Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (loại bỏ câu sai cả 4 phương án hoặc trùng nghiệm)
+            verified_math_idx = _verify_algebraic_quiz_options(prompt_str, options, ans_idx)
+            if verified_math_idx is None:
+                continue
+            ans_idx = verified_math_idx
+
+            # Chặn câu hỏi tautology (đáp án đúng lặp lại nguyên văn biểu thức công thức đang hỏi trong đề)
+            ans_clean = options[ans_idx].strip()
+            if (
+                len(ans_clean) >= 8
+                and any(ch in ans_clean for ch in "()+-*/^²³⁴=")
+                and ans_clean.lower() in prompt_str.lower()
+            ):
+                continue
+
+            # Khử trùng câu hỏi cùng hỏi 1 biểu thức công thức cốt lõi trong cùng đề
+            core_expr_m = re.search(
+                r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d|\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\))+)",
+                prompt_str,
+            )
+            if core_expr_m:
+                expr_sig = "__expr__:" + re.sub(r"\s+", "", core_expr_m.group(1)).lower()
+                if expr_sig in local_seen:
+                    continue
+                local_seen.add(expr_sig)
 
         # Phân bổ vị trí đáp án đúng (A/B/C/D) tự nhiên thay vì dồn hết vào A (giữ nguyên câu đầu tiên cho tính tất định)
         global_idx = start_index + len(valid_questions)
@@ -2470,6 +2580,132 @@ def _format_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int) -> s
     return "\n\n".join(parts)
 
 
+def _build_math_formula_grounded_questions(
+    source_refs: List[Dict[str, Any]],
+    needed: int,
+    existing_prompts: set[str],
+) -> List[Dict[str, Any]]:
+    """
+    Sinh câu hỏi trắc nghiệm chuẩn xác 100% từ các công thức / hằng đẳng thức thật trong PDF Toán
+    khi LLM trả thiếu câu trên tài liệu thuần công thức.
+    """
+    if needed <= 0 or not source_refs:
+        return []
+
+    # Trích xuất các đẳng thức dạng `LHS = RHS` sạch từ tài liệu (ưu tiên 4 chunk đầu chứa bảng công thức/lý thuyết)
+    formula_pairs: List[tuple[str, str, str, Dict[str, Any]]] = []
+    seen_lhs: set[str] = set()
+    eq_line_re = re.compile(
+        r"^(?:\d{1,2}\s*[.)]\s*)?(?:([^:=\n\(\)]{4,52})\s*:\s*)?"
+        r"([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴]{3,42})\s*=\s*([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴π√]{4,68})$"
+    )
+    scan_refs: List[Dict[str, Any]] = []
+    if source_refs and source_refs[0].get("documentId"):
+        try:
+            conn_f = get_db_connection()
+            try:
+                f_rows = conn_f.execute(
+                    "SELECT content, document_id, page_number, chunk_index FROM document_chunks WHERE document_id = ? AND chunk_index <= 4 ORDER BY chunk_index ASC",
+                    (source_refs[0]["documentId"],),
+                ).fetchall()
+            finally:
+                conn_f.close()
+            doc_name_f = str(source_refs[0].get("documentName") or "Tài liệu")
+            for fr in f_rows:
+                txt_f = str(fr["content"] or "")
+                if txt_f.lstrip().startswith("[CÂY MỤC LỤC"):
+                    continue
+                scan_refs.append({
+                    "documentId": fr["document_id"],
+                    "documentName": doc_name_f,
+                    "pageNumber": int(fr["page_number"] or 1),
+                    "chunkIndex": fr["chunk_index"],
+                    "snippet": txt_f[:280].strip(),
+                    "_raw_text": txt_f,
+                })
+        except Exception:
+            pass
+    scan_refs.extend(source_refs)
+
+    for ref in scan_refs:
+        raw_text = str(ref.get("_raw_text") or ref.get("snippet") or "")
+        for raw_ln in raw_text.splitlines():
+            ln = re.sub(r"\s+", " ", raw_ln.strip()).strip(" .;,")
+            if not ln or len(ln) > 120 or "=" not in ln:
+                continue
+            m = eq_line_re.match(ln)
+            if not m:
+                continue
+            title_part = (m.group(1) or "").strip()
+            if re.match(r"^(?:áp\s*dụng|ta\s+có|suy\s+ra|biến\s+đổi|do\s+đó|vậy|nên)\b", title_part, re.IGNORECASE | re.UNICODE):
+                title_part = ""
+            lhs = m.group(2).strip()
+            rhs = m.group(3).strip()
+            if not any(ch in lhs for ch in "+-^²³⁴()") or not any(ch in rhs for ch in "+-^²³⁴()"):
+                continue
+            if lhs.lower() == rhs.lower() or lhs.lower() in rhs.lower():
+                continue
+            lhs_key = re.sub(r"\s+", "", lhs).lower()
+            if lhs_key in seen_lhs:
+                continue
+            seen_lhs.add(lhs_key)
+            formula_pairs.append((title_part, lhs, rhs, ref))
+
+    if not formula_pairs:
+        return []
+
+    all_rhs = [rhs for _, _, rhs, _ in formula_pairs]
+
+    def _make_sign_distractors(rhs_val: str) -> List[str]:
+        variants: List[str] = []
+        if " + " in rhs_val:
+            variants.append(rhs_val.replace(" + ", " - ", 1))
+        if " - " in rhs_val:
+            variants.append(rhs_val.replace(" - ", " + ", 1))
+        if "2AB" in rhs_val or "2ab" in rhs_val or "2xy" in rhs_val:
+            variants.append(re.sub(r"\b2([a-zA-Z]{2})\b", r"\1", rhs_val, count=1))
+            variants.append(re.sub(r"\b2([a-zA-Z]{2})\b", r"3\1", rhs_val, count=1))
+        if "3A" in rhs_val or "3a" in rhs_val:
+            variants.append(re.sub(r"\b3([a-zA-Z])", r"2\1", rhs_val, count=1))
+        return [v for v in variants if v != rhs_val]
+
+    built: List[Dict[str, Any]] = []
+    for idx, (title_part, lhs, rhs, ref) in enumerate(formula_pairs):
+        if len(built) >= needed:
+            break
+        if title_part and len(title_part) >= 6:
+            prompt = f"Theo tài liệu, công thức đúng của {title_part} ({lhs}) là phương án nào?"
+        else:
+            prompt = f"Theo tài liệu, biểu thức {lhs} được khai triển / viết lại chính xác thành phương án nào?"
+        if prompt.lower() in existing_prompts:
+            continue
+
+        distractors: List[str] = []
+        for cand in _make_sign_distractors(rhs) + [r for r in all_rhs if r != rhs]:
+            c_clean = cand.strip()
+            if c_clean and c_clean.lower() != rhs.lower() and c_clean.lower() not in {d.lower() for d in distractors}:
+                distractors.append(c_clean)
+            if len(distractors) >= 3:
+                break
+        if len(distractors) < 3:
+            continue
+
+        opts = [rhs, *distractors[:3]]
+        shift = (idx * 3 + 1) % len(opts)
+        opts = opts[shift:] + opts[:shift]
+        ans_idx = opts.index(rhs)
+        existing_prompts.add(prompt.lower())
+        built.append({
+            "id": f"math-q-{idx + 1}",
+            "prompt": prompt,
+            "options": opts,
+            "answerIndex": ans_idx,
+            "explanation": f"Theo tài liệu ({ref.get('documentName', 'Tài liệu')}, trang {ref.get('pageNumber', 1)}), đẳng thức chuẩn là: {lhs} = {rhs}.",
+            "citation": _make_citation_from_ref(ref),
+        })
+    return built
+
+
 async def generate_ai_quiz(
     workspace_id: str,
     document_id: Optional[str] = None,
@@ -2706,6 +2942,17 @@ async def generate_ai_quiz(
             )
             valid_questions.extend(
                 q for q in prose_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
+            )
+
+        needed = count - len(valid_questions)
+        if needed > 0:
+            math_topup = _build_math_formula_grounded_questions(
+                source_refs,
+                needed=needed,
+                existing_prompts=existing_prompts,
+            )
+            valid_questions.extend(
+                q for q in math_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
             )
 
     if not valid_questions and llm_error is not None:

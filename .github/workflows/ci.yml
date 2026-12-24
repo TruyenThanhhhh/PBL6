@@ -1,0 +1,62 @@
+name: PBL6 CI
+
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    name: Backend Unit Tests (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sourcecode/backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: sourcecode/backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run full unittest suite
+        env:
+          ENABLE_DENSE_RETRIEVAL: "false"
+          RERANK_ENABLED: "false"
+        run: python -m unittest discover -s tests -v
+
+  frontend-checks:
+    name: Frontend Lint & Build (Vite + TypeScript)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sourcecode/frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: sourcecode/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run oxlint
+        run: npm run lint
+
+      - name: Run TypeScript check and Vite production build
+        run: npm run build

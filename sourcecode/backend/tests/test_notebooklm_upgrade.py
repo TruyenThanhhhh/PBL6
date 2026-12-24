@@ -475,6 +475,89 @@ class NotebookLMUpgradeTestCase(unittest.TestCase):
         self.assertIn("Số từ Bài 1: 136", cleaned_vars)
         self.assertIn("Chênh lệch số từ: 20", cleaned_vars)
 
+    def test_security_reranker_cache_version_diff_and_math_quiz_guards(self):
+        from app.config import CORS_ALLOWED_ORIGINS, DATA_DIR, FASTEMBED_CACHE_DIR
+        from app.services.intent_service import classify_chat_intent
+        from app.services.llm_service import _resolve_sampling_options
+        from app.services.study_service import (
+            _build_math_formula_grounded_questions,
+            _is_clean_quiz_question,
+            _verify_algebraic_quiz_options,
+        )
+
+        # #35: CORS không cho phép wildcard '*' khi bật allow_credentials=True
+        self.assertTrue(len(CORS_ALLOWED_ORIGINS) >= 1)
+        self.assertNotIn("*", CORS_ALLOWED_ORIGINS)
+
+        # #30: Cache Reranker nằm bền vững trong data/model_cache/fastembed (không nằm ở OS Temp)
+        self.assertTrue(str(FASTEMBED_CACHE_DIR).startswith(str(DATA_DIR)))
+
+        # #32: Mở rộng num_ctx chống cắt ngang trên Gemma 3 & nhận diện version_diff theo năm
+        opts = _resolve_sampling_options(
+            "vậy so với bản năm 2008 thì năm 2010 có thay đổi gì",
+            num_ctx=4096,
+            max_predict=2048,
+            image_base64=None,
+            estimated_input_tokens=3200,
+        )
+        self.assertGreaterEqual(opts["num_ctx"], 6144)
+        self.assertEqual(
+            classify_chat_intent("vậy so với bản năm 2008 thì năm 2010 có thay đổi gì").kind,
+            "version_diff",
+        )
+
+        # #29: Chặn câu hỏi mục lục ('VẤN ĐỀ 1'), ALL-CAPS header và phương án cụt nghĩa ('Số 0 cũng')
+        self.assertFalse(
+            _is_clean_quiz_question(
+                'Khái niệm nào tương ứng với mô tả sau: "CĂN THỨC VÀ CÁC BÀI TOÁN CĂN THỨC"?',
+                ["Căn bậc ba", "Số 0 cũng", "Căn bậc hai của một số không âm a", "VẤN ĐỀ 1"],
+            )
+        )
+        self.assertFalse(
+            _is_clean_quiz_question(
+                "Nội dung nào đúng về căn bậc hai?",
+                ["Căn bậc hai số học", "Số 0 cũng", "Bình phương không âm", "Hằng đẳng thức"],
+            )
+        )
+
+        # #28: Kiểm chứng đại số bằng SymPy (loại câu sai cả 4 phương án, sửa đúng index khi có nghiệm đúng)
+        bad_math = _verify_algebraic_quiz_options(
+            "Khi rút gọn biểu thức (x + 2y + 3z)(x - 2y + 3z), kết quả chính xác nhất là:",
+            ["x² + 2z²", "x² + 9z²", "x² + 6z²", "x² + 12z²"],
+            ans_idx=2,
+        )
+        self.assertIsNone(bad_math)
+
+        fixed_math = _verify_algebraic_quiz_options(
+            "Kết quả khai triển của biểu thức (x + y)(x² - xy + y²) là:",
+            ["x³ - y³", "x² + y²", "x³ + y³", "2x³"],
+            ans_idx=0,
+        )
+        self.assertEqual(fixed_math, 2)
+
+        # #28: Fallback công thức Toán sinh câu hỏi chuẩn 100% từ PDF công thức
+        math_refs = [
+            {
+                "ref_index": 1,
+                "documentId": "doc_hdt",
+                "documentName": "hang_dang_thuc.pdf",
+                "pageNumber": 1,
+                "chunkIndex": 1,
+                "_raw_text": (
+                    "1. Bình phương của một tổng: (A + B)² = A² + 2AB + B²\n"
+                    "2. Bình phương của một hiệu: (A - B)² = A² - 2AB + B²\n"
+                    "3. Hiệu hai bình phương: A² - B² = (A - B)(A + B)\n"
+                    "6. Tổng hai lập phương: A³ + B³ = (A + B)(A² - AB + B²)\n"
+                    "7. Hiệu hai lập phương: A³ - B³ = (A - B)(A² + AB + B²)\n"
+                ),
+            }
+        ]
+        math_qs = _build_math_formula_grounded_questions(math_refs, needed=5, existing_prompts=set())
+        self.assertEqual(len(math_qs), 5)
+        for mq in math_qs:
+            self.assertTrue(_is_clean_quiz_question(mq["prompt"], mq["options"]))
+            self.assertEqual(len(mq["options"]), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
