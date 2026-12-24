@@ -821,6 +821,131 @@ export async function fetchAiQuizApi(
   })
 }
 
+export interface StudyQuizStreamProgress {
+  stage: "preparing" | "generating" | "finalizing" | "done"
+  label: string
+  completed: number
+  total: number
+  title: string
+  questions: StudyQuizResponse["questions"]
+}
+
+export async function streamAiQuizApi(
+  payload: StudyQuizPayload,
+  onProgress?: (progress: StudyQuizStreamProgress) => void,
+  signal?: AbortSignal,
+): Promise<StudyQuizResponse> {
+  const res = await authorizedFetch("/api/v1/study/quiz/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  })
+
+  if (!res.body) {
+    return fetchAiQuizApi(payload, signal)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder("utf-8")
+  let buffer = ""
+  let title = "Quiz trắc nghiệm"
+  let difficulty: "easy" | "medium" | "hard" = payload.difficulty ?? "medium"
+  let total = payload.question_count ?? 5
+  let questions: StudyQuizResponse["questions"] = []
+  let isMock = false
+  let errorMsg: string | undefined
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split("\n")
+    buffer = lines.pop() ?? ""
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim()
+      if (!line.startsWith("data:")) continue
+      const jsonStr = line.slice(5).trim()
+      if (!jsonStr || jsonStr === "[DONE]") continue
+      try {
+        const evt = JSON.parse(jsonStr) as {
+          type?: string
+          title?: string
+          difficulty?: "easy" | "medium" | "hard"
+          stage?: "preparing" | "generating" | "finalizing"
+          label?: string
+          completed?: number
+          total?: number
+          questions?: StudyQuizResponse["questions"]
+          error?: string
+          is_mock?: boolean
+        }
+        if (evt.title) title = evt.title
+        if (evt.difficulty) difficulty = evt.difficulty
+        if (typeof evt.total === "number" && evt.total > 0) total = evt.total
+
+        if (evt.type === "meta") {
+          onProgress?.({
+            stage: "preparing",
+            label: "Đã chuẩn bị ngữ cảnh, bắt đầu sinh câu hỏi...",
+            completed: questions.length,
+            total,
+            title,
+            questions,
+          })
+        } else if (evt.type === "progress") {
+          onProgress?.({
+            stage: evt.stage ?? "generating",
+            label: evt.label || "Đang sinh câu hỏi trắc nghiệm...",
+            completed: typeof evt.completed === "number" ? evt.completed : questions.length,
+            total,
+            title,
+            questions,
+          })
+        } else if (evt.type === "batch" && Array.isArray(evt.questions)) {
+          questions = [...questions, ...evt.questions]
+          onProgress?.({
+            stage: "generating",
+            label: `Đã sinh ${Math.min(questions.length, total)}/${total} câu hỏi...`,
+            completed: Math.min(questions.length, total),
+            total,
+            title,
+            questions,
+          })
+        } else if (evt.type === "done") {
+          if (Array.isArray(evt.questions)) {
+            questions = evt.questions
+          }
+          if (evt.error) errorMsg = evt.error
+          isMock = Boolean(evt.is_mock)
+          onProgress?.({
+            stage: "done",
+            label: `Hoàn tất ${questions.length} câu hỏi`,
+            completed: questions.length,
+            total: Math.max(total, questions.length),
+            title,
+            questions,
+          })
+        } else if (evt.type === "error") {
+          errorMsg = evt.error || "Quá trình sinh Quiz gặp lỗi."
+          isMock = true
+        }
+      } catch {
+        // Bỏ qua dòng SSE không hợp lệ
+      }
+    }
+  }
+
+  return {
+    title,
+    difficulty,
+    questions,
+    is_mock: isMock,
+    error: errorMsg,
+  }
+}
+
 export type FlashcardStyleApi = "term_definition" | "qa" | "vocabulary" | "cloze"
 
 export interface StudyFlashcardsPayload {

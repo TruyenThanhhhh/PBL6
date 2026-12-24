@@ -555,8 +555,19 @@ async def stream_query(
     is_chitchat = intent.kind == "chitchat"
     should_web, should_local = _resolve_routing_modes(mode, query, include_web)
 
+    embedding_was_cold = False
     if not is_chitchat and (should_local or should_web):
-        yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin trong tài liệu...'}, ensure_ascii=False)}\n\n"
+        if should_local:
+            from app.config import ENABLE_DENSE_RETRIEVAL
+            from app.services.embedding_service import is_embedding_model_loaded
+
+            if ENABLE_DENSE_RETRIEVAL and not is_embedding_model_loaded():
+                embedding_was_cold = True
+                yield f"data: {json.dumps({'stage': 'embedding_cold_load', 'stage_label': 'Đang nạp mô hình ngữ nghĩa BGE-M3 lần đầu (có thể mất 15–40s trên CPU)...'}, ensure_ascii=False)}\n\n"
+            else:
+                yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin trong tài liệu...'}, ensure_ascii=False)}\n\n"
+        else:
+            yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin...'}, ensure_ascii=False)}\n\n"
 
     local_sources: List[Dict[str, Any]] = []
     if should_local and not is_chitchat:
@@ -571,6 +582,8 @@ async def stream_query(
                 selected_document_id=selected_document_id,
                 document_ids=document_ids,
             )
+            if embedding_was_cold:
+                yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đã nạp xong BGE-M3, đang tổng hợp câu trả lời...'}, ensure_ascii=False)}\n\n"
 
     if is_disconnected and await is_disconnected():
         return

@@ -346,6 +346,134 @@ class StudyServiceTestCase(unittest.TestCase):
             self.assertEqual(card["citation"]["documentId"], vocab_doc_id)
             self.assertEqual(card["citation"]["documentName"], "mimikara_n3_vocab.txt")
 
+    @patch("app.services.study_service.check_ollama_status", new_callable=AsyncMock)
+    @patch("app.services.study_service.httpx.AsyncClient")
+    def test_quiz_stream_endpoint_emits_progress_batches_and_compact_3b_tokens(
+        self, mock_async_client, mock_ollama_status
+    ):
+        mock_ollama_status.return_value = {
+            "running": True,
+            "available_models": ["qwen2.5:3b"],
+        }
+
+        prose_text = (
+            "Lập trình hướng đối tượng (OOP) bao gồm bốn tính chất cốt lõi là đóng gói, kế thừa, đa hình và trừu tượng hóa.\n\n"
+            "Tính đóng gói giúp ẩn dữ liệu nội bộ của đối tượng và chỉ cho phép truy cập thông qua các phương thức công khai.\n\n"
+            "Tính kế thừa cho phép lớp con tái sử dụng thuộc tính và phương thức từ lớp cha nhằm giảm trùng lặp mã nguồn.\n\n"
+            "Tính đa hình cho phép cùng một phương thức hoạt động theo nhiều cách khác nhau tùy thuộc vào kiểu đối tượng thực tế.\n\n"
+            "Tính trừu tượng hóa tập trung vào các đặc điểm thiết yếu của đối tượng và ẩn đi chi tiết cài đặt phức tạp.\n"
+        )
+        with patch("app.services.workspace_ai_service.embed_texts", return_value=[[0.1, 0.2, 0.3]]):
+            with patch("app.services.document_service.embed_texts", return_value=[[0.1, 0.2, 0.3]]):
+                up = self.client.post(
+                    f"/api/v1/workspaces/{self.workspace_id}/documents/upload",
+                    files={"file": ("oop_notes.txt", prose_text.encode("utf-8"), "text/plain")},
+                    data={"defer_metadata": "true"},
+                    headers=self.headers,
+                )
+        self.assertEqual(up.status_code, 200, up.text)
+        doc_id = up.json()["document"]["document_id"]
+
+        batch_1_resp = MagicMock()
+        batch_1_resp.status_code = 200
+        batch_1_resp.json.return_value = {
+            "message": {
+                "content": (
+                    '{"questions":['
+                    '{"prompt":"Tính chất nào của OOP giúp ẩn dữ liệu nội bộ của đối tượng?","options":["Đóng gói","Kế thừa","Đa hình","Trừu tượng"],"answerIndex":0,"explanation":"Đóng gói ẩn dữ liệu nội bộ.","sourceIndex":1},'
+                    '{"prompt":"Tính chất nào cho phép lớp con tái sử dụng mã nguồn từ lớp cha?","options":["Đóng gói","Kế thừa","Đa hình","Trừu tượng"],"answerIndex":1,"explanation":"Kế thừa tái sử dụng từ lớp cha.","sourceIndex":1},'
+                    '{"prompt":"Tính đa hình trong OOP mang lại khả năng nào?","options":["Ẩn dữ liệu","Cùng phương thức có nhiều hành vi","Tạo biến toàn cục","Xóa lớp cha"],"answerIndex":1,"explanation":"Đa hình cho phép hành vi linh hoạt.","sourceIndex":1}'
+                    ']}'
+                )
+            }
+        }
+        batch_2_resp = MagicMock()
+        batch_2_resp.status_code = 200
+        batch_2_resp.json.return_value = {
+            "message": {
+                "content": (
+                    '{"questions":['
+                    '{"prompt":"Tính trừu tượng hóa tập trung vào yếu tố nào của đối tượng?","options":["Chi tiết bộ nhớ","Đặc điểm thiết yếu","Tên biến cục bộ","Tốc độ mạng"],"answerIndex":1,"explanation":"Trừu tượng hóa giữ lại đặc điểm thiết yếu.","sourceIndex":1},'
+                    '{"prompt":"Lập trình hướng đối tượng gồm mấy tính chất cốt lõi được nêu trong tài liệu?","options":["2","3","4","5"],"answerIndex":2,"explanation":"Tài liệu nêu 4 tính chất cốt lõi.","sourceIndex":1}'
+                    ']}'
+                )
+            }
+        }
+
+        fake_client = AsyncMock()
+        fake_client.post.side_effect = [batch_1_resp, batch_2_resp]
+        mock_async_client.return_value.__aenter__.return_value = fake_client
+
+        resp = self.client.post(
+            "/api/v1/study/quiz/stream",
+            json={
+                "workspace_id": self.workspace_id,
+                "document_id": doc_id,
+                "difficulty": "medium",
+                "question_count": 5,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+
+        import json as _json
+
+        events = []
+        for raw_line in resp.text.splitlines():
+            line = raw_line.strip()
+            if line.startswith("data:"):
+                events.append(_json.loads(line[5:].strip()))
+
+        event_types = [e.get("type") for e in events]
+        self.assertIn("meta", event_types)
+        self.assertIn("progress", event_types)
+        self.assertIn("batch", event_types)
+        self.assertEqual(event_types[-1], "done")
+
+        done_evt = events[-1]
+        self.assertFalse(done_evt["is_mock"])
+        self.assertEqual(len(done_evt["questions"]), 5)
+
+        # Kiểm tra cấu hình prompt & token budget gọn cho model 3B
+        self.assertGreaterEqual(fake_client.post.call_count, 2)
+        for call in fake_client.post.call_args_list:
+            sent_opts = call.kwargs["json"]["options"]
+            self.assertLessEqual(sent_opts["num_predict"], 460)
+
+    def test_embedding_runtime_status_and_cold_load_sse_stage(self):
+        from app.services.embedding_service import get_embedding_runtime_status
+        from app.services.ai_router import stream_query
+
+        st = get_embedding_runtime_status()
+        self.assertIn("loaded", st)
+        self.assertIn("loading", st)
+        self.assertIn("active_backend", st)
+
+        async def _collect_first_stages():
+            stages = []
+            with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
+                with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
+                    async def _fake_stream(*args, **kwargs):
+                        yield 'data: {"token": "ok"}\n\n'
+                        yield "data: [DONE]\n\n"
+                    with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
+                        async for line in stream_query(
+                            workspace_id=self.workspace_id,
+                            query="Tính đóng gói là gì?",
+                            mode="local",
+                            reasoning_mode="fast",
+                        ):
+                            if line.startswith("data:") and "[DONE]" not in line:
+                                import json as _json
+                                payload = _json.loads(line[5:].strip())
+                                if payload.get("stage"):
+                                    stages.append(payload["stage"])
+            return stages
+
+        stages = asyncio.run(_collect_first_stages())
+        self.assertIn("embedding_cold_load", stages)
+
 
 if __name__ == "__main__":
     unittest.main()
