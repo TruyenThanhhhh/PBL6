@@ -129,10 +129,19 @@ export function CitationPanel({
     )
   }
 
-  useEffect(() => {
+  const [prevActiveCitation, setPrevActiveCitation] = useState(activeCitation)
+  if (activeCitation !== prevActiveCitation) {
+    setPrevActiveCitation(activeCitation)
     if (activeCitation != null) {
       setExpandedRefIds((prev) => ({ ...prev, [activeCitation]: true }))
-      setTab("citations")
+      if (!onTabChange) {
+        setInternalTab("citations")
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (activeCitation != null) {
       const el = document.getElementById(`citation-card-${activeCitation}`)
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "nearest" })

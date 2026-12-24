@@ -102,7 +102,7 @@ function parseMessageSuggestions(rawContent: string): { mainContent: string; sug
     .map((line) =>
       line
         // Xóa gạch đầu dòng, số thứ tự dạng 1., 1), [1], (1), v.v.
-        .replace(/^[-*•\s]*(?:\[?\d+[\]\).:]\s*)?/, "")
+        .replace(/^[-*•\s]*(?:\[?\d+[\]).:]\s*)?/, "")
         .trim()
     )
     .filter((line) => line.length > 3 && line.length < 150 && !line.startsWith("---"))
@@ -163,7 +163,7 @@ export function ChatPage() {
 
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
-  const [loadingMessages, setLoadingMessages] = useState(false)
+  const [fetchedConvIds, setFetchedConvIds] = useState<Record<string, boolean>>({})
   const loadedConvIdsRef = useRef<Set<string>>(new Set())
 
   const abortRef = useRef<AbortController | null>(null)
@@ -198,6 +198,13 @@ export function ChatPage() {
     return wsConversations[0] ?? null
   }, [wsConversations, conversationId])
 
+  const loadingMessages = Boolean(
+    conversation?.id &&
+      getAuthToken() &&
+      conversation.messages.length === 0 &&
+      !fetchedConvIds[conversation.id],
+  )
+
   useEffect(() => {
     const convId = conversation?.id
     if (!convId || !getAuthToken()) return
@@ -208,7 +215,6 @@ export function ChatPage() {
     }
 
     let active = true
-    setLoadingMessages(true)
     fetchConversationMessages(convId)
       .then((msgs) => {
         if (active) {
@@ -220,7 +226,9 @@ export function ChatPage() {
         console.error("Failed to load conversation messages:", err)
       })
       .finally(() => {
-        if (active) setLoadingMessages(false)
+        if (active) {
+          setFetchedConvIds((prev) => (prev[convId] ? prev : { ...prev, [convId]: true }))
+        }
       })
 
     return () => {
@@ -720,7 +728,7 @@ export function ChatPage() {
           tone: "success",
         })
         navigate("/study?tab=quiz")
-      } catch (e) {
+      } catch {
         toast({
           title: "Không thể tạo Quiz lúc này",
           tone: "error",
@@ -785,7 +793,7 @@ export function ChatPage() {
           tone: "success",
         })
         navigate("/study?tab=mindmap")
-      } catch (e) {
+      } catch {
         toast({
           title: "Không thể tạo Mindmap lúc này",
           tone: "error",
@@ -810,7 +818,7 @@ export function ChatPage() {
           tone: "success",
         })
         navigate("/study?tab=plan")
-      } catch (e) {
+      } catch {
         toast({
           title: "Không thể tạo lộ trình học tập lúc này",
           tone: "error",
