@@ -164,7 +164,6 @@ export function ChatPage() {
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
   const [fetchedConvIds, setFetchedConvIds] = useState<Record<string, boolean>>({})
-  const loadedConvIdsRef = useRef<Set<string>>(new Set())
 
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -208,17 +207,12 @@ export function ChatPage() {
   useEffect(() => {
     const convId = conversation?.id
     if (!convId || !getAuthToken()) return
-    if (loadedConvIdsRef.current.has(convId)) return
-    if (conversation.messages.length > 0) {
-      loadedConvIdsRef.current.add(convId)
-      return
-    }
+    if (fetchedConvIds[convId] || conversation.messages.length > 0) return
 
     let active = true
     fetchConversationMessages(convId)
       .then((msgs) => {
         if (active) {
-          loadedConvIdsRef.current.add(convId)
           setConversationMessages(convId, msgs)
         }
       })
@@ -234,7 +228,7 @@ export function ChatPage() {
     return () => {
       active = false
     }
-  }, [conversation?.id, conversation?.messages.length, setConversationMessages])
+  }, [conversation?.id, conversation?.messages.length, fetchedConvIds, setConversationMessages])
 
   useEffect(() => {
     if (conversationId) {
@@ -613,6 +607,7 @@ export function ChatPage() {
       })
 
       if (message.citations[0]) {
+        setRightTab("citations")
         setActiveCitation(message.citations[0].refId)
         setCitationOpen(true)
       }
@@ -1295,7 +1290,11 @@ export function ChatPage() {
                                 <button
                                   key={c.refId}
                                   type="button"
-                                  onClick={() => setActiveCitation(c.refId)}
+                                  onClick={() => {
+                                    setRightTab("citations")
+                                    setActiveCitation(c.refId)
+                                    setCitationOpen(true)
+                                  }}
                                   className="inline-flex items-center gap-1 rounded-full border border-[#DCE7E4] bg-[#F1F6F5] px-2 py-0.5 text-[11px] text-[#172B29] hover:border-[#087F73] hover:text-[#087F73]"
                                 >
                                   <span className="font-semibold text-[#087F73]">[{c.refId}]</span>

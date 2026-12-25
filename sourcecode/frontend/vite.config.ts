@@ -14,32 +14,33 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined
+          const normId = id.replace(/\\/g, '/')
+          if (!normId.includes('node_modules')) return undefined
           if (
-            id.includes('/react/') ||
-            id.includes('/react-dom/') ||
-            id.includes('/react-router') ||
-            id.includes('/scheduler/')
+            normId.includes('/react/') ||
+            normId.includes('/react-dom/') ||
+            normId.includes('/react-router') ||
+            normId.includes('/scheduler/')
           ) {
             return 'vendor-react'
           }
           if (
-            id.includes('/react-markdown/') ||
-            id.includes('/remark-') ||
-            id.includes('/rehype-') ||
-            id.includes('/unified/') ||
-            id.includes('/micromark') ||
-            id.includes('/mdast-') ||
-            id.includes('/hast-') ||
-            id.includes('/unist-') ||
-            id.includes('/vfile')
+            normId.includes('/react-markdown/') ||
+            normId.includes('/remark-') ||
+            normId.includes('/rehype-') ||
+            normId.includes('/unified/') ||
+            normId.includes('/micromark') ||
+            normId.includes('/mdast-') ||
+            normId.includes('/hast-') ||
+            normId.includes('/unist-') ||
+            normId.includes('/vfile')
           ) {
             return 'vendor-markdown'
           }
-          if (id.includes('/lucide-react/')) {
+          if (normId.includes('/lucide-react/')) {
             return 'vendor-icons'
           }
-          if (id.includes('/@tanstack/') || id.includes('/zustand/')) {
+          if (normId.includes('/@tanstack/') || normId.includes('/zustand/')) {
             return 'vendor-state'
           }
           return undefined
