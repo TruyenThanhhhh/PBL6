@@ -2,6 +2,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -118,6 +119,27 @@ if APP_SECRET_KEY == DEFAULT_APP_SECRET_KEY:
         "⚠️ APP_SECRET_KEY đang dùng giá trị mặc định cho môi trường dev. "
         "Hãy cấu hình APP_SECRET_KEY riêng trước khi triển khai thực tế."
     )
+
+class _SSESafeGZipMiddleware:
+    """Nén GZip các phản hồi JSON/text >= 1KB nhưng bỏ qua hoàn toàn các luồng SSE (/stream) để không bị buffer token."""
+
+    def __init__(self, app_asgi, minimum_size: int = 1000):
+        self.app = app_asgi
+        self.gzip = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            if path.endswith("/stream") or "/stream" in path:
+                await self.app(scope, receive, send)
+                return
+            await self.gzip(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+# Nén GZip payload JSON >= 1KB (bỏ qua SSE /stream)
+app.add_middleware(_SSESafeGZipMiddleware, minimum_size=1000)
 
 # CORS Middleware giới hạn rõ danh sách origin hợp lệ khi bật allow_credentials=True
 app.add_middleware(

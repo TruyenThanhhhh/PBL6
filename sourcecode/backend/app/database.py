@@ -1,5 +1,6 @@
 import sqlite3
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Dict, Optional, Union
 from app.config import DATABASE_PATH, DATA_DIR, UPLOAD_DIR
 
 
@@ -9,9 +10,23 @@ def get_db_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DATABASE_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
+
+
+def backup_database_safe(dest_path: Union[str, Path]) -> Path:
+    """Sao lưu an toàn file SQLite (hỗ trợ đang chạy WAL) bằng API sqlite3.Connection.backup()."""
+    target = Path(dest_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    src_conn = get_db_connection()
+    dst_conn = sqlite3.connect(target)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return target
 
 
 def _ensure_columns(cursor: sqlite3.Cursor, table_name: str, columns: Dict[str, str]) -> None:
@@ -27,7 +42,16 @@ def _ensure_columns(cursor: sqlite3.Cursor, table_name: str, columns: Dict[str, 
 
 def init_db() -> None:
     conn = get_db_connection()
+    # Chỉ thiết lập WAL 1 lần lúc khởi tạo DB (tránh ghi lock lặp lại trên mọi kết nối đọc/ghi)
+    conn.execute("PRAGMA journal_mode = WAL")
     cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
 
     # =========================================================================
     # 1. PHÂN HỆ NGƯỜI DÙNG & KHÔNG GIAN LÀM VIỆC (USERS, WORKSPACES, NOTEBOOKS)
@@ -324,6 +348,12 @@ def init_db() -> None:
     );
     """)
 
+    _ensure_columns(
+        cursor,
+        "document_chunks",
+        {"chunk_hash": "TEXT DEFAULT ''"},
+    )
+
     # =========================================================================
     # 5. CHỈ MỤC TĂNG TỐC TRUY VẤN (INDEXES)
     # =========================================================================
@@ -335,13 +365,21 @@ def init_db() -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_version_group ON documents(workspace_id, version_group_id, version_number);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_latest ON documents(workspace_id, is_latest);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_idx ON document_chunks(document_id, chunk_index);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON document_chunks(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_ws_hash ON document_chunks(workspace_id, chunk_hash);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON chat_sessions(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_created ON chat_messages(session_id, created_at);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_workspace ON study_artifacts(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_research_workspace ON research_projects(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_activities_workspace ON user_activities(workspace_id);")
+
+    cursor.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+        ("2026.12.25_wal_composite_indexes_chunk_hash",),
+    )
 
     conn.commit()
     conn.close()
