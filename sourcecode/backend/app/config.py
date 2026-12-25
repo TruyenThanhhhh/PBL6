@@ -35,7 +35,9 @@ RERANK_MODEL = os.getenv("RERANK_MODEL", "jinaai/jina-reranker-v2-base-multiling
 RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "12"))
 RERANK_BATCH_SIZE = int(os.getenv("RERANK_BATCH_SIZE", "8"))
 FASTEMBED_CACHE_DIR = Path(
-    os.getenv("FASTEMBED_CACHE_PATH", str(DATA_DIR / "model_cache" / "fastembed"))
+    os.getenv("FASTEMBED_CACHE_DIR")
+    or os.getenv("FASTEMBED_CACHE_PATH")
+    or str(DATA_DIR / "model_cache" / "fastembed")
 )
 
 # Search, embedding and network fallback
@@ -53,14 +55,32 @@ UPLOAD_MAX_BYTES = int(os.getenv("UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 DEFAULT_APP_SECRET_KEY = "dev-only-change-this-secret-before-deploying"
 APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", DEFAULT_APP_SECRET_KEY)
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv(
-        "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5174,http://127.0.0.1:5174,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
-    ).split(",")
-    if origin.strip() and origin.strip() != "*"
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
 ]
+_RAW_CORS_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS")
+if _RAW_CORS_ORIGINS is not None:
+    _PARSED_CORS_ORIGINS = [
+        origin.strip()
+        for origin in _RAW_CORS_ORIGINS.split(",")
+        if origin.strip() and origin.strip() != "*"
+    ]
+    if not _PARSED_CORS_ORIGINS:
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "⚠️ CORS_ALLOWED_ORIGINS rỗng hoặc chứa '*' không hợp lệ khi bật allow_credentials=True; "
+            "tự động quay về danh sách localhost mặc định."
+        )
+        CORS_ALLOWED_ORIGINS = list(_DEFAULT_CORS_ORIGINS)
+    else:
+        CORS_ALLOWED_ORIGINS = _PARSED_CORS_ORIGINS
+else:
+    CORS_ALLOWED_ORIGINS = list(_DEFAULT_CORS_ORIGINS)
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REDIRECT_URI = os.getenv(

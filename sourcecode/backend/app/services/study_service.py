@@ -1290,13 +1290,55 @@ def _normalize_sympy_expr_str(raw: str) -> str:
     return s
 
 
+_ALGEBRA_EXPR_RE = re.compile(
+    r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?"
+    r"(?:\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?|"
+    r"\s*[\+\-]\s*(?:\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?|\d*[a-dmnxyzA-DMNXYZ]{1,3}(?:[²³⁴]|\^\d)?))+)"
+)
+
+
+def _is_safe_sympy_algebra_expr(norm_expr: str) -> bool:
+    """Allowlist nghiêm ngặt cho biểu thức đại số trước khi gọi sympy.parse_expr + expand()."""
+    s = (norm_expr or "").strip()
+    if not s or len(s) > 80:
+        return False
+    # Chỉ cho phép đúng tập biến đại số chuẩn (a,b,c,d,m,n,x,y,z), chữ số và toán tử cơ bản
+    # (chặn triệt để mọi keyword/hàm Python & SymPy như import, eval, exec, open, oo, factorial, Symbol...)
+    if not re.fullmatch(r"[a-dmnxyzA-DMNXYZ0-9\s\+\-\*\/\(\)\.]+", s):
+        return False
+    # Chặn chuỗi chữ cái dài >= 4 ký tự liền nhau (chỉ cho phép tích ẩn 1-3 biến như x, xy, abc, 4xy)
+    if re.search(r"[a-zA-Z]{4,}", s):
+        return False
+    # Chặn phép chia tầng, *** hoặc lồng ngoặc sâu
+    if "//" in s or "***" in s or s.count("(") > 6 or s.count("(") != s.count(")"):
+        return False
+    # Giới hạn số mũ <= 6 và chặn lũy thừa có biểu thức trong số mũ (tránh DoS kiểu (x+1)^9999)
+    for exp_m in re.finditer(r"\*\*\s*(\(?)\s*(\d+)?", s):
+        if exp_m.group(1) == "(" or not exp_m.group(2):
+            return False
+        if int(exp_m.group(2)) > 6:
+            return False
+    return True
+
+
+def _extract_full_algebra_expr(prompt_str: str) -> Optional[str]:
+    """Trích xuất biểu thức đại số đầy đủ trong đề bài, bỏ qua nếu bị cắt cụt trước toán tử tiếp theo."""
+    m = _ALGEBRA_EXPR_RE.search(prompt_str or "")
+    if not m:
+        return None
+    tail = (prompt_str or "")[m.end() :].lstrip()
+    if tail and tail[0] in "+-*/^²³⁴(":
+        return None
+    return m.group(1).strip()
+
+
 def _verify_algebraic_quiz_options(
     prompt_str: str,
     options: List[str],
     ans_idx: int,
 ) -> Optional[int]:
     """
-    Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (nếu parse được):
+    Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (nếu parse được và qua allowlist an toàn):
     - Nếu đúng 1 phương án tương đương đại số với biểu thức trong đề -> trả về index đó.
     - Nếu parse được biểu thức đề và >= 2 phương án nhưng KHÔNG có phương án nào đúng -> trả None để loại bỏ câu sai toán.
     - Nếu không phải câu rút gọn đại số hoặc không parse được -> giữ nguyên ans_idx.
@@ -1304,24 +1346,23 @@ def _verify_algebraic_quiz_options(
     p_low = (prompt_str or "").lower()
     if not any(k in p_low for k in ("rút gọn", "khai triển", "kết quả", "biểu thức", "hằng đẳng thức", "bằng")):
         return ans_idx
-    # Tìm biểu thức tích/lũy thừa dạng (a + b)(a - b) hoặc (x + 2y + 3z)(x - 2y + 3z) hoặc (a + b)²
-    expr_m = re.search(
-        r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d|\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\))+)",
-        prompt_str,
-    )
-    if not expr_m:
+    raw_expr = _extract_full_algebra_expr(prompt_str)
+    if not raw_expr:
         return ans_idx
-    raw_expr = expr_m.group(1).strip()
+    norm_target = _normalize_sympy_expr_str(raw_expr)
+    if not _is_safe_sympy_algebra_expr(norm_target):
+        return ans_idx
     try:
         from sympy import expand, simplify
         from sympy.parsing.sympy_parser import (
             implicit_multiplication_application,
             parse_expr,
+            split_symbols,
             standard_transformations,
         )
 
-        transforms = standard_transformations + (implicit_multiplication_application,)
-        target_expr = expand(parse_expr(_normalize_sympy_expr_str(raw_expr), transformations=transforms))
+        transforms = standard_transformations + (split_symbols, implicit_multiplication_application)
+        target_expr = expand(parse_expr(norm_target, transformations=transforms))
     except Exception:
         return ans_idx
 
@@ -1329,7 +1370,7 @@ def _verify_algebraic_quiz_options(
     matched_idxs: List[int] = []
     for idx, opt in enumerate(options):
         opt_norm = _normalize_sympy_expr_str(opt)
-        if not opt_norm or len(opt_norm) > 90 or re.search(r"[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]", opt_norm.lower()):
+        if not _is_safe_sympy_algebra_expr(opt_norm):
             continue
         try:
             opt_expr = expand(parse_expr(opt_norm, transformations=transforms))
@@ -1516,11 +1557,23 @@ def _extract_and_normalize_llm_questions(
 
             # Kiểm chứng xác thực answerIndex dựa trên bảng vocab_entries thật (chống model 3B lệch chỉ số đáp án)
             p_low = prompt_str.lower()
+
+            def _vocab_token_in_prompt(tok: str) -> bool:
+                if not tok:
+                    return False
+                has_cjk = bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", tok))
+                if has_cjk:
+                    return tok in p_low
+                # Từ thuần Latin/ASCII cần >= 2 ký tự và khớp đúng ranh giới từ để tránh 'a'/'in' khớp nhầm vào 'tài liệu'/'thông tin'
+                if len(tok) < 2:
+                    return False
+                return bool(re.search(rf"(?<![A-Za-z0-9_À-ỹ]){re.escape(tok)}(?![A-Za-z0-9_À-ỹ])", p_low))
+
             matched_ve = None
             for ve in sorted(vocab_entries, key=lambda x: len(x.get("term") or ""), reverse=True):
                 t_low = (ve.get("term") or "").strip().lower()
                 r_low = (ve.get("reading") or "").strip().lower()
-                if (t_low and len(t_low) >= 1 and t_low in p_low) or (r_low and len(r_low) >= 2 and r_low in p_low):
+                if _vocab_token_in_prompt(t_low) or _vocab_token_in_prompt(r_low):
                     matched_ve = ve
                     break
             if matched_ve is not None:
@@ -1541,14 +1594,21 @@ def _extract_and_normalize_llm_questions(
                     # Câu hỏi hỏi từ trong bảng nhưng KHÔNG có phương án nào khớp nghĩa thật -> loại bỏ để fallback sinh chuẩn
                     continue
         else:
-            # Với tài liệu văn xuôi/toán: nếu phần giải thích nhắc duy nhất 1 phương án và khác options[ans_idx], tự hiệu chỉnh
+            # Với tài liệu văn xuôi/toán: nếu phần giải thích nhắc duy nhất 1 phương án (không nằm trong mệnh đề phủ định) và khác options[ans_idx], tự hiệu chỉnh
             exp_low = explanation.lower()
             cur_opt_low = options[ans_idx].strip().lower()
             if cur_opt_low and cur_opt_low not in exp_low:
-                exp_hits = [
-                    o_i for o_i, opt in enumerate(options)
-                    if len(opt.strip()) >= 5 and opt.strip().lower() in exp_low
-                ]
+                _neg_re = re.compile(r"(?:không\s+phải|sai\s+vì|không\s+đúng|loại\s+trừ|nhầm\s+với|chứ\s+không)", re.IGNORECASE | re.UNICODE)
+                exp_hits = []
+                for o_i, opt in enumerate(options):
+                    o_clean = opt.strip().lower()
+                    if len(o_clean) < 5:
+                        continue
+                    pos = exp_low.find(o_clean)
+                    if pos != -1:
+                        prefix_window = exp_low[max(0, pos - 32) : pos]
+                        if not _neg_re.search(prefix_window):
+                            exp_hits.append(o_i)
                 if len(exp_hits) == 1:
                     ans_idx = exp_hits[0]
 
@@ -1568,12 +1628,9 @@ def _extract_and_normalize_llm_questions(
                 continue
 
             # Khử trùng câu hỏi cùng hỏi 1 biểu thức công thức cốt lõi trong cùng đề
-            core_expr_m = re.search(
-                r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d|\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\))+)",
-                prompt_str,
-            )
-            if core_expr_m:
-                expr_sig = "__expr__:" + re.sub(r"\s+", "", core_expr_m.group(1)).lower()
+            core_expr = _extract_full_algebra_expr(prompt_str)
+            if core_expr:
+                expr_sig = "__expr__:" + re.sub(r"\s+", "", core_expr).lower()
                 if expr_sig in local_seen:
                     continue
                 local_seen.add(expr_sig)
@@ -2584,6 +2641,7 @@ def _build_math_formula_grounded_questions(
     source_refs: List[Dict[str, Any]],
     needed: int,
     existing_prompts: set[str],
+    semantic_focus: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Sinh câu hỏi trắc nghiệm chuẩn xác 100% từ các công thức / hằng đẳng thức thật trong PDF Toán
@@ -2592,7 +2650,7 @@ def _build_math_formula_grounded_questions(
     if needed <= 0 or not source_refs:
         return []
 
-    # Trích xuất các đẳng thức dạng `LHS = RHS` sạch từ tài liệu (ưu tiên 4 chunk đầu chứa bảng công thức/lý thuyết)
+    # Trích xuất các đẳng thức dạng `LHS = RHS` sạch từ tài liệu (chỉ quét thêm 4 chunk đầu của từng tài liệu khi KHÔNG có focus_prompt giới hạn chương/trang)
     formula_pairs: List[tuple[str, str, str, Dict[str, Any]]] = []
     seen_lhs: set[str] = set()
     eq_line_re = re.compile(
@@ -2600,31 +2658,39 @@ def _build_math_formula_grounded_questions(
         r"([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴]{3,42})\s*=\s*([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴π√]{4,68})$"
     )
     scan_refs: List[Dict[str, Any]] = []
-    if source_refs and source_refs[0].get("documentId"):
-        try:
-            conn_f = get_db_connection()
+    if not semantic_focus:
+        unique_docs: List[tuple[str, str]] = []
+        seen_doc_ids: set[str] = set()
+        for r in source_refs:
+            did = r.get("documentId")
+            if did and str(did) not in seen_doc_ids:
+                seen_doc_ids.add(str(did))
+                unique_docs.append((str(did), str(r.get("documentName") or "Tài liệu")))
+        if unique_docs:
             try:
-                f_rows = conn_f.execute(
-                    "SELECT content, document_id, page_number, chunk_index FROM document_chunks WHERE document_id = ? AND chunk_index <= 4 ORDER BY chunk_index ASC",
-                    (source_refs[0]["documentId"],),
-                ).fetchall()
-            finally:
-                conn_f.close()
-            doc_name_f = str(source_refs[0].get("documentName") or "Tài liệu")
-            for fr in f_rows:
-                txt_f = str(fr["content"] or "")
-                if txt_f.lstrip().startswith("[CÂY MỤC LỤC"):
-                    continue
-                scan_refs.append({
-                    "documentId": fr["document_id"],
-                    "documentName": doc_name_f,
-                    "pageNumber": int(fr["page_number"] or 1),
-                    "chunkIndex": fr["chunk_index"],
-                    "snippet": txt_f[:280].strip(),
-                    "_raw_text": txt_f,
-                })
-        except Exception:
-            pass
+                conn_f = get_db_connection()
+                try:
+                    for did, doc_name_f in unique_docs[:3]:
+                        f_rows = conn_f.execute(
+                            "SELECT content, document_id, page_number, chunk_index FROM document_chunks WHERE document_id = ? AND chunk_index <= 4 ORDER BY chunk_index ASC",
+                            (did,),
+                        ).fetchall()
+                        for fr in f_rows:
+                            txt_f = str(fr["content"] or "")
+                            if txt_f.lstrip().startswith("[CÂY MỤC LỤC"):
+                                continue
+                            scan_refs.append({
+                                "documentId": fr["document_id"],
+                                "documentName": doc_name_f,
+                                "pageNumber": int(fr["page_number"] or 1),
+                                "chunkIndex": fr["chunk_index"],
+                                "snippet": txt_f[:280].strip(),
+                                "_raw_text": txt_f,
+                            })
+                finally:
+                    conn_f.close()
+            except Exception:
+                pass
     scan_refs.extend(source_refs)
 
     for ref in scan_refs:
@@ -2950,6 +3016,7 @@ async def generate_ai_quiz(
                 source_refs,
                 needed=needed,
                 existing_prompts=existing_prompts,
+                semantic_focus=semantic_focus,
             )
             valid_questions.extend(
                 q for q in math_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])

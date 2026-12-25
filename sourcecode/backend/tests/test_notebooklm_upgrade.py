@@ -471,17 +471,20 @@ class NotebookLMUpgradeTestCase(unittest.TestCase):
         self.assertTrue(sb_lin["ok"], sb_lin.get("error"))
         self.assertEqual(sb_lin["final_result"], [3.0, 2.0])
 
-        cleaned_vars = _sanitize_rag_output("so_tu_bai_1: 136, so_tu_bai_2: 116, chenh_lech_tu: 20", 1)
-        self.assertIn("Số từ Bài 1: 136", cleaned_vars)
+        cleaned_vars = _sanitize_rag_output("so_tu_bai_1: 120, so_tu_bai_2: 100, chenh_lech_tu: 20", 1)
+        self.assertIn("Số từ Bài 1: 120", cleaned_vars)
         self.assertIn("Chênh lệch số từ: 20", cleaned_vars)
 
     def test_security_reranker_cache_version_diff_and_math_quiz_guards(self):
+        import json
         from app.config import CORS_ALLOWED_ORIGINS, DATA_DIR, FASTEMBED_CACHE_DIR
         from app.services.intent_service import classify_chat_intent
         from app.services.llm_service import _resolve_sampling_options
         from app.services.study_service import (
             _build_math_formula_grounded_questions,
+            _extract_and_normalize_llm_questions,
             _is_clean_quiz_question,
+            _is_safe_sympy_algebra_expr,
             _verify_algebraic_quiz_options,
         )
 
@@ -534,6 +537,49 @@ class NotebookLMUpgradeTestCase(unittest.TestCase):
             ans_idx=0,
         )
         self.assertEqual(fixed_math, 2)
+
+        # PR #53 review P1: allowlist SymPy chặn mũ quá lớn & tên hàm/keyword, bắt trọn biểu thức ghép (x+y)² - (x-y)²
+        self.assertFalse(_is_safe_sympy_algebra_expr("(x + 1)**9999"))
+        self.assertFalse(_is_safe_sympy_algebra_expr("__import__('os')"))
+        self.assertFalse(_is_safe_sympy_algebra_expr("factorial(500)"))
+        self.assertTrue(_is_safe_sympy_algebra_expr("(x + y)**2 - (x - y)**2"))
+        compound_math = _verify_algebraic_quiz_options(
+            "Rút gọn biểu thức (x + y)² - (x - y)² ta được:",
+            ["2x² + 2y²", "4xy", "2xy", "x² - y²"],
+            ans_idx=0,
+        )
+        self.assertEqual(compound_math, 1)
+
+        # PR #53 review P1/P2: ranh giới từ ASCII không khớp nhầm 'in' vào 'thông tin' & không lật đáp án theo mệnh đề phủ định
+        vocab_pool = [
+            {"term": "in", "reading": "in", "meaning": "bên trong", "ref": {"ref_index": 1}},
+            {"term": "algorithm", "reading": "algorithm", "meaning": "thuật toán", "ref": {"ref_index": 1}},
+        ] + [{"term": f"word{i}", "reading": f"word{i}", "meaning": f"nghĩa {i}", "ref": {"ref_index": 1}} for i in range(7)]
+        raw_vocab_json = json.dumps({
+            "questions": [{
+                "prompt": "Trong tài liệu thông tin, thuật ngữ algorithm có nghĩa là gì?",
+                "options": ["Cơ sở dữ liệu", "Thuật toán", "Giao diện", "Mạng máy tính"],
+                "answerIndex": 0,
+                "explanation": "algorithm có nghĩa là thuật toán.",
+                "sourceIndex": 1,
+            }]
+        }, ensure_ascii=False)
+        parsed_v = _extract_and_normalize_llm_questions(raw_vocab_json, [], vocab_pool)
+        self.assertEqual(len(parsed_v), 1)
+        self.assertEqual(parsed_v[0]["options"][parsed_v[0]["answerIndex"]], "Thuật toán")
+
+        raw_neg_json = json.dumps({
+            "questions": [{
+                "prompt": "Điều kiện để phương trình bậc hai có hai nghiệm phân biệt là gì?",
+                "options": ["Delta nhỏ hơn 0", "Delta lớn hơn 0", "Delta bằng 0", "Hệ số a bằng 0"],
+                "answerIndex": 1,
+                "explanation": "Không phải là Delta nhỏ hơn 0 vì trường hợp đó vô nghiệm.",
+                "sourceIndex": 1,
+            }]
+        }, ensure_ascii=False)
+        parsed_neg = _extract_and_normalize_llm_questions(raw_neg_json, [], [])
+        self.assertEqual(len(parsed_neg), 1)
+        self.assertEqual(parsed_neg[0]["options"][parsed_neg[0]["answerIndex"]], "Delta lớn hơn 0")
 
         # #28: Fallback công thức Toán sinh câu hỏi chuẩn 100% từ PDF công thức
         math_refs = [

@@ -247,7 +247,7 @@ def compute_document_diff(
         # Tính tương đồng ở mức từ (token) cho tài liệu OCR để tránh báo 0% giả tạo
         old_toks = re.findall(r"\w+", old_text[:8000].lower())
         new_toks = re.findall(r"\w+", new_text[:8000].lower())
-        token_ratio = difflib.SequenceMatcher(None, old_toks, new_toks, autojunk=False).quick_ratio()
+        token_ratio = difflib.SequenceMatcher(None, old_toks, new_toks, autojunk=False).ratio()
         similarity_pct = round(token_ratio * 100, 1)
     else:
         similarity_pct = round(unit_ratio * 100, 1)
