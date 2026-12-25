@@ -474,6 +474,59 @@ class StudyServiceTestCase(unittest.TestCase):
         stages = asyncio.run(_collect_first_stages())
         self.assertIn("embedding_cold_load", stages)
 
+        async def _collect_section_stages():
+            stages_sec = []
+            with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
+                with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
+                    async def _fake_stream(*args, **kwargs):
+                        yield 'data: {"token": "ok"}\n\n'
+                        yield "data: [DONE]\n\n"
+                    with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
+                        async for line in stream_query(
+                            workspace_id=self.workspace_id,
+                            query="Tóm tắt bài 1 trong tài liệu",
+                            mode="local",
+                            reasoning_mode="fast",
+                        ):
+                            if line.startswith("data:") and "[DONE]" not in line:
+                                import json as _json
+                                payload = _json.loads(line[5:].strip())
+                                if payload.get("stage"):
+                                    stages_sec.append(payload["stage"])
+            return stages_sec
+
+        sec_stages = asyncio.run(_collect_section_stages())
+        self.assertNotIn("embedding_cold_load", sec_stages)
+
+    @patch("app.services.study_service.check_ollama_status", new_callable=AsyncMock)
+    @patch("app.services.study_service.httpx.AsyncClient")
+    def test_quiz_stream_stops_immediately_when_client_disconnects(
+        self, mock_async_client, mock_ollama_status
+    ):
+        mock_ollama_status.return_value = {
+            "running": True,
+            "available_models": ["qwen2.5:3b"],
+        }
+        from app.services.study_service import stream_ai_quiz
+
+        async def _always_disconnected():
+            return True
+
+        async def _collect():
+            chunks = []
+            async for chunk in stream_ai_quiz(
+                workspace_id=self.workspace_id,
+                difficulty="medium",
+                question_count=5,
+                is_disconnected=_always_disconnected,
+            ):
+                chunks.append(chunk)
+            return chunks
+
+        chunks = asyncio.run(_collect())
+        self.assertEqual(chunks, [])
+        mock_async_client.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

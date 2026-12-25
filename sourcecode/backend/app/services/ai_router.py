@@ -561,7 +561,15 @@ async def stream_query(
             from app.config import ENABLE_DENSE_RETRIEVAL
             from app.services.embedding_service import is_embedding_model_loaded
 
-            if ENABLE_DENSE_RETRIEVAL and not is_embedding_model_loaded():
+            active_profile = get_active_profile_config()
+            dense_allowed = ENABLE_DENSE_RETRIEVAL and bool(active_profile.get("enable_dense_retrieval", True))
+            skips_dense = bool(
+                _WORKSPACE_INVENTORY_RE.search(query)
+                or is_global_summary_query(query)
+                or detect_section_intent(query, history)
+                or detect_positional_intent(query)
+            )
+            if dense_allowed and not skips_dense and not is_embedding_model_loaded():
                 embedding_was_cold = True
                 yield f"data: {json.dumps({'stage': 'embedding_cold_load', 'stage_label': 'Đang nạp mô hình ngữ nghĩa BGE-M3 lần đầu (có thể mất 15–40s trên CPU)...'}, ensure_ascii=False)}\n\n"
             else:
@@ -583,7 +591,10 @@ async def stream_query(
                 document_ids=document_ids,
             )
             if embedding_was_cold:
-                yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đã nạp xong BGE-M3, đang tổng hợp câu trả lời...'}, ensure_ascii=False)}\n\n"
+                from app.services.embedding_service import is_embedding_model_loaded
+
+                if is_embedding_model_loaded():
+                    yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đã nạp xong BGE-M3, đang tổng hợp câu trả lời...'}, ensure_ascii=False)}\n\n"
 
     if is_disconnected and await is_disconnected():
         return

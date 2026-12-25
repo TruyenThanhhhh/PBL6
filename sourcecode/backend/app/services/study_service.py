@@ -8,9 +8,10 @@ import os
 import re
 import time
 from datetime import date, timedelta
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 import httpx
+from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
 from app.database import get_db_connection
@@ -459,6 +460,7 @@ async def _call_ollama_chat(
     timeout_sec: float = OLLAMA_TIMEOUT,
     num_predict: int = 1200,
     stream_salvage: bool = False,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> str:
     budget = _get_study_runtime_budget()
     effective_num_predict = (
@@ -513,6 +515,8 @@ async def _call_ollama_chat(
                         detail = body_bytes.decode("utf-8", errors="ignore").strip()[:300]
                         raise RuntimeError(f"Ollama trả về lỗi {resp.status_code}: {detail or resp.reason_phrase}")
                     async for line in resp.aiter_lines():
+                        if is_disconnected and await is_disconnected():
+                            break
                         if not line:
                             continue
                         try:
@@ -1306,11 +1310,15 @@ async def _iter_ai_quiz_events(
     question_count: int = 5,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """
     Sinh Quiz theo từng micro-batch gọn nhẹ (tối ưu prompt & token budget cho model 3B, mục tiêu < 30s/5 câu)
     và phát sự kiện tiến độ + từng lô câu hỏi ngay khi hoàn thành.
     """
+    if is_disconnected and await is_disconnected():
+        return
+
     count = min(max(question_count, 1), 20)
     budget = _get_study_runtime_budget()
     is_eco = budget["profile_id"] == "eco"
@@ -1325,15 +1333,18 @@ async def _iter_ai_quiz_events(
 
     max_chunks = min(18, max(8, count + 3))
     max_chars = 3600 if is_eco else 4800
-    context, source_refs = _get_document_context_items(
+    context, source_refs = await run_in_threadpool(
+        _get_document_context_items,
         workspace_id,
         document_id,
         document_ids,
-        max_chunks=max_chunks,
-        max_chars=max_chars,
-        focus_prompt=focus_prompt,
-        numbered_sources=True,
+        max_chunks,
+        max_chars,
+        focus_prompt,
+        True,
     )
+    if is_disconnected and await is_disconnected():
+        return
     if not context:
         yield {
             "type": "done",
@@ -1346,6 +1357,8 @@ async def _iter_ai_quiz_events(
         return
 
     chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    if is_disconnected and await is_disconnected():
+        return
     if model_error or not chosen_model:
         yield {
             "type": "error",
@@ -1417,6 +1430,8 @@ async def _iter_ai_quiz_events(
     deadline = time.monotonic() + total_budget_sec
 
     for b_idx, (ask_n, slice_context) in enumerate(batch_contexts):
+        if is_disconnected and await is_disconnected():
+            return
         if len(valid_questions) >= count:
             break
         remaining_time = deadline - time.monotonic()
@@ -1458,7 +1473,10 @@ async def _iter_ai_quiz_events(
                 timeout_sec=per_call_timeout,
                 num_predict=predict_tokens,
                 stream_salvage=True,
+                is_disconnected=is_disconnected,
             )
+            if is_disconnected and await is_disconnected():
+                return
             batch_qs = _extract_and_normalize_llm_questions(raw_res, source_refs, vocab_entries)
             new_qs: List[Dict[str, Any]] = []
             for q in batch_qs:
@@ -1558,6 +1576,7 @@ async def stream_ai_quiz(
     question_count: int = 5,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[str]:
     """Stream tiến độ và từng lô câu hỏi Quiz theo thời gian thực qua SSE."""
     async for evt in _iter_ai_quiz_events(
@@ -1568,7 +1587,10 @@ async def stream_ai_quiz(
         question_count=question_count,
         focus_prompt=focus_prompt,
         model=model,
+        is_disconnected=is_disconnected,
     ):
+        if is_disconnected and await is_disconnected():
+            return
         yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
 

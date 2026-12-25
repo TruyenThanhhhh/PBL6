@@ -179,6 +179,7 @@ async def create_study_quiz(
 @router.post("/quiz/stream")
 async def create_study_quiz_stream(
     req: StudyQuizRequest,
+    request: Request,
     user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
 ):
     """
@@ -193,6 +194,7 @@ async def create_study_quiz_stream(
             question_count=req.question_count,
             focus_prompt=req.focus_prompt,
             model=req.model or DEFAULT_LLM_MODEL,
+            is_disconnected=request.is_disconnected,
         ),
         media_type="text/event-stream",
         headers={

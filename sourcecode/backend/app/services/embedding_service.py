@@ -250,12 +250,19 @@ def embed_texts(texts: List[str], allow_unload: bool = True) -> Optional[List[Li
             if allow_unload and get_memory_gb()[1] < 1.4:
                 unload_embedding_model(trim_os=True)
             return out
-        except Exception:
-            logger.exception(
-                "Dense embedding backend '%s' unavailable with model %s",
-                backend,
-                EMBEDDING_MODEL,
-            )
+        except Exception as exc:
+            if backend == "onnx":
+                logger.warning(
+                    "ONNX embedding backend không khả dụng cho %s (%s) — tự động fallback về PyTorch CPU.",
+                    EMBEDDING_MODEL,
+                    exc,
+                )
+            else:
+                logger.exception(
+                    "Dense embedding backend '%s' unavailable with model %s",
+                    backend,
+                    EMBEDDING_MODEL,
+                )
 
     logger.error("Dense embedding unavailable; continuing with FTS5")
     return None
