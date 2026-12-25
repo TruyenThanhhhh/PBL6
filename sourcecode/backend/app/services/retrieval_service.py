@@ -844,7 +844,7 @@ def _get_workspace_vector_index(cursor: Any, workspace_id: str) -> Dict[str, Any
         if np is not None:
             vec = np.frombuffer(blob, dtype=np.float32, count=dims)
             v_norm = float(np.linalg.norm(vec))
-            norm_vec = (vec / v_norm).astype(np.float32) if v_norm > 0 else np.zeros(dims, dtype=np.float32)
+            norm_vec = (vec / v_norm).astype(np.float16) if v_norm > 0 else np.zeros(dims, dtype=np.float16)
         else:
             raw_list = unpack_vector(blob, dims)
             v_norm = math.sqrt(sum(x * x for x in raw_list))
@@ -859,7 +859,8 @@ def _get_workspace_vector_index(cursor: Any, workspace_id: str) -> Dict[str, Any
     buckets: Dict[int, Dict[str, Any]] = {}
     for dims, bucket in raw_buckets.items():
         if np is not None:
-            matrix = np.vstack(bucket["vecs"]).astype(np.float32)
+            # Lưu ma trận chuẩn hóa L2 dạng float16 để giảm 50% RAM cho LRU Vector Cache
+            matrix = np.vstack(bucket["vecs"])
             doc_ids_arr = np.asarray(bucket["doc_ids"], dtype=object)
             latest_arr = np.asarray(bucket["is_latest"], dtype=bool)
         else:
@@ -923,7 +924,7 @@ def _search_dense_candidates(
         if not np.any(mask):
             return []
         sub_indices = np.flatnonzero(mask)
-        scores = matrix[sub_indices] @ q_vec
+        scores = matrix[sub_indices].astype(np.float32, copy=False) @ q_vec
         for local_pos, orig_idx in enumerate(sub_indices):
             score = float(scores[local_pos])
             if score >= SIMILARITY_CUTOFF:
