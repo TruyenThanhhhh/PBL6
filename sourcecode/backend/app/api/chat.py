@@ -2,10 +2,11 @@ import base64
 import binascii
 import json
 import logging
+import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -20,12 +21,23 @@ from app.config import (
 )
 from app.database import get_db_connection
 from app.services.ai_router import answer_query, stream_query
+from app.services.embedding_service import unload_embedding_model
+from app.services.hardware_profile_service import (
+    get_hardware_profile_summary,
+    get_memory_gb,
+    set_selected_profile_mode,
+    trim_process_memory,
+)
 from app.services.llm_service import (
     check_ollama_status,
     get_cloud_byok_config,
+    is_vision_model_tag,
     mask_api_key,
     save_cloud_byok_config,
+    unload_ollama_models,
 )
+from app.services.reranker_service import unload_reranker_model
+from app.services.retrieval_service import invalidate_workspace_vector_cache
 from app.services.web_search_service import search_web
 
 router = APIRouter(prefix="/api/v1", tags=["Chat, Streaming & Conversations"])
@@ -37,12 +49,27 @@ class ChatTurn(BaseModel):
     content: str = Field(min_length=1, max_length=12000)
 
 
+def _validate_image_fields(image_base64: Optional[str], image_mime_type: Optional[str]) -> None:
+    if image_base64:
+        if not image_mime_type:
+            raise ValueError("Thiếu loại ảnh")
+        try:
+            raw = base64.b64decode(image_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("Ảnh gửi lên không hợp lệ") from exc
+        if len(raw) > 5 * 1024 * 1024:
+            raise ValueError("Ảnh tối đa 5 MB")
+    elif image_mime_type:
+        raise ValueError("Thiếu dữ liệu ảnh")
+
+
 class ChatQueryRequest(BaseModel):
     workspace_id: str = "default"
     conversation_id: Optional[str] = None
     query: str = Field(min_length=1, max_length=12000)
     model: Optional[str] = None
     mode: Optional[Literal["auto", "local", "web", "hybrid"]] = "auto"
+    reasoning_mode: Optional[Literal["auto", "fast", "deep"]] = "auto"
     web_search: bool = False
     top_k: int = Field(default=8, ge=1, le=30)
     selected_document_id: Optional[str] = Field(default=None, max_length=100)
@@ -53,17 +80,7 @@ class ChatQueryRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_image_payload(self):
-        if self.image_base64:
-            if not self.image_mime_type:
-                raise ValueError("Thiếu loại ảnh")
-            try:
-                raw = base64.b64decode(self.image_base64, validate=True)
-            except (binascii.Error, ValueError) as exc:
-                raise ValueError("Ảnh gửi lên không hợp lệ") from exc
-            if len(raw) > 5 * 1024 * 1024:
-                raise ValueError("Ảnh tối đa 5 MB")
-        elif self.image_mime_type:
-            raise ValueError("Thiếu dữ liệu ảnh")
+        _validate_image_fields(self.image_base64, self.image_mime_type)
         return self
 
 
@@ -76,10 +93,16 @@ class ChatStreamRequest(BaseModel):
     query: str = Field(min_length=1, max_length=12000)
     model: Optional[str] = None
     mode: Optional[Literal["auto", "local", "web", "hybrid"]] = "auto"
+    reasoning_mode: Optional[Literal["auto", "fast", "deep"]] = "auto"
     top_k: int = Field(default=8, ge=1, le=30)
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
-    image_base64: Optional[str] = None
+    image_base64: Optional[str] = Field(default=None, max_length=7_000_000)
     image_mime_type: Optional[Literal["image/png", "image/jpeg", "image/webp"]] = None
+
+    @model_validator(mode="after")
+    def validate_image_payload(self):
+        _validate_image_fields(self.image_base64, self.image_mime_type)
+        return self
 
 
 class ConversationCreateRequest(BaseModel):
@@ -139,20 +162,35 @@ def _ensure_conversation_record(
         )
 
 
+class HardwareProfileUpdateRequest(BaseModel):
+    mode: Literal["auto", "eco", "balanced", "performance"]
+
+
 @router.get("/status")
 async def get_system_status():
     ollama_info = await check_ollama_status()
     cloud_cfg = get_cloud_byok_config()
+    hardware_profile = get_hardware_profile_summary()
+    available_models = ollama_info.get("available_models") or []
     return {
         "status": "online",
         "database": "SQLite FTS5 Local",
-        "ollama": ollama_info,
+        "ollama": {
+            **ollama_info,
+            "vision_available": any(is_vision_model_tag(str(m)) for m in available_models),
+        },
         "cloud_byok": {
             "enabled": bool(cloud_cfg.get("enabled") and cloud_cfg.get("api_key")),
             "provider": cloud_cfg.get("provider", "gemini"),
             "model": cloud_cfg.get("model", "gemini-2.5-flash"),
         },
-        "dense_retrieval": {"enabled": ENABLE_DENSE_RETRIEVAL, "model": EMBEDDING_MODEL},
+        "dense_retrieval": {
+            "enabled": ENABLE_DENSE_RETRIEVAL,
+            "model": EMBEDDING_MODEL,
+            "rerank_enabled": hardware_profile["runtime"]["rerank_enabled"],
+            "fts_first_shortcut": hardware_profile["runtime"]["fts_first_shortcut"],
+        },
+        "hardware_profile": hardware_profile,
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
     }
@@ -188,13 +226,83 @@ async def update_cloud_byok_config_endpoint(
     )
 
 
+@router.patch("/system/hardware-profile")
+async def update_hardware_profile(
+    req: HardwareProfileUpdateRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Chuyển đổi hồ sơ hiệu năng AI (Auto / Eco / Balanced / Performance)."""
+    try:
+        profile = set_selected_profile_mode(req.mode)
+        return {"hardware_profile": profile, "message": f"Đã chuyển sang chế độ {profile['active_label']}"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/system/free-memory")
+async def free_system_memory(
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Dỡ ngay các model Embedding, Reranker, Vector Cache và Ollama đang chiếm RAM/VRAM."""
+    before_avail = get_memory_gb()[1]
+    freed_rerank = unload_reranker_model(trim_os=False)
+    freed_embed = unload_embedding_model(trim_os=False)
+    invalidate_workspace_vector_cache()
+    unloaded_ollama = await unload_ollama_models()
+    trim_process_memory()
+    after_avail = get_memory_gb()[1]
+    profile = get_hardware_profile_summary()
+    return {
+        "freed_embedding": freed_embed,
+        "freed_reranker": freed_rerank,
+        "unloaded_ollama_models": unloaded_ollama,
+        "available_ram_gb_before": before_avail,
+        "available_ram_gb_after": after_avail,
+        "hardware_profile": profile,
+        "message": (
+            f"Đã giải phóng bộ nhớ AI (RAM trống: {before_avail:.2f} GB → {after_avail:.2f} GB)."
+        ),
+    }
 # =============================================================================
 # 1. CHAT STREAMING & SYNCHRONOUS QUERY
 # =============================================================================
 
+def _load_recent_history_from_db(conn, session_id: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Tải các lượt hội thoại gần nhất kèm chunk_refs trích dẫn từ SQLite để khóa ngữ cảnh câu hỏi nối tiếp."""
+    rows = conn.execute(
+        """
+        SELECT sender, content, citations_json
+        FROM chat_messages
+        WHERE session_id = ? AND content IS NOT NULL AND TRIM(content) != ''
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT ?
+        """,
+        (session_id, limit),
+    ).fetchall()
+    turns: List[Dict[str, Any]] = []
+    for r in reversed(rows):
+        role = "assistant" if r["sender"] == "assistant" else "user"
+        turn_obj: Dict[str, Any] = {"role": role, "content": str(r["content"])}
+        if role == "assistant" and r["citations_json"]:
+            try:
+                raw_cits = json.loads(r["citations_json"]) or []
+                refs = [
+                    {"document_id": c["document_id"], "chunk_index": c["chunk_index"]}
+                    for c in raw_cits
+                    if isinstance(c, dict) and c.get("document_id") and c.get("chunk_index") is not None
+                ][:4]
+                if refs:
+                    turn_obj["chunk_refs"] = refs
+            except Exception:
+                pass
+        turns.append(turn_obj)
+    return turns
+
+
 @router.post("/chat/stream")
 async def stream_chat_knowledge_base(
     req: ChatStreamRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
@@ -202,6 +310,7 @@ async def stream_chat_knowledge_base(
     Đồng thời tự động lưu phiên hội thoại và tin nhắn vào cơ sở dữ liệu SQLite.
     """
     conn = get_db_connection()
+    history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
         conv_id = req.conversation_id or str(uuid.uuid4())
@@ -214,6 +323,8 @@ async def stream_chat_knowledge_base(
             req.model or DEFAULT_LLM_MODEL,
             req.notebook_id,
         )
+        if not history_turns and req.conversation_id:
+            history_turns = _load_recent_history_from_db(conn, conv_id)
 
         user_msg_id = str(uuid.uuid4())
         conn.execute(
@@ -232,7 +343,9 @@ async def stream_chat_knowledge_base(
         "citations": [],
         "model_used": req.model or DEFAULT_LLM_MODEL,
         "engine": "ollama_local",
+        "latency_seconds": None,
     }
+    started_at = time.perf_counter()
 
     async def sse_event_stream():
         try:
@@ -243,27 +356,43 @@ async def stream_chat_knowledge_base(
                 mode=req.mode or "auto",
                 include_web=(req.mode in ["web", "hybrid"]),
                 top_k=req.top_k,
-                history=[turn.model_dump() for turn in req.history],
+                history=history_turns,
                 image_base64=req.image_base64,
                 selected_document_id=req.selected_document_id,
                 document_ids=req.document_ids,
                 collector=collector,
+                is_disconnected=request.is_disconnected,
+                reasoning_mode=req.reasoning_mode or "auto",
             ):
+                if chunk.strip() == "data: [DONE]":
+                    elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
+                    collector["latency_seconds"] = elapsed
+                    tail_payload = {
+                        "latency_seconds": elapsed,
+                        "model_used": collector.get("model_used", req.model or DEFAULT_LLM_MODEL),
+                        "engine": collector.get("engine", "ollama_local"),
+                    }
+                    yield f"data: {json.dumps(tail_payload, ensure_ascii=False)}\n\n"
                 yield chunk
         finally:
             full_ans = collector.get("full_answer", "")
             citations = collector.get("citations", [])
+            action_res = collector.get("action_result")
             asst_model = collector.get("model_used", req.model or DEFAULT_LLM_MODEL)
+            elapsed = collector.get("latency_seconds")
+            if elapsed is None:
+                elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
             if full_ans:
                 db = get_db_connection()
                 try:
                     asst_msg_id = str(uuid.uuid4())
+                    action_json = json.dumps(action_res, ensure_ascii=False) if action_res else None
                     db.execute(
                         """
-                        INSERT INTO chat_messages (id, session_id, sender, content, citations_json, mode_used)
-                        VALUES (?, ?, 'assistant', ?, ?, ?)
+                        INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
+                        VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
                         """,
-                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), req.mode or "auto"),
+                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), action_json, req.mode or "auto", elapsed, asst_model),
                     )
                     db.execute(
                         """
@@ -300,6 +429,7 @@ async def query_knowledge_base(
     Endpoint truy vấn RAG đồng bộ (không streaming), hỗ trợ đa nguồn và đa phương thức.
     """
     conn = get_db_connection()
+    history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
         conv_id = req.conversation_id
@@ -312,6 +442,8 @@ async def query_knowledge_base(
                 req.mode or "auto",
                 req.model or DEFAULT_LLM_MODEL,
             )
+            if not history_turns:
+                history_turns = _load_recent_history_from_db(conn, conv_id)
             user_msg_id = str(uuid.uuid4())
             conn.execute(
                 """
@@ -324,34 +456,43 @@ async def query_knowledge_base(
     finally:
         conn.close()
 
+    started_at = time.perf_counter()
     result = await answer_query(
         workspace_id=req.workspace_id,
         query=req.query,
         model=req.model,
         include_web=(req.web_search or req.mode in ["web", "hybrid"]),
         top_k=req.top_k,
-        history=[turn.model_dump() for turn in req.history],
+        history=history_turns,
         image_base64=req.image_base64,
         selected_document_id=req.selected_document_id,
         document_ids=req.document_ids,
         mode=req.mode or "auto",
+        reasoning_mode=req.reasoning_mode or "auto",
     )
+    elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
+    result["latency_seconds"] = elapsed
 
     if req.conversation_id and result.get("answer"):
         conn = get_db_connection()
         try:
             asst_msg_id = str(uuid.uuid4())
+            action_res = result.get("action_result")
+            action_json = json.dumps(action_res, ensure_ascii=False) if action_res else None
             conn.execute(
                 """
-                INSERT INTO chat_messages (id, session_id, sender, content, citations_json, mode_used)
-                VALUES (?, ?, 'assistant', ?, ?, ?)
+                INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
+                VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     asst_msg_id,
                     req.conversation_id,
                     result["answer"],
                     json.dumps(result.get("citations", []), ensure_ascii=False),
+                    action_json,
                     req.mode or "auto",
+                    elapsed,
+                    result.get("model_used"),
                 ),
             )
             conn.execute(
@@ -524,7 +665,7 @@ def get_conversation_messages(
 
         rows = conn.execute(
             """
-            SELECT id, sender, content, citations_json, mode_used, latency_seconds, created_at
+            SELECT id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used, created_at
             FROM chat_messages
             WHERE session_id = ?
             ORDER BY created_at ASC
@@ -538,6 +679,10 @@ def get_conversation_messages(
                 citations = json.loads(r["citations_json"]) if r["citations_json"] else []
             except Exception:
                 citations = []
+            try:
+                action_result = json.loads(r["action_json"]) if r["action_json"] else None
+            except Exception:
+                action_result = None
             formatted_citations = []
             for idx, c in enumerate(citations):
                 formatted_citations.append({
@@ -545,8 +690,10 @@ def get_conversation_messages(
                     "documentId": c.get("document_id"),
                     "documentName": c.get("document_name") or c.get("title") or "Tài liệu",
                     "pageNumber": c.get("page_number"),
+                    "pageLabel": c.get("page_label") or (f"Trang {c['page_number']}" if c.get("page_number") is not None else None),
                     "chunkIndex": c.get("chunk_index"),
                     "snippet": c.get("snippet", ""),
+                    "fullText": c.get("full_text") or c.get("snippet", ""),
                     "sourceKind": "local" if c.get("document_id") else "web",
                     "url": c.get("url"),
                 })
@@ -557,6 +704,9 @@ def get_conversation_messages(
                 "content": r["content"],
                 "createdAt": r["created_at"],
                 "citations": formatted_citations,
+                **({"actionArtifact": action_result} if action_result else {}),
+                **({"latencySeconds": r["latency_seconds"]} if r["latency_seconds"] is not None else {}),
+                **({"modelId": r["model_used"]} if r["model_used"] else {}),
                 "modeUsed": r["mode_used"] or "auto",
                 "streaming": False,
             })

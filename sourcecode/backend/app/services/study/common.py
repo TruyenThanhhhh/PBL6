@@ -13,25 +13,31 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
+from app.services.hardware_profile_service import (
+    get_active_profile_config,
+    get_recommended_keep_alive,
+)
 from app.services.llm_service import check_ollama_status, resolve_available_chat_model
 
 logger = logging.getLogger(__name__)
 
 
+def _resolve_facade_attr(name: str, default: Any) -> Any:
+    """Ưu tiên thuộc tính đã được patch trên facade `app.services.study_service` (tương thích ngược mock/test)."""
+    facade = sys.modules.get("app.services.study_service")
+    if facade is not None and hasattr(facade, name):
+        return getattr(facade, name)
+    return default
+
+
 def _get_check_ollama_status():
     """Trả về hàm check_ollama_status (ưu tiên bản patch trên facade study_service nếu có)."""
-    facade = sys.modules.get("app.services.study_service")
-    if facade is not None and hasattr(facade, "check_ollama_status"):
-        return facade.check_ollama_status
-    return check_ollama_status
+    return _resolve_facade_attr("check_ollama_status", check_ollama_status)
 
 
 def _get_httpx():
     """Trả về module httpx (ưu tiên bản patch trên facade study_service nếu có)."""
-    facade = sys.modules.get("app.services.study_service")
-    if facade is not None and hasattr(facade, "httpx"):
-        return facade.httpx
-    return httpx
+    return _resolve_facade_attr("httpx", httpx)
 
 
 def _parse_json_response(raw: str) -> Any:
@@ -208,6 +214,34 @@ async def _ensure_ollama_chat_model(
     return chosen_model, None
 
 
+def _get_study_runtime_budget() -> Dict[str, Any]:
+    """Lấy ngưỡng context và token sinh theo hồ sơ phần cứng hiện hành (Eco / Balanced / Performance)."""
+    profile = get_active_profile_config()
+    profile_id = str(profile.get("id") or "balanced").lower()
+    num_ctx = int(profile.get("num_ctx") or 4096)
+    profile_num_predict = int(profile.get("num_predict") or 1200)
+    if profile_id == "eco":
+        summary_max_chars = 1500
+        summary_max_chunks = 6
+        summary_num_predict = min(profile_num_predict, 450)
+    elif profile_id == "performance":
+        summary_max_chars = 4500
+        summary_max_chunks = 10
+        summary_num_predict = min(profile_num_predict, 900)
+    else:
+        summary_max_chars = 3200
+        summary_max_chunks = 8
+        summary_num_predict = min(profile_num_predict, 700)
+    return {
+        "profile_id": profile_id,
+        "num_ctx": num_ctx,
+        "num_predict": profile_num_predict,
+        "summary_max_chars": summary_max_chars,
+        "summary_max_chunks": summary_max_chunks,
+        "summary_num_predict": summary_num_predict,
+    }
+
+
 async def _call_ollama_chat(
     system_prompt: str,
     user_prompt: str,
@@ -216,6 +250,12 @@ async def _call_ollama_chat(
     timeout_sec: float = OLLAMA_TIMEOUT,
     num_predict: int = 1200,
 ) -> str:
+    budget = _get_study_runtime_budget()
+    effective_num_predict = (
+        min(num_predict, budget["num_predict"])
+        if budget["profile_id"] == "eco" and num_predict > budget["num_predict"]
+        else num_predict
+    )
     payload: Dict[str, Any] = {
         "model": model,
         "messages": [
@@ -223,12 +263,12 @@ async def _call_ollama_chat(
             {"role": "user", "content": user_prompt},
         ],
         "stream": False,
-        "keep_alive": "30m",
+        "keep_alive": get_recommended_keep_alive(),
         "options": {
             "temperature": 0.4 if json_mode else 0.7,
             "top_p": 0.9,
-            "num_predict": num_predict,
-            "num_ctx": 4096,
+            "num_predict": effective_num_predict,
+            "num_ctx": budget["num_ctx"],
         },
     }
     if json_mode:

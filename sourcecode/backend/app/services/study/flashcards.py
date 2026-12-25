@@ -12,6 +12,7 @@ from app.services.study.common import (
     _extract_prose_statements,
     _make_citation_from_ref,
     _parse_json_response,
+    _resolve_facade_attr,
     _resolve_question_citation,
     _salvage_json_objects,
 )
@@ -349,7 +350,8 @@ async def generate_ai_flashcards(
             "is_mock": False,
         }
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         return {
             "title": "Bộ thẻ Flashcards",
@@ -412,8 +414,9 @@ async def generate_ai_flashcards(
     valid_cards: List[Dict[str, Any]] = []
     llm_error: Optional[Exception] = None
 
+    call_fn = _resolve_facade_attr("_call_ollama_chat", _call_ollama_chat)
     try:
-        raw_res = await _call_ollama_chat(
+        raw_res = await call_fn(
             system_prompt,
             user_prompt,
             model=chosen_model,

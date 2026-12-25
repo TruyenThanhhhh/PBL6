@@ -6,10 +6,13 @@ import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
+from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.study.common import (
     _call_ollama_chat,
     _ensure_ollama_chat_model,
     _get_httpx,
+    _get_study_runtime_budget,
+    _resolve_facade_attr,
 )
 from app.services.study.context import (
     _get_document_context_items,
@@ -26,13 +29,15 @@ def _prepare_summary_prompts(
     document_ids: Optional[List[str]] = None,
     focus_prompt: Optional[str] = None,
 ) -> tuple[str, str, str]:
-    """Chuẩn bị ngữ cảnh tinh gọn (tối ưu tốc độ prefill trên CPU) và cặp system/user prompt cho Tóm tắt AI."""
+    """Chuẩn bị ngữ cảnh tinh gọn theo hồ sơ phần cứng và cặp system/user prompt cho Tóm tắt AI."""
+    budget = _get_study_runtime_budget()
+    summary_max_chars = int(budget["summary_max_chars"])
     context, source_refs = _get_document_context_items(
         workspace_id=workspace_id,
         document_id=document_id,
         document_ids=document_ids,
-        max_chunks=6,
-        max_chars=1500,
+        max_chunks=int(budget["summary_max_chunks"]),
+        max_chars=summary_max_chars,
         focus_prompt=focus_prompt,
         numbered_sources=False,
     )
@@ -57,7 +62,7 @@ def _prepare_summary_prompts(
                 break
         effective_context = "\n".join(sampled_lines)
     else:
-        effective_context = context[:1500]
+        effective_context = context[:summary_max_chars]
 
     system_prompt = (
         "Bạn là Trợ lý Học tập AI. Tóm tắt ngắn gọn tài liệu bằng tiếng Việt (Markdown) theo 3 mục:\n"
@@ -93,7 +98,8 @@ async def generate_ai_summary(
             "is_mock": False,
         }
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         return {
             "title": "Tóm tắt tài liệu",
@@ -102,12 +108,14 @@ async def generate_ai_summary(
             "is_mock": True,
         }
 
+    call_fn = _resolve_facade_attr("_call_ollama_chat", _call_ollama_chat)
+    budget = _get_study_runtime_budget()
     try:
-        markdown_res = await _call_ollama_chat(
+        markdown_res = await call_fn(
             system_prompt,
             user_prompt,
             model=chosen_model,
-            num_predict=450,
+            num_predict=int(budget["summary_num_predict"]),
         )
         return {
             "title": summary_title,
@@ -141,13 +149,15 @@ async def stream_ai_summary(
         yield f"data: {json.dumps({'type': 'done', 'title': 'Tóm tắt tài liệu', 'markdown': 'Chưa tìm thấy nội dung văn bản từ các tài liệu được chọn.', 'is_mock': False}, ensure_ascii=False)}\n\n"
         return
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         yield f"data: {json.dumps({'type': 'error', 'title': 'Tóm tắt tài liệu', 'error': model_error or 'Dịch vụ AI Ollama chưa chạy.', 'is_mock': True}, ensure_ascii=False)}\n\n"
         return
 
     yield f"data: {json.dumps({'type': 'meta', 'title': summary_title, 'is_mock': False}, ensure_ascii=False)}\n\n"
 
+    budget = _get_study_runtime_budget()
     payload: Dict[str, Any] = {
         "model": chosen_model,
         "messages": [
@@ -155,12 +165,12 @@ async def stream_ai_summary(
             {"role": "user", "content": user_prompt},
         ],
         "stream": True,
-        "keep_alive": "30m",
+        "keep_alive": get_recommended_keep_alive(),
         "options": {
             "temperature": 0.7,
             "top_p": 0.9,
-            "num_predict": 450,
-            "num_ctx": 4096,
+            "num_predict": int(budget["summary_num_predict"]),
+            "num_ctx": int(budget["num_ctx"]),
         },
     }
 

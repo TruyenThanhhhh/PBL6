@@ -11,6 +11,7 @@ from app.services.study.common import (
     _call_ollama_chat,
     _ensure_ollama_chat_model,
     _parse_json_response,
+    _resolve_facade_attr,
 )
 from app.services.study.context import _get_document_context
 
@@ -73,7 +74,8 @@ async def generate_ai_mindmap(
             "is_mock": False,
         }
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         return {
             "root": None,
@@ -102,8 +104,9 @@ async def generate_ai_mindmap(
         user_prompt += f"TRỌNG TÂM YÊU CẦU: {focus_prompt.strip()}\n\n"
     user_prompt += "Hãy tạo cây Mindmap dạng JSON object theo đúng cấu trúc:"
 
+    call_fn = _resolve_facade_attr("_call_ollama_chat", _call_ollama_chat)
     try:
-        raw_res = await _call_ollama_chat(system_prompt, user_prompt, model=chosen_model, json_mode=True)
+        raw_res = await call_fn(system_prompt, user_prompt, model=chosen_model, json_mode=True)
         data = _parse_json_response(raw_res)
         root = _normalize_mindmap_node(data, depth=0, max_depth=depth_limit)
         if not root:
@@ -144,7 +147,8 @@ async def generate_ai_notes(
             "is_mock": False,
         }
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         return {
             "title": "Ghi chú học tập",
@@ -169,8 +173,9 @@ async def generate_ai_notes(
         user_prompt += f"TRỌNG TÂM YÊU CẦU: {focus_prompt.strip()}\n\n"
     user_prompt += "Hãy soạn ghi chú học tập theo đúng cấu trúc trên:"
 
+    call_fn = _resolve_facade_attr("_call_ollama_chat", _call_ollama_chat)
     try:
-        markdown_res = await _call_ollama_chat(system_prompt, user_prompt, model=chosen_model)
+        markdown_res = await call_fn(system_prompt, user_prompt, model=chosen_model)
         return {
             "title": "Ghi chú AI · " + (focus_prompt[:40] + "..." if focus_prompt else "Tài liệu học tập"),
             "markdown": markdown_res,
@@ -213,7 +218,8 @@ async def generate_ai_plan(
             "is_mock": False,
         }
 
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
+    chosen_model, model_error = await ensure_fn(model)
     if model_error or not chosen_model:
         return {
             "tasks": [],
@@ -245,8 +251,9 @@ async def generate_ai_plan(
         user_prompt += f"TRỌNG TÂM LỘ TRÌNH: {focus_prompt.strip()}\n\n"
     user_prompt += f"Hãy tạo lộ trình học tập trong {span} ngày kể từ {base_date.isoformat()}, trả về JSON object có key 'tasks':"
 
+    call_fn = _resolve_facade_attr("_call_ollama_chat", _call_ollama_chat)
     try:
-        raw_res = await _call_ollama_chat(system_prompt, user_prompt, model=chosen_model, json_mode=True)
+        raw_res = await call_fn(system_prompt, user_prompt, model=chosen_model, json_mode=True)
         data = _parse_json_response(raw_res)
         raw_tasks = data if isinstance(data, list) else data.get("tasks", [])
         if not isinstance(raw_tasks, list):
