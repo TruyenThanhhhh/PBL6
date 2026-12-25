@@ -76,7 +76,7 @@ function withCitationChips(text: string, maxCitationRef?: number) {
     .replace(/^(\*{1,2})\[(\d{1,3})\](?!\*{1,2})\s*$/gm, "[$2]")
   // Làm sạch ký hiệu LaTeX thô và chỉ chuẩn hóa thẻ đóng ngoặc ']' thật sự (không nuốt văn bản sau dấu ':')
   const cleaned = cleanMathDisplay(normalizedHeading)
-    .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*[:\-]\s*[^\]\n"]{2,160}\]"?/gi, "[$1]")
+    .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*[:-]\s*[^\]\n"]{2,160}\]"?/gi, "[$1]")
     .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*\]?"?/gi, "[$1]")
   const cap = typeof maxCitationRef === "number" ? maxCitationRef : 25
   return cleaned.replace(/(?<![A-Za-z0-9_])\[(\d{1,3})\]/g, (full, n: string) => {

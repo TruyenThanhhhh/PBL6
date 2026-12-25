@@ -8,9 +8,10 @@ import os
 import re
 import time
 from datetime import date, timedelta
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 import httpx
+from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
 from app.database import get_db_connection
@@ -638,6 +639,7 @@ async def _call_ollama_chat(
     num_predict: int = 1200,
     allow_extended_predict: bool = False,
     stream_salvage: bool = False,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> str:
     budget = _get_study_runtime_budget()
     if allow_extended_predict:
@@ -679,7 +681,7 @@ async def _call_ollama_chat(
             payload["stream"] = True
             stream_timeout = httpx.Timeout(
                 connect=10.0,
-                read=min(max(timeout_sec, 35.0), 75.0),
+                read=min(max(timeout_sec, 25.0), 60.0),
                 write=15.0,
                 pool=10.0,
             )
@@ -697,6 +699,8 @@ async def _call_ollama_chat(
                         detail = body_bytes.decode("utf-8", errors="ignore").strip()[:300]
                         raise RuntimeError(f"Ollama trả về lỗi {resp.status_code}: {detail or resp.reason_phrase}")
                     async for line in resp.aiter_lines():
+                        if is_disconnected and await is_disconnected():
+                            break
                         if not line:
                             continue
                         try:
@@ -2616,7 +2620,7 @@ _QUIZ_BATCH_ANGLES = [
 
 
 def _format_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int) -> str:
-    """Định dạng một nhóm đoạn nguồn giữ nguyên số thứ tự [Nguồn k] để ánh xạ Citation chính xác."""
+    """Định dạng một nhóm đoạn nguồn gọn giữ nguyên số thứ tự [Nguồn k] để ánh xạ Citation chính xác."""
     parts: List[str] = []
     used = 0
     for ref in refs_slice:
@@ -2626,15 +2630,18 @@ def _format_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int) -> s
         ref_idx = ref.get("ref_index", 1)
         doc_name = ref.get("documentName") or "Tài liệu"
         page_num = ref.get("pageNumber") or 1
-        block = f"[Nguồn {ref_idx} · {doc_name} - Trang {page_num}]:\n{raw}"
+        block = f"[Nguồn {ref_idx} · {doc_name} - Tr.{page_num}]:\n{raw}"
         rem = char_limit - used
-        if rem <= 120:
+        if rem <= 100:
             break
         if len(block) > rem:
             block = block[:rem].rstrip()
         parts.append(block)
         used += len(block) + 2
     return "\n\n".join(parts)
+
+
+_format_quiz_source_slice = _format_source_slice
 
 
 def _build_math_formula_grounded_questions(
@@ -2772,6 +2779,320 @@ def _build_math_formula_grounded_questions(
     return built
 
 
+async def _iter_ai_quiz_events(
+    workspace_id: str,
+    document_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
+    difficulty: str = "medium",
+    question_count: int = 5,
+    focus_prompt: Optional[str] = None,
+    model: str = DEFAULT_LLM_MODEL,
+    quiz_style: str = "auto",
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
+) -> AsyncIterator[Dict[str, Any]]:
+    """
+    Sinh Quiz theo từng micro-batch gọn nhẹ (tối ưu prompt & token budget cho model 3B, mục tiêu < 30s/5 câu)
+    và phát sự kiện tiến độ + từng lô câu hỏi ngay khi hoàn thành.
+    """
+    if is_disconnected and await is_disconnected():
+        return
+
+    count = min(max(question_count, 1), 20)
+    budget = _get_study_runtime_budget()
+    is_eco = budget["profile_id"] == "eco"
+
+    yield {
+        "type": "progress",
+        "stage": "preparing",
+        "label": "Đang trích xuất ngữ cảnh tài liệu nguồn...",
+        "completed": 0,
+        "total": count,
+    }
+
+    max_chunks = min(18, max(8, count + 3))
+    max_chars = 3600 if is_eco else 4800
+    context, source_refs = await run_in_threadpool(
+        _get_document_context_items,
+        workspace_id,
+        document_id,
+        document_ids,
+        max_chunks,
+        max_chars,
+        focus_prompt,
+        True,
+    )
+    if is_disconnected and await is_disconnected():
+        return
+    if not context:
+        yield {
+            "type": "done",
+            "title": "Quiz trắc nghiệm",
+            "difficulty": difficulty,
+            "questions": [],
+            "error": "Chưa có nội dung tài liệu để tạo câu hỏi trắc nghiệm.",
+            "is_mock": False,
+        }
+        return
+
+    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    if is_disconnected and await is_disconnected():
+        return
+    if model_error or not chosen_model:
+        yield {
+            "type": "error",
+            "title": "Quiz trắc nghiệm",
+            "difficulty": difficulty,
+            "questions": [],
+            "error": model_error or "Ollama chưa được khởi động.",
+            "is_mock": True,
+        }
+        return
+
+    clean_focus = (focus_prompt or "").strip()
+    semantic_focus = clean_focus if clean_focus and not _is_generic_focus_prompt(clean_focus) else None
+    eff_style = quiz_style if quiz_style in _QUIZ_STYLE_GUIDE else "auto"
+    primary_doc_name = source_refs[0]["documentName"] if source_refs else "Tài liệu học tập"
+    title_topic = (semantic_focus or clean_focus or primary_doc_name).strip()
+    if len(title_topic) > 48:
+        title_topic = title_topic[:45].rstrip() + "..."
+    quiz_title = f"Quiz · {title_topic}"
+
+    yield {
+        "type": "meta",
+        "title": quiz_title,
+        "difficulty": difficulty,
+        "quiz_style": eff_style,
+        "total": count,
+        "is_mock": False,
+    }
+
+    vocab_entries = _extract_vocab_entries(source_refs)
+    is_vocab_mode = len(vocab_entries) >= 8 and eff_style != "concept"
+    total_raw_chars = sum(len(str(r.get("_raw_text") or "")) for r in source_refs)
+
+    # Chia thành các micro-batch nhỏ (2-3 câu/lô) với ngữ cảnh cô đọng để model 3B sinh nhanh (< 15s/lô) và stream sớm
+    batch_contexts: List[tuple[int, str]] = []
+    if is_vocab_mode:
+        prioritized_vocab = _prioritize_vocab_by_focus(vocab_entries, semantic_focus)
+        sampled_vocab_lines: List[str] = []
+        step = max(1, len(prioritized_vocab) // 16)
+        for idx in range(0, len(prioritized_vocab), step):
+            ve = prioritized_vocab[idx]
+            ref_idx = ve["ref"].get("ref_index", 1)
+            sampled_vocab_lines.append(
+                f"[Nguồn {ref_idx}] {ve['term']} ({ve['reading']}): {ve['meaning']}"
+            )
+            if len(sampled_vocab_lines) >= 16:
+                break
+        batch_contexts.append((min(count, 3), "\n".join(sampled_vocab_lines)))
+    else:
+        llm_total = min(count, 5 if is_eco else 6)
+        if total_raw_chars < 220 or llm_total <= 3:
+            batch_sizes = [llm_total]
+        elif llm_total <= 5:
+            batch_sizes = [3, llm_total - 3]
+        else:
+            batch_sizes = [3, 3]
+        per_batch_chars = 1050 if is_eco else 1350
+        n_batches = len(batch_sizes)
+        for b_idx, ask_n in enumerate(batch_sizes):
+            if ask_n <= 0:
+                continue
+            if len(source_refs) >= n_batches:
+                chunk_start = (b_idx * len(source_refs)) // n_batches
+                chunk_end = max(chunk_start + 1, ((b_idx + 1) * len(source_refs)) // n_batches)
+                refs_slice = source_refs[chunk_start:chunk_end]
+            else:
+                refs_slice = source_refs
+            slice_text = _format_quiz_source_slice(refs_slice, per_batch_chars) or context[:per_batch_chars]
+            batch_contexts.append((ask_n, slice_text))
+
+    valid_questions: List[Dict[str, Any]] = []
+    seen_prompts: set[str] = set()
+    llm_error: Optional[Exception] = None
+    total_budget_sec = min(OLLAMA_TIMEOUT, 45.0 if is_eco else 60.0)
+    deadline = time.monotonic() + total_budget_sec
+
+    for b_idx, (ask_n, slice_context) in enumerate(batch_contexts):
+        if is_disconnected and await is_disconnected():
+            return
+        if len(valid_questions) >= count:
+            break
+        remaining_time = deadline - time.monotonic()
+        if b_idx > 0 and remaining_time < 8.0:
+            break
+
+        yield {
+            "type": "progress",
+            "stage": "generating",
+            "label": f"Đang sinh lô câu hỏi {b_idx + 1}/{len(batch_contexts)} bằng {chosen_model}...",
+            "completed": len(valid_questions),
+            "total": count,
+        }
+
+        per_call_timeout = min(OLLAMA_TIMEOUT, max(15.0, min(remaining_time, 22.0 if is_eco else 28.0)))
+        predict_tokens = min(460, max(240, ask_n * 140))
+
+        # Prompt cô đọng tối ưu cho model 3B: giảm ~60% token đầu vào và ép giải thích ngắn 1 câu để tăng tốc sinh JSON
+        system_prompt = (
+            "Soạn trắc nghiệm tiếng Việt 4 lựa chọn bám sát NGUỒN ([Nguồn N]). "
+            "Không hỏi ngoài tài liệu, không dùng tiếng Anh. "
+            'Trả về DUY NHẤT JSON: {"questions":[{"prompt":"...","options":["A","B","C","D"],"answerIndex":0,"explanation":"Ngắn gọn 1 câu <= 20 từ","sourceIndex":1}]}\n'
+            f"Tạo đúng {ask_n} câu khác nhau (answerIndex 0-3, độ khó {difficulty})."
+        )
+        user_prompt = f"NGUỒN:\n{slice_context}\n"
+        if semantic_focus:
+            user_prompt += f"YÊU CẦU RIÊNG CỦA NGƯỜI HỌC (TRỌNG TÂM): {semantic_focus}\n"
+        if valid_questions:
+            prev_brief = "; ".join(q["prompt"][:60] for q in valid_questions[-4:])
+            user_prompt += f"TRÁNH TRÙNG: {prev_brief}\n"
+        user_prompt += f"JSON {ask_n} câu:"
+
+        try:
+            raw_res = await _call_ollama_chat(
+                system_prompt,
+                user_prompt,
+                model=chosen_model,
+                json_mode=True,
+                timeout_sec=per_call_timeout,
+                num_predict=predict_tokens,
+                stream_salvage=True,
+                is_disconnected=is_disconnected,
+            )
+            if is_disconnected and await is_disconnected():
+                return
+            batch_qs = _extract_and_normalize_llm_questions(raw_res, source_refs, vocab_entries)
+            new_qs: List[Dict[str, Any]] = []
+            for q in batch_qs:
+                p_key = str(q.get("prompt") or "").strip().lower()
+                if not p_key or p_key in seen_prompts:
+                    continue
+                seen_prompts.add(p_key)
+                q["id"] = f"ai-q-{len(valid_questions) + 1}"
+                valid_questions.append(q)
+                new_qs.append(q)
+            if new_qs:
+                yield {
+                    "type": "batch",
+                    "questions": new_qs,
+                    "completed": min(count, len(valid_questions)),
+                    "total": count,
+                }
+        except Exception as exc:
+            llm_error = exc
+            logger.warning(
+                "LLM sinh Quiz lô %d/%d gặp lỗi hoặc quá thời gian: %s",
+                b_idx + 1,
+                len(batch_contexts),
+                exc,
+            )
+
+    # Bổ sung câu hỏi trực tiếp từ tài liệu nguồn nếu LLM trả về thiếu số lượng
+    needed = count - len(valid_questions)
+    if needed > 0:
+        yield {
+            "type": "progress",
+            "stage": "finalizing",
+            "label": f"Đang hoàn thiện {needed} câu hỏi bám sát tài liệu gốc...",
+            "completed": len(valid_questions),
+            "total": count,
+        }
+        existing_prompts = {q["prompt"].lower() for q in valid_questions}
+        topup_batch: List[Dict[str, Any]] = []
+        if len(vocab_entries) >= 4:
+            vocab_topup = _build_vocab_grounded_questions(
+                vocab_entries,
+                needed=needed,
+                existing_prompts=existing_prompts,
+                semantic_focus=semantic_focus,
+            )
+            valid_questions.extend(vocab_topup)
+            topup_batch.extend(vocab_topup)
+
+        needed = count - len(valid_questions)
+        if needed > 0:
+            math_topup = _build_math_formula_grounded_questions(
+                source_refs,
+                needed=needed,
+                existing_prompts=existing_prompts,
+                semantic_focus=semantic_focus,
+            )
+            valid_questions.extend(math_topup)
+            topup_batch.extend(math_topup)
+
+        needed = count - len(valid_questions)
+        if needed > 0 and (total_raw_chars >= 160 or not valid_questions):
+            prose_topup = _build_prose_grounded_questions(
+                source_refs,
+                needed=needed,
+                existing_prompts=existing_prompts,
+            )
+            valid_questions.extend(prose_topup)
+            topup_batch.extend(prose_topup)
+
+        if topup_batch:
+            yield {
+                "type": "batch",
+                "questions": topup_batch,
+                "completed": min(count, len(valid_questions)),
+                "total": count,
+            }
+
+    if not valid_questions and llm_error is not None:
+        logger.exception("Lỗi khi sinh Quiz bằng AI: %s", llm_error)
+        yield {
+            "type": "error",
+            "title": "Quiz trắc nghiệm",
+            "difficulty": difficulty,
+            "quiz_style": eff_style,
+            "questions": [],
+            "error": f"Không thể sinh câu hỏi: {str(llm_error)}",
+            "is_mock": True,
+        }
+        return
+
+    final_questions = valid_questions[:count]
+    for idx, q in enumerate(final_questions):
+        q["id"] = f"ai-q-{idx + 1}"
+
+    yield {
+        "type": "done",
+        "title": quiz_title,
+        "questions": final_questions,
+        "difficulty": difficulty,
+        "quiz_style": eff_style,
+        "is_mock": False,
+    }
+
+
+async def stream_ai_quiz(
+    workspace_id: str,
+    document_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
+    difficulty: str = "medium",
+    question_count: int = 5,
+    focus_prompt: Optional[str] = None,
+    model: str = DEFAULT_LLM_MODEL,
+    quiz_style: str = "auto",
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
+) -> AsyncIterator[str]:
+    """Stream tiến độ và từng lô câu hỏi Quiz theo thời gian thực qua SSE."""
+    async for evt in _iter_ai_quiz_events(
+        workspace_id=workspace_id,
+        document_id=document_id,
+        document_ids=document_ids,
+        difficulty=difficulty,
+        question_count=question_count,
+        focus_prompt=focus_prompt,
+        model=model,
+        quiz_style=quiz_style,
+        is_disconnected=is_disconnected,
+    ):
+        if is_disconnected and await is_disconnected():
+            return
+        yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+
+
 async def generate_ai_quiz(
     workspace_id: str,
     document_id: Optional[str] = None,
@@ -2787,265 +3108,27 @@ async def generate_ai_quiz(
     Chia thành các lô ngắn (3-4 câu/lô) trên nhiều lát cắt tài liệu với góc hỏi đa dạng để model local
     sinh câu hỏi tự nhiên, giàu tính sư phạm và tránh quá hạn (timeout) rơi toàn bộ về fallback.
     """
-    count = min(max(question_count, 1), 20)
-    budget = _get_study_runtime_budget()
-    is_eco = budget["profile_id"] == "eco"
-
-    max_chunks = min(20, max(12, count + 4))
-    max_chars = 5200 if is_eco else 7600
-    context, source_refs = _get_document_context_items(
-        workspace_id,
-        document_id,
-        document_ids,
-        max_chunks=max_chunks,
-        max_chars=max_chars,
-        focus_prompt=focus_prompt,
-        numbered_sources=True,
-    )
-    if not context:
-        return {
-            "title": "Quiz trắc nghiệm",
-            "questions": [],
-            "error": "Chưa có nội dung tài liệu để tạo câu hỏi trắc nghiệm.",
-            "is_mock": False,
-        }
-
-    chosen_model, model_error = await _ensure_ollama_chat_model(model)
-    if model_error or not chosen_model:
-        return {
-            "title": "Quiz trắc nghiệm",
-            "questions": [],
-            "error": model_error or "Ollama chưa được khởi động.",
-            "is_mock": True,
-        }
-
-    clean_focus = (focus_prompt or "").strip()
-    semantic_focus = clean_focus if clean_focus and not _is_generic_focus_prompt(clean_focus) else None
     eff_style = quiz_style if quiz_style in _QUIZ_STYLE_GUIDE else "auto"
-    vocab_entries = _extract_vocab_entries(source_refs)
-    is_vocab_mode = len(vocab_entries) >= 8 and eff_style != "concept"
-
-    total_raw_chars = sum(len(str(r.get("_raw_text") or "")) for r in source_refs)
-    diff_instruction = _QUIZ_DIFFICULTY_GUIDE.get(difficulty, _QUIZ_DIFFICULTY_GUIDE["medium"])
-    style_instruction = _QUIZ_STYLE_GUIDE.get(eff_style, _QUIZ_STYLE_GUIDE["auto"])
-
-    # Lập kế hoạch chia lô ngắn để model local (3b/7b trên CPU) phản hồi nhanh, ổn định và đa dạng dạng câu hỏi
-    batch_contexts: List[tuple[int, str, str]] = []
-    if is_vocab_mode:
-        prioritized_vocab = _prioritize_vocab_by_focus(vocab_entries, semantic_focus)
-        sample_cap = 22 if is_eco else 32
-        sampled_vocab_lines: List[str] = []
-        step = max(1, len(prioritized_vocab) // sample_cap)
-        for idx in range(0, len(prioritized_vocab), step):
-            ve = prioritized_vocab[idx]
-            ref_idx = ve["ref"].get("ref_index", 1)
-            note_part = f" ({ve['note']})" if ve.get("note") else ""
-            reading_part = f" | Cách đọc: {ve['reading']}" if ve["term"] != ve["reading"] else ""
-            sampled_vocab_lines.append(
-                f"[Nguồn {ref_idx}] Thuật ngữ/Từ: {ve['term']}{note_part}{reading_part} | Nghĩa: {ve['meaning']}"
-            )
-            if len(sampled_vocab_lines) >= sample_cap:
-                break
-
-        llm_total = min(count, 6 if is_eco else min(count, 10))
-        if semantic_focus or eff_style in ("application", "mixed") or difficulty == "hard":
-            batch_size = 3 if is_eco else 4
-        else:
-            llm_total = min(count, 4 if is_eco else 6)
-            batch_size = 4
-
-        n_batches = max(1, (llm_total + batch_size - 1) // batch_size)
-        remaining_ask = llm_total
-        for b_idx in range(n_batches):
-            ask_n = min(batch_size, remaining_ask)
-            if ask_n <= 0:
-                break
-            remaining_ask -= ask_n
-            start_i = (b_idx * len(sampled_vocab_lines)) // n_batches
-            end_i = max(start_i + 8, ((b_idx + 1) * len(sampled_vocab_lines)) // n_batches)
-            slice_lines = sampled_vocab_lines[start_i:end_i] or sampled_vocab_lines
-            angle = (
-                "Đa dạng kiểu hỏi từ vựng: hỏi nghĩa tiếng Việt của từ, cho mô tả/nghĩa chọn từ đúng, "
-                "và câu hỏi ngữ cảnh vận dụng từ vựng (4 lựa chọn cùng loại, độ dài tương đương)."
-            )
-            batch_contexts.append((ask_n, "\n".join(slice_lines), angle))
-    else:
-        llm_total = min(count, 8 if is_eco else min(count, 12))
-        if total_raw_chars < 220:
-            batch_size = llm_total
-        elif is_eco:
-            batch_size = 2 if llm_total >= 4 else llm_total
-        else:
-            batch_size = 3 if llm_total <= 6 else 4
-        n_batches = min(5, max(1, (llm_total + batch_size - 1) // batch_size))
-        per_batch_chars = 1200 if is_eco else 1550
-        remaining_ask = llm_total
-        for b_idx in range(n_batches):
-            ask_n = min(batch_size, remaining_ask)
-            if ask_n <= 0:
-                break
-            remaining_ask -= ask_n
-            if len(source_refs) >= n_batches:
-                chunk_start = (b_idx * len(source_refs)) // n_batches
-                chunk_end = max(chunk_start + 1, ((b_idx + 1) * len(source_refs)) // n_batches)
-                refs_slice = source_refs[chunk_start:chunk_end]
-            else:
-                refs_slice = source_refs
-            slice_text = _format_source_slice(refs_slice, per_batch_chars) or context[:per_batch_chars]
-            angle = _QUIZ_BATCH_ANGLES[b_idx % len(_QUIZ_BATCH_ANGLES)]
-            batch_contexts.append((ask_n, slice_text, angle))
-
-    valid_questions: List[Dict[str, Any]] = []
-    seen_prompts: set[str] = set()
-    llm_error: Optional[Exception] = None
-    consecutive_errors = 0
-    total_budget_sec = min(OLLAMA_TIMEOUT, 125.0 if is_eco else 160.0)
-    deadline = time.monotonic() + total_budget_sec
-
-    for b_idx, (ask_n, slice_context, angle_hint) in enumerate(batch_contexts):
-        if len(valid_questions) >= count:
-            break
-        remaining_time = deadline - time.monotonic()
-        if b_idx > 0 and remaining_time < 15.0:
-            break
-
-        per_call_timeout = min(
-            OLLAMA_TIMEOUT,
-            max(20.0, min(remaining_time, 42.0 if is_eco else 48.0)),
-        )
-        predict_tokens = min(680, max(380, ask_n * 165))
-
-        system_prompt = (
-            "Bạn là chuyên gia ra đề trắc nghiệm chuẩn sư phạm.\n"
-            "Biên soạn câu hỏi trắc nghiệm 4 lựa chọn bằng tiếng Việt bám sát TÀI LIỆU NGUỒN ([Nguồn 1], [Nguồn 2]...).\n"
-            "QUY TẮC:\n"
-            "1. Chỉ hỏi kiến thức thực có trong tài liệu; tuân thủ YÊU CẦU RIÊNG nếu có; KHÔNG viết '[Nguồn X]' vào trong nội dung câu hỏi.\n"
-            "2. Đa dạng cách hỏi tự nhiên (bản chất, nguyên nhân, mục tiêu, ý nghĩa, so sánh, sự kiện, phủ định). "
-            "CẤM lặp 1 khuôn mẫu và CẤM dùng dạng điền chỗ trống '[...]'.\n"
-            "3. Cả 4 phương án phải CÙNG LOẠI ngữ nghĩa, khác nhau hoàn toàn, đầy đủ nghĩa, độ dài tương đương; CẤM cắt lẻ 1 âm tiết, "
-            "CẤM 'Không đề cập trong đoạn này', CẤM hỏi tên website/số trang/mục lục.\n"
-            "4. Ghi CHÍNH XÁC nguyên văn phương án đúng vào trường correctAnswer (khớp 100% với 1 trong 4 phần tử của options) và answerIndex tương ứng (0..3).\n"
-            'TRẢ VỀ DUY NHẤT JSON: {"questions":[{"prompt":"...","options":["...","...","...","..."],"correctAnswer":"...","answerIndex":0,"explanation":"...","sourceIndex":1}]}\n'
-            f"Tạo đúng {ask_n} câu hỏi khác nhau."
-        )
-
-        user_prompt = f"TÀI LIỆU NGUỒN:\n{slice_context}\n\n"
-        user_prompt += f"- ĐỘ KHÓ: {diff_instruction}\n"
-        user_prompt += f"- KIỂU CÂU HỎI: {style_instruction}\n"
-        user_prompt += f"- GÓC HỎI LÔ NÀY: {angle_hint}\n"
-        if clean_focus and not _is_generic_focus_prompt(clean_focus):
-            user_prompt += (
-                f"- YÊU CẦU RIÊNG CỦA NGƯỜI HỌC (ƯU TIÊN TUÂN THỦ): \"{clean_focus}\"\n"
-            )
-        if valid_questions:
-            prev_list = "\n".join(f"  * {q['prompt'][:90]}" for q in valid_questions[-6:])
-            user_prompt += f"- ĐÃ HỎI (TRÁNH TRÙNG):\n{prev_list}\n"
-        user_prompt += f"\nSoạn đúng {ask_n} câu hỏi trắc nghiệm JSON:"
-
-        try:
-            raw_res = await _call_ollama_chat(
-                system_prompt,
-                user_prompt,
-                model=chosen_model,
-                json_mode=True,
-                timeout_sec=per_call_timeout,
-                num_predict=predict_tokens,
-                allow_extended_predict=True,
-                stream_salvage=True,
-            )
-            batch_qs = _extract_and_normalize_llm_questions(
-                raw_res,
-                source_refs,
-                vocab_entries,
-                seen_prompts=seen_prompts,
-                start_index=len(valid_questions),
-            )
-            consecutive_errors = 0
-            if not batch_qs:
-                # Lô hiện tại không có câu đạt chuẩn -> tiếp tục thử lát cắt tiếp theo thay vì hủy toàn bộ
-                continue
-            valid_questions.extend(batch_qs)
-        except Exception as exc:
-            llm_error = exc
-            consecutive_errors += 1
-            logger.warning(
-                "LLM sinh Quiz lô %d/%d gặp lỗi hoặc quá thời gian: %s",
-                b_idx + 1,
-                len(batch_contexts),
-                exc,
-            )
-            if consecutive_errors >= 2:
-                break
-
-    # Lọc câu hỏi sạch TRƯỚC khi tính số lượng cần bù để luôn đảm bảo trả về đủ count câu hỏi
-    valid_questions = [
-        q for q in valid_questions if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
-    ]
-
-    # Bổ sung câu hỏi chuẩn xác từ tài liệu nguồn nếu LLM trả về thiếu số lượng
-    needed = count - len(valid_questions)
-    if needed > 0:
-        existing_prompts = {q["prompt"].lower() for q in valid_questions}
-        if len(vocab_entries) >= 4 and eff_style != "concept":
-            vocab_topup = _build_vocab_grounded_questions(
-                vocab_entries,
-                needed=needed,
-                existing_prompts=existing_prompts,
-                semantic_focus=semantic_focus,
-                quiz_style=eff_style,
-                difficulty=difficulty,
-            )
-            valid_questions.extend(
-                q for q in vocab_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
-            )
-
-        needed = count - len(valid_questions)
-        if needed > 0 and (total_raw_chars >= 160 or not valid_questions):
-            prose_topup = _build_prose_grounded_questions(
-                source_refs,
-                needed=needed,
-                existing_prompts=existing_prompts,
-            )
-            valid_questions.extend(
-                q for q in prose_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
-            )
-
-        needed = count - len(valid_questions)
-        if needed > 0:
-            math_topup = _build_math_formula_grounded_questions(
-                source_refs,
-                needed=needed,
-                existing_prompts=existing_prompts,
-                semantic_focus=semantic_focus,
-            )
-            valid_questions.extend(
-                q for q in math_topup if _is_clean_quiz_question(str(q.get("prompt") or ""), q.get("options") or [])
-            )
-
-    if not valid_questions and llm_error is not None:
-        logger.exception("Lỗi khi sinh Quiz bằng AI: %s", llm_error)
-        return {
-            "title": "Quiz trắc nghiệm",
-            "questions": [],
-            "error": f"Không thể sinh câu hỏi: {str(llm_error)}",
-            "is_mock": True,
-        }
-
-    final_questions = valid_questions[:count]
-    for idx, q in enumerate(final_questions):
-        q["id"] = f"ai-q-{idx + 1}"
-
-    primary_doc_name = source_refs[0]["documentName"] if source_refs else "Tài liệu học tập"
-    title_topic = (semantic_focus or clean_focus or primary_doc_name).strip()
-    if len(title_topic) > 48:
-        title_topic = title_topic[:45].rstrip() + "..."
-    return {
-        "title": f"Quiz · {title_topic}",
-        "questions": final_questions,
+    final_result: Dict[str, Any] = {
+        "title": "Quiz trắc nghiệm",
+        "questions": [],
         "difficulty": difficulty,
         "quiz_style": eff_style,
         "is_mock": False,
     }
+    async for evt in _iter_ai_quiz_events(
+        workspace_id=workspace_id,
+        document_id=document_id,
+        document_ids=document_ids,
+        difficulty=difficulty,
+        question_count=question_count,
+        focus_prompt=focus_prompt,
+        model=model,
+        quiz_style=eff_style,
+    ):
+        if evt.get("type") in ("done", "error"):
+            final_result = {k: v for k, v in evt.items() if k != "type"}
+    return final_result
 
 
 _FLASHCARD_STYLE_GUIDE = {

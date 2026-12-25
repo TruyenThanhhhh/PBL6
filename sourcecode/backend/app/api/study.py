@@ -25,6 +25,7 @@ from app.services.study_service import (
     generate_ai_mindmap,
     generate_ai_notes,
     generate_ai_plan,
+    stream_ai_quiz,
     stream_ai_summary,
 )
 
@@ -177,6 +178,36 @@ async def create_study_quiz(
             focus_prompt=req.focus_prompt,
             model=req.model or DEFAULT_LLM_MODEL,
         ),
+    )
+
+
+@router.post("/quiz/stream")
+async def create_study_quiz_stream(
+    req: StudyQuizRequest,
+    request: Request,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+):
+    """
+    Stream tiến độ và từng lô câu hỏi Quiz theo thời gian thực (SSE).
+    """
+    return StreamingResponse(
+        stream_ai_quiz(
+            workspace_id=req.workspace_id,
+            document_id=req.document_id,
+            document_ids=req.document_ids,
+            difficulty=req.difficulty,
+            question_count=req.question_count,
+            quiz_style=req.quiz_style,
+            focus_prompt=req.focus_prompt,
+            model=req.model or DEFAULT_LLM_MODEL,
+            is_disconnected=request.is_disconnected,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

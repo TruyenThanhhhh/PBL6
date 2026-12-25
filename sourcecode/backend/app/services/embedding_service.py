@@ -19,6 +19,7 @@ from app.config import (
     EMBEDDING_BACKEND,
     EMBEDDING_BATCH_SIZE,
     EMBEDDING_MODEL,
+    EMBEDDING_ONNX_FILE,
     ENABLE_DENSE_RETRIEVAL,
 )
 from app.services.hardware_profile_service import (
@@ -38,6 +39,9 @@ _EMBED_LOCK = threading.Lock()
 _ST_MODEL: Any = None
 _FE_MODEL: Any = None
 _EMBED_LAST_USED_AT: float = 0.0
+_EMBED_LOADING: bool = False
+_EMBED_ACTIVE_BACKEND: str = EMBEDDING_BACKEND
+_EMBED_LAST_LOAD_SECONDS: Optional[float] = None
 
 
 def _get_runtime_profile() -> dict:
@@ -49,6 +53,19 @@ def _get_runtime_profile() -> dict:
 
 def is_embedding_model_loaded() -> bool:
     return _ST_MODEL is not None or _FE_MODEL is not None
+
+
+def get_embedding_runtime_status() -> dict:
+    """Trả về trạng thái nạp thực tế của mô hình Embedding (warm/cold/loading/backend/latency)."""
+    return {
+        "enabled": ENABLE_DENSE_RETRIEVAL,
+        "model": EMBEDDING_MODEL,
+        "configured_backend": EMBEDDING_BACKEND,
+        "active_backend": _EMBED_ACTIVE_BACKEND,
+        "loaded": is_embedding_model_loaded(),
+        "loading": _EMBED_LOADING,
+        "last_load_seconds": _EMBED_LAST_LOAD_SECONDS,
+    }
 
 
 def unload_embedding_model(trim_os: bool = True) -> bool:
@@ -89,7 +106,7 @@ def maybe_evict_idle_embedding_model(max_idle_sec: Optional[float] = None) -> bo
     return False
 
 
-def _load_sentence_transformer_instance() -> Any:
+def _load_sentence_transformer_instance(use_onnx: bool = False) -> Any:
     import torch
     from sentence_transformers import SentenceTransformer
 
@@ -99,6 +116,21 @@ def _load_sentence_transformer_instance() -> Any:
         torch.set_num_threads(cpu_threads)
     except Exception:
         pass
+
+    if use_onnx:
+        # Chế độ ONNX Runtime (tùy chọn nhẹ RAM & cold-load nhanh hơn trên máy 16GB/4GB khi cài onnxruntime + optimum)
+        onnx_kwargs: dict[str, Any] = {}
+        if EMBEDDING_ONNX_FILE:
+            onnx_kwargs["file_name"] = EMBEDDING_ONNX_FILE
+        model = SentenceTransformer(
+            EMBEDDING_MODEL,
+            device="cpu",
+            backend="onnx",
+            local_files_only=True,
+            model_kwargs=onnx_kwargs or None,
+        )
+        model.max_seq_length = 384
+        return model
 
     # Trên CPU phổ thông (không có AVX512-BF16), float32 nhanh hơn ~6x so với bfloat16 giả lập (2.4s vs 14.8s / 8 chunks),
     # đồng thời giữ low_cpu_mem_usage=True để không nhân đôi RAM lúc nạp trọng số.
@@ -124,26 +156,46 @@ def _load_sentence_transformer_instance() -> Any:
     return model
 
 
-def _get_sentence_transformer():
-    global _ST_MODEL, _EMBED_LAST_USED_AT
+def _get_sentence_transformer(use_onnx: bool = False):
+    global _ST_MODEL, _EMBED_LAST_USED_AT, _EMBED_LOADING, _EMBED_ACTIVE_BACKEND, _EMBED_LAST_LOAD_SECONDS
     with _EMBED_LOCK:
         if _ST_MODEL is None:
-            _ST_MODEL = _load_sentence_transformer_instance()
+            _EMBED_LOADING = True
+            t0 = time.perf_counter()
+            try:
+                _ST_MODEL = _load_sentence_transformer_instance(use_onnx=use_onnx)
+                _EMBED_ACTIVE_BACKEND = "onnx" if use_onnx else "sentence_transformers"
+                _EMBED_LAST_LOAD_SECONDS = round(time.perf_counter() - t0, 2)
+                logger.info(
+                    "✅ Đã nạp Embedding %s (%s) trong %.2fs",
+                    EMBEDDING_MODEL,
+                    _EMBED_ACTIVE_BACKEND,
+                    _EMBED_LAST_LOAD_SECONDS,
+                )
+            finally:
+                _EMBED_LOADING = False
         _EMBED_LAST_USED_AT = time.monotonic()
         return _ST_MODEL
 
 
 def _get_fastembed_model():
-    global _FE_MODEL, _EMBED_LAST_USED_AT
+    global _FE_MODEL, _EMBED_LAST_USED_AT, _EMBED_LOADING, _EMBED_ACTIVE_BACKEND, _EMBED_LAST_LOAD_SECONDS
     with _EMBED_LOCK:
         if _FE_MODEL is None:
-            from fastembed import TextEmbedding
-            _FE_MODEL = TextEmbedding(model_name=EMBEDDING_MODEL)
+            _EMBED_LOADING = True
+            t0 = time.perf_counter()
+            try:
+                from fastembed import TextEmbedding
+                _FE_MODEL = TextEmbedding(model_name=EMBEDDING_MODEL)
+                _EMBED_ACTIVE_BACKEND = "fastembed"
+                _EMBED_LAST_LOAD_SECONDS = round(time.perf_counter() - t0, 2)
+            finally:
+                _EMBED_LOADING = False
         _EMBED_LAST_USED_AT = time.monotonic()
         return _FE_MODEL
 
 
-def _embed_with_sentence_transformers(texts: List[str]) -> List[List[float]]:
+def _embed_with_sentence_transformers(texts: List[str], use_onnx: bool = False) -> List[List[float]]:
     import numpy as np
 
     profile = _get_runtime_profile()
@@ -155,7 +207,7 @@ def _embed_with_sentence_transformers(texts: List[str]) -> List[List[float]]:
 
     profile_batch = int(profile.get("embed_batch_size") or EMBEDDING_BATCH_SIZE)
     batch_size = min(profile_batch, 12) if profile.get("id") == "eco" else max(EMBEDDING_BATCH_SIZE, profile_batch)
-    vectors = _get_sentence_transformer().encode(
+    vectors = _get_sentence_transformer(use_onnx=use_onnx).encode(
         texts,
         batch_size=max(1, batch_size),
         normalize_embeddings=True,
@@ -178,13 +230,17 @@ def embed_texts(texts: List[str], allow_unload: bool = True) -> Optional[List[Li
         return None
 
     backends = [EMBEDDING_BACKEND]
-    if EMBEDDING_BACKEND != "fastembed":
+    if EMBEDDING_BACKEND == "onnx" and "sentence_transformers" not in backends:
+        backends.append("sentence_transformers")
+    if "fastembed" not in backends:
         backends.append("fastembed")
 
     for backend in backends:
         try:
-            if backend == "sentence_transformers":
-                out = _embed_with_sentence_transformers(texts)
+            if backend == "onnx":
+                out = _embed_with_sentence_transformers(texts, use_onnx=True)
+            elif backend == "sentence_transformers":
+                out = _embed_with_sentence_transformers(texts, use_onnx=False)
             elif backend == "fastembed":
                 out = _embed_with_fastembed(texts)
             else:
@@ -194,12 +250,19 @@ def embed_texts(texts: List[str], allow_unload: bool = True) -> Optional[List[Li
             if allow_unload and get_memory_gb()[1] < 1.4:
                 unload_embedding_model(trim_os=True)
             return out
-        except Exception:
-            logger.exception(
-                "Dense embedding backend '%s' unavailable with model %s",
-                backend,
-                EMBEDDING_MODEL,
-            )
+        except Exception as exc:
+            if backend == "onnx":
+                logger.warning(
+                    "ONNX embedding backend không khả dụng cho %s (%s) — tự động fallback về PyTorch CPU.",
+                    EMBEDDING_MODEL,
+                    exc,
+                )
+            else:
+                logger.exception(
+                    "Dense embedding backend '%s' unavailable with model %s",
+                    backend,
+                    EMBEDDING_MODEL,
+                )
 
     logger.error("Dense embedding unavailable; continuing with FTS5")
     return None
