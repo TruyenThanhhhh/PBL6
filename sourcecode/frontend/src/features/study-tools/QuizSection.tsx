@@ -299,6 +299,11 @@ export function QuizSection({
   const [questionCount, setQuestionCount] = useState<number>(10)
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<number>(0)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [streamProgress, setStreamProgress] = useState<{
+    label: string
+    completed: number
+    total: number
+  } | null>(null)
   const quizAbortRef = useRef<AbortController | null>(null)
 
   const selectedDocumentObj = useMemo(
@@ -509,6 +514,11 @@ export function QuizSection({
     }
 
     try {
+      setStreamProgress({
+        label: "Đang kết nối AI và trích xuất tài liệu...",
+        completed: 0,
+        total: questionCount,
+      })
       const generated = await generateStudyQuizAsync(
         ctx,
         difficulty,
@@ -516,6 +526,14 @@ export function QuizSection({
         usedFocus,
         controller.signal,
         quizStyle,
+        (prog) => {
+          if (controller.signal.aborted) return
+          setStreamProgress({
+            label: prog.label,
+            completed: prog.completed,
+            total: prog.total || questionCount,
+          })
+        },
       )
       if (controller.signal.aborted) return
 
@@ -568,6 +586,7 @@ export function QuizSection({
       if (quizAbortRef.current === controller) {
         quizAbortRef.current = null
         setIsGenerating(false)
+        setStreamProgress(null)
       }
     }
   }
@@ -1381,6 +1400,33 @@ export function QuizSection({
           </div>
         </div>
 
+        {isGenerating && streamProgress ? (
+          <div className="rounded-xl border border-[#DCE7E4] bg-white px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#172B29]">{streamProgress.label}</span>
+              <span className="font-semibold text-[#087F73]">
+                {streamProgress.completed}/{streamProgress.total} câu
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8F3F1]">
+              <div
+                className="h-full rounded-full bg-[#087F73] transition-all duration-300"
+                style={{
+                  width: `${Math.max(
+                    8,
+                    Math.min(
+                      100,
+                      Math.round(
+                        (streamProgress.completed / Math.max(1, streamProgress.total)) * 100,
+                      ),
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           {isGenerating ? (
             <p className="text-xs font-medium text-[#087F73] animate-pulse">
@@ -1403,6 +1449,7 @@ export function QuizSection({
                   quizAbortRef.current?.abort()
                   quizAbortRef.current = null
                   setIsGenerating(false)
+                  setStreamProgress(null)
                   toast({ title: "Đã hủy tạo Quiz AI", tone: "info" })
                 }}
               >

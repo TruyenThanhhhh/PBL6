@@ -170,11 +170,9 @@ export function ResearchPage() {
   const [running, setRunning] = useState(false)
   const [liveStepDetail, setLiveStepDetail] = useState("")
 
-  useEffect(() => {
-    if (current && !workspaces.some((w) => w.id === sourceWsId)) {
-      setSourceWsId(current)
-    }
-  }, [current, sourceWsId, workspaces])
+  if (current && !workspaces.some((w) => w.id === sourceWsId) && sourceWsId !== current) {
+    setSourceWsId(current)
+  }
 
   useEffect(() => {
     const wsId = current || sourceWsId

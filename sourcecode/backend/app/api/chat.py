@@ -21,7 +21,7 @@ from app.config import (
 )
 from app.database import get_db_connection
 from app.services.ai_router import answer_query, stream_query
-from app.services.embedding_service import unload_embedding_model
+from app.services.embedding_service import get_embedding_runtime_status, unload_embedding_model
 from app.services.hardware_profile_service import (
     get_hardware_profile_summary,
     get_memory_gb,
@@ -168,6 +168,7 @@ async def get_system_status():
             "model": EMBEDDING_MODEL,
             "rerank_enabled": hardware_profile["runtime"]["rerank_enabled"],
             "fts_first_shortcut": hardware_profile["runtime"]["fts_first_shortcut"],
+            **get_embedding_runtime_status(),
         },
         "hardware_profile": hardware_profile,
         "web_search_enabled": WEB_SEARCH_ENABLED,

@@ -19,7 +19,9 @@ import {
   fetchAiPlanApi,
   fetchAiQuizApi,
   fetchAiSummaryApi,
+  streamAiQuizApi,
   streamAiSummaryApi,
+  type StudyQuizStreamProgress,
 } from "./api"
 
 export type StudyToolId = "summary" | "notes" | "quiz" | "flashcards" | "mindmap" | "plan"
@@ -93,25 +95,26 @@ export async function generateStudyQuizAsync(
   focusPrompt?: string,
   signal?: AbortSignal,
   quizStyle: QuizStyle = "auto",
+  onStreamProgress?: (progress: StudyQuizStreamProgress) => void,
 ): Promise<Quiz> {
   const sourceLabel = ctx.document?.fileName ?? ctx.notebook?.name ?? "Toàn bộ workspace"
   const cleanFocus = focusPrompt?.trim() || undefined
+  const payload = {
+    workspace_id: ctx.workspaceId,
+    document_id: ctx.document?.id ?? null,
+    document_ids: !ctx.document && ctx.documentsInScope.length > 0
+      ? ctx.documentsInScope.map((d) => d.id)
+      : null,
+    difficulty,
+    question_count: questionCount,
+    quiz_style: quizStyle,
+    focus_prompt: cleanFocus,
+    model: getPreferredLlmModel(),
+  }
   try {
-    const res = await fetchAiQuizApi(
-      {
-        workspace_id: ctx.workspaceId,
-        document_id: ctx.document?.id ?? null,
-        document_ids: !ctx.document && ctx.documentsInScope.length > 0
-          ? ctx.documentsInScope.map((d) => d.id)
-          : null,
-        difficulty,
-        question_count: questionCount,
-        quiz_style: quizStyle,
-        focus_prompt: cleanFocus,
-        model: getPreferredLlmModel(),
-      },
-      signal,
-    )
+    const res = onStreamProgress
+      ? await streamAiQuizApi(payload, onStreamProgress, signal)
+      : await fetchAiQuizApi(payload, signal)
     if (res.questions && res.questions.length > 0) {
       return {
         id: uid("quiz"),

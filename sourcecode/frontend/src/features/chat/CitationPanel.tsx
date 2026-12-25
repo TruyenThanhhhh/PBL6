@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -129,14 +129,32 @@ export function CitationPanel({
     )
   }
 
+  const onTabChangeRef = useRef(onTabChange)
   useEffect(() => {
+    onTabChangeRef.current = onTabChange
+  }, [onTabChange])
+
+  const [prevActiveCitation, setPrevActiveCitation] = useState(activeCitation)
+  if (activeCitation !== prevActiveCitation) {
+    setPrevActiveCitation(activeCitation)
     if (activeCitation != null) {
       setExpandedRefIds((prev) => ({ ...prev, [activeCitation]: true }))
-      setTab("citations")
-      const el = document.getElementById(`citation-card-${activeCitation}`)
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      if (!onTabChange) {
+        setInternalTab("citations")
       }
+    }
+  }
+
+  useEffect(() => {
+    if (activeCitation != null) {
+      onTabChangeRef.current?.("citations")
+      const rafId = window.requestAnimationFrame(() => {
+        const el = document.getElementById(`citation-card-${activeCitation}`)
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+        }
+      })
+      return () => window.cancelAnimationFrame(rafId)
     }
   }, [activeCitation])
 

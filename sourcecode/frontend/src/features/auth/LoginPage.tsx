@@ -83,7 +83,31 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
-  const [error, setError] = useState("")
+  const [error, setError] = useState(() => {
+    const authError = searchParams.get("auth_error")
+    if (authError === "google_auth_failed") {
+      return "Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email."
+    }
+    if (authError === "google_profile_invalid") {
+      return "Tài khoản Google chưa xác minh email."
+    }
+    return ""
+  })
+  const searchKey = searchParams.toString()
+  const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
+  if (searchKey !== prevSearchKey) {
+    setPrevSearchKey(searchKey)
+    const reqMode = searchParams.get("mode")
+    if (reqMode === "register" || reqMode === "login") {
+      setMode(reqMode)
+    }
+    const authError = searchParams.get("auth_error")
+    if (authError === "google_auth_failed") {
+      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
+    } else if (authError === "google_profile_invalid") {
+      setError("Tài khoản Google chưa xác minh email.")
+    }
+  }
   const [submitting, setSubmitting] = useState(false)
   const [googleEnabled, setGoogleEnabled] = useState(false)
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
@@ -98,19 +122,6 @@ export function LoginPage() {
     setCheckingBackend(false)
     return online
   }
-
-  useEffect(() => {
-    const reqMode = searchParams.get("mode")
-    if (reqMode === "register" || reqMode === "login") {
-      setMode(reqMode)
-    }
-    const authError = searchParams.get("auth_error")
-    if (authError === "google_auth_failed") {
-      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
-    } else if (authError === "google_profile_invalid") {
-      setError("Tài khoản Google chưa xác minh email.")
-    }
-  }, [searchParams])
 
   useEffect(() => {
     let active = true

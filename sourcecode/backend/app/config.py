@@ -43,8 +43,10 @@ FASTEMBED_CACHE_DIR = Path(
 # Search, embedding and network fallback
 ENABLE_DENSE_RETRIEVAL = os.getenv("ENABLE_DENSE_RETRIEVAL", "true").lower() == "true"
 SIMILARITY_CUTOFF = float(os.getenv("SIMILARITY_CUTOFF", "0.28"))
+# Hỗ trợ: 'sentence_transformers' (PyTorch CPU mặc định), 'onnx' (ONNX Runtime INT8/quantized nhẹ RAM hơn nếu có onnxruntime+optimum), hoặc 'fastembed'
 EMBEDDING_BACKEND = os.getenv("EMBEDDING_BACKEND", "sentence_transformers")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
+EMBEDDING_ONNX_FILE = os.getenv("EMBEDDING_ONNX_FILE", "")
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
 WEB_SEARCH_ENABLED = os.getenv("WEB_SEARCH_ENABLED", "true").lower() == "true"
 DUCKDUCKGO_API_URL = os.getenv("DUCKDUCKGO_API_URL", "https://api.duckduckgo.com/")
