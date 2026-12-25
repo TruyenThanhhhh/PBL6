@@ -1,5 +1,6 @@
 """Tests for modularized app.services.study package and end-to-end BYOK Cloud API."""
 import asyncio
+import base64
 import json
 import sys
 import tempfile
@@ -61,7 +62,16 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
             json={"email": "byok@example.com", "password": "Password123!", "name": "BYOK User"},
         )
         self.assertEqual(reg.status_code, 201, reg.text)
+        self.user_id = reg.json()["user"]["id"]
         self.headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        reg2 = self.client.post(
+            "/api/v1/auth/register",
+            json={"email": "byok2@example.com", "password": "Password123!", "name": "BYOK User 2"},
+        )
+        self.assertEqual(reg2.status_code, 201, reg2.text)
+        self.user2_id = reg2.json()["user"]["id"]
+        self.headers2 = {"Authorization": f"Bearer {reg2.json()['access_token']}"}
 
     def tearDown(self):
         db_mod.DATABASE_PATH = self.orig_db_path
@@ -70,7 +80,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
         doc_mod.UPLOAD_DIR = self.orig_doc_upload
         self.tmp_dir.cleanup()
 
-    def test_cloud_config_crud_and_local_first_default(self):
+    def test_cloud_config_crud_encryption_and_user_isolation(self):
         resp = self.client.get("/api/v1/system/cloud-config", headers=self.headers)
         self.assertEqual(resp.status_code, 200, resp.text)
         data = resp.json()
@@ -78,13 +88,14 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
         self.assertFalse(data["has_api_key"])
         self.assertEqual(data["provider"], "gemini")
 
-        # Save Gemini API key and enable
+        # Save Gemini API key and enable for user 1
+        secret_key = "AIzaSyTestSecretKey1234"
         put_resp = self.client.put(
             "/api/v1/system/cloud-config",
             json={
                 "provider": "gemini",
                 "model": "gemini-2.5-flash",
-                "api_key": "AIzaSyTestSecretKey1234",
+                "api_key": secret_key,
                 "enabled": True,
             },
             headers=self.headers,
@@ -95,7 +106,28 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
         self.assertTrue(updated["has_api_key"])
         self.assertEqual(updated["masked_api_key"], "AIza...1234")
 
-        # Toggle off without resending api_key -> preserves key
+        # Verify API key is stored encrypted & scoped per user in SQLite
+        conn = db_mod.get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = ?",
+                (f"cloud_byok_config:{self.user_id}",),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            stored_json = json.loads(row["value"])
+            self.assertNotIn("api_key", stored_json)
+            self.assertTrue(stored_json.get("api_key_encrypted"))
+            self.assertNotIn(secret_key, row["value"])
+        finally:
+            conn.close()
+
+        # Verify User 2 is completely isolated from User 1's config
+        u2_resp = self.client.get("/api/v1/system/cloud-config", headers=self.headers2)
+        self.assertEqual(u2_resp.status_code, 200)
+        self.assertFalse(u2_resp.json()["enabled"])
+        self.assertFalse(u2_resp.json()["has_api_key"])
+
+        # Toggle off on SAME provider without resending api_key -> preserves key
         toggle_resp = self.client.put(
             "/api/v1/system/cloud-config",
             json={
@@ -111,21 +143,114 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
         self.assertTrue(toggled["has_api_key"])
         self.assertEqual(toggled["masked_api_key"], "AIza...1234")
 
-        # Clear key with empty string
-        clear_resp = self.client.put(
+        # Switching provider without sending new key MUST clear old key to prevent key exfiltration
+        switch_resp = self.client.put(
             "/api/v1/system/cloud-config",
             json={
-                "provider": "gemini",
-                "model": "gemini-2.5-flash",
-                "api_key": "",
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "base_url": "https://api.openai.com/v1",
                 "enabled": True,
             },
             headers=self.headers,
         )
-        self.assertEqual(clear_resp.status_code, 200)
-        cleared = clear_resp.json()
-        self.assertFalse(cleared["enabled"])
-        self.assertFalse(cleared["has_api_key"])
+        self.assertEqual(switch_resp.status_code, 200)
+        switched = switch_resp.json()
+        self.assertFalse(switched["has_api_key"])
+        self.assertFalse(switched["enabled"])
+
+    def test_ssrf_base_url_and_model_path_injection_rejected(self):
+        bad_urls = [
+            "http://api.openai.com/v1",
+            "https://127.0.0.1:8080/v1",
+            "https://localhost/v1",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.5/v1",
+            "https://192.168.1.10/v1",
+            "https://internal-service/v1",
+            "https://user:pass@api.openai.com/v1",
+        ]
+        for bad_url in bad_urls:
+            resp = self.client.put(
+                "/api/v1/system/cloud-config",
+                json={
+                    "provider": "openai",
+                    "model": "gpt-4o-mini",
+                    "base_url": bad_url,
+                    "api_key": "sk-test-123456",
+                    "enabled": True,
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(resp.status_code, 400, f"Expected 400 for {bad_url}, got {resp.status_code}")
+
+        bad_models = [
+            "gemini-2.5-flash?alt=json",
+            "../evil-model",
+            "gemini-2.5-flash#frag",
+            "gemini/2.5",
+        ]
+        for bad_model in bad_models:
+            resp = self.client.put(
+                "/api/v1/system/cloud-config",
+                json={
+                    "provider": "gemini",
+                    "model": bad_model,
+                    "api_key": "AIzaSyTestKey12345",
+                    "enabled": True,
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(resp.status_code, 400, f"Expected 400 for model {bad_model}")
+
+    def test_changing_openai_base_url_clears_previous_api_key(self):
+        r1 = self.client.put(
+            "/api/v1/system/cloud-config",
+            json={
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "base_url": "https://api.openai.com/v1",
+                "api_key": "sk-openai-secret-1234",
+                "enabled": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.json()["has_api_key"])
+
+        # Attacker or user changes base_url without sending api_key -> old key must NOT carry over
+        r2 = self.client.put(
+            "/api/v1/system/cloud-config",
+            json={
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "base_url": "https://api.groq.com/openai/v1",
+                "enabled": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertFalse(r2.json()["has_api_key"])
+        self.assertFalse(r2.json()["enabled"])
+
+    def test_image_base64_data_uri_and_mime_detection(self):
+        png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        raw_png_b64 = base64.b64encode(png_bytes).decode("ascii")
+        data_uri_webp = f"data:image/webp;base64,{raw_png_b64}"
+
+        gem_from_raw = llm_service._build_gemini_payload("sys", "usr", [], image_base64=raw_png_b64)
+        inline_raw = gem_from_raw["contents"][-1]["parts"][1]["inline_data"]
+        self.assertEqual(inline_raw["mime_type"], "image/png")
+        self.assertEqual(inline_raw["data"], raw_png_b64)
+
+        gem_from_uri = llm_service._build_gemini_payload("sys", "usr", [], image_base64=data_uri_webp)
+        inline_uri = gem_from_uri["contents"][-1]["parts"][1]["inline_data"]
+        self.assertEqual(inline_uri["mime_type"], "image/webp")
+        self.assertEqual(inline_uri["data"], raw_png_b64)
+
+        oai_from_raw = llm_service._build_openai_payload("gpt-4o-mini", "sys", "usr", [], image_base64=raw_png_b64)
+        img_url = oai_from_raw["messages"][-1]["content"][1]["image_url"]["url"]
+        self.assertEqual(img_url, f"data:image/png;base64,{raw_png_b64}")
 
     @patch("app.services.llm_service.check_ollama_status", new_callable=AsyncMock)
     @patch("app.services.llm_service.httpx.AsyncClient")
@@ -138,6 +263,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
             model="gemini-2.5-flash",
             api_key="AIzaSyTestGeminiKey9999",
             enabled=True,
+            user_id=self.user_id,
         )
 
         fake_resp = MagicMock()
@@ -162,6 +288,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
                         "content": "Nội dung mẫu về RAG.",
                     }
                 ],
+                user_id=self.user_id,
             )
         )
         self.assertEqual(result["engine"], "cloud_gemini")
@@ -189,6 +316,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
             api_key="gsk_test_key_12345",
             base_url="https://api.groq.com/openai/v1/",
             enabled=True,
+            user_id=self.user_id,
         )
 
         # 1. Success via OpenAI-compatible endpoint
@@ -206,6 +334,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
             llm_service.generate_rag_answer(
                 query="Giải thích kiến trúc hệ thống",
                 context_chunks=[],
+                user_id=self.user_id,
             )
         )
         self.assertEqual(res["engine"], "cloud_openai")
@@ -228,6 +357,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
                 query="Giải thích kiến trúc hệ thống",
                 context_chunks=[],
                 model_name="qwen2.5:7b",
+                user_id=self.user_id,
             )
         )
         self.assertEqual(res_fallback["engine"], "ollama_local")
@@ -245,6 +375,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
             model="gemini-2.5-flash",
             api_key="AIzaSyStreamTestKey8888",
             enabled=True,
+            user_id=self.user_id,
         )
 
         async def fake_gen(*args, **kwargs):
@@ -260,6 +391,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
                 query="Tóm tắt kiến trúc RAG",
                 context_chunks=[],
                 collector=collector,
+                user_id=self.user_id,
             ):
                 events.append(chunk)
             return events

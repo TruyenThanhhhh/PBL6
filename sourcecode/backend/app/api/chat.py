@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, get_current_user_optional
 from app.config import (
     DEFAULT_LLM_MODEL,
     EMBEDDING_MODEL,
@@ -167,9 +167,15 @@ class HardwareProfileUpdateRequest(BaseModel):
 
 
 @router.get("/status")
-async def get_system_status():
+async def get_system_status(
+    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+):
     ollama_info = await check_ollama_status()
-    cloud_cfg = get_cloud_byok_config()
+    cloud_cfg = (
+        get_cloud_byok_config(user_id=user["id"])
+        if user and user.get("id")
+        else {"enabled": False, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": ""}
+    )
     hardware_profile = get_hardware_profile_summary()
     available_models = ollama_info.get("available_models") or []
     return {
@@ -198,8 +204,8 @@ async def get_system_status():
 
 @router.get("/system/cloud-config")
 async def get_cloud_byok_config_endpoint(user: Dict[str, Any] = Depends(get_current_user)):
-    """Lấy cấu hình BYOK Cloud API hiện tại (ẩn khóa API khi trả về client)."""
-    cfg = get_cloud_byok_config()
+    """Lấy cấu hình BYOK Cloud API theo user hiện tại (ẩn khóa API khi trả về client)."""
+    cfg = get_cloud_byok_config(user_id=user["id"])
     raw_key = str(cfg.get("api_key") or "")
     return {
         "provider": cfg.get("provider", "gemini"),
@@ -216,14 +222,18 @@ async def update_cloud_byok_config_endpoint(
     req: CloudConfigUpdateRequest,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Cập nhật cấu hình BYOK Cloud API (mặc định Local-First nếu tắt hoặc chưa nhập key)."""
-    return save_cloud_byok_config(
-        provider=req.provider,
-        model=req.model,
-        api_key=req.api_key,
-        base_url=req.base_url,
-        enabled=req.enabled,
-    )
+    """Cập nhật cấu hình BYOK Cloud API cô lập theo user (mặc định Local-First nếu tắt hoặc chưa nhập key)."""
+    try:
+        return save_cloud_byok_config(
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            enabled=req.enabled,
+            user_id=user["id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/system/hardware-profile")
@@ -363,6 +373,7 @@ async def stream_chat_knowledge_base(
                 collector=collector,
                 is_disconnected=request.is_disconnected,
                 reasoning_mode=req.reasoning_mode or "auto",
+                user_id=user["id"],
             ):
                 if chunk.strip() == "data: [DONE]":
                     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
@@ -469,6 +480,7 @@ async def query_knowledge_base(
         document_ids=req.document_ids,
         mode=req.mode or "auto",
         reasoning_mode=req.reasoning_mode or "auto",
+        user_id=user["id"],
     )
     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
     result["latency_seconds"] = elapsed

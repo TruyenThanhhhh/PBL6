@@ -123,6 +123,8 @@ export function SettingsPage() {
   const [cloudProvider, setCloudProvider] = useState<CloudByokProvider>("gemini")
   const [cloudModel, setCloudModel] = useState("gemini-2.5-flash")
   const [cloudBaseUrl, setCloudBaseUrl] = useState("")
+  const [savedCloudProvider, setSavedCloudProvider] = useState<CloudByokProvider>("gemini")
+  const [savedCloudBaseUrl, setSavedCloudBaseUrl] = useState("")
   const [cloudApiKeyInput, setCloudApiKeyInput] = useState("")
   const [cloudEnabled, setCloudEnabled] = useState(false)
   const [cloudHasApiKey, setCloudHasApiKey] = useState(false)
@@ -141,6 +143,8 @@ export function SettingsPage() {
         setCloudProvider(cfg.provider)
         setCloudModel(cfg.model)
         setCloudBaseUrl(cfg.base_url || "")
+        setSavedCloudProvider(cfg.provider)
+        setSavedCloudBaseUrl(cfg.base_url || "")
         setCloudEnabled(cfg.enabled)
         setCloudHasApiKey(cfg.has_api_key)
         setCloudMaskedKey(cfg.masked_api_key || "")
@@ -155,6 +159,12 @@ export function SettingsPage() {
       cancelled = true
     }
   }, [activeSection, authenticated])
+
+  const normalizedDraftBaseUrl =
+    cloudProvider === "openai" ? cloudBaseUrl.trim().replace(/\/+$/, "") : ""
+  const endpointChanged =
+    cloudProvider !== savedCloudProvider ||
+    (cloudProvider === "openai" && normalizedDraftBaseUrl !== savedCloudBaseUrl)
 
   const handleCloudProviderChange = (nextProvider: CloudByokProvider) => {
     setCloudProvider(nextProvider)
@@ -173,6 +183,15 @@ export function SettingsPage() {
       return
     }
     const trimmedKey = cloudApiKeyInput.trim()
+    if (endpointChanged && !trimmedKey && cloudEnabled) {
+      toast({
+        title: "Cần nhập API Key mới",
+        description:
+          "Bạn đã thay đổi Provider hoặc Base URL. Để tránh rò rỉ khóa cũ, vui lòng nhập API Key mới cho endpoint này.",
+        tone: "error",
+      })
+      return
+    }
     if (cloudEnabled && !trimmedKey && !cloudHasApiKey) {
       toast({
         title: "Chưa có API Key",
@@ -187,12 +206,14 @@ export function SettingsPage() {
         provider: cloudProvider,
         model: trimmedModel,
         api_key: trimmedKey ? trimmedKey : undefined,
-        base_url: cloudProvider === "openai" ? cloudBaseUrl.trim() : "",
+        base_url: cloudProvider === "openai" ? normalizedDraftBaseUrl : "",
         enabled: cloudEnabled,
       })
       setCloudProvider(updated.provider)
       setCloudModel(updated.model)
       setCloudBaseUrl(updated.base_url || "")
+      setSavedCloudProvider(updated.provider)
+      setSavedCloudBaseUrl(updated.base_url || "")
       setCloudEnabled(updated.enabled)
       setCloudHasApiKey(updated.has_api_key)
       setCloudMaskedKey(updated.masked_api_key || "")
@@ -875,9 +896,11 @@ export function SettingsPage() {
 
                     <FormField
                       label={
-                        cloudHasApiKey
-                          ? `API Key (Đã lưu: ${cloudMaskedKey} — để trống nếu giữ nguyên)`
-                          : "API Key"
+                        endpointChanged
+                          ? "API Key mới (Bắt buộc nhập lại khi đổi Provider / Base URL)"
+                          : cloudHasApiKey
+                            ? `API Key (Đã lưu: ${cloudMaskedKey} — để trống nếu giữ nguyên)`
+                            : "API Key"
                       }
                     >
                       <div className="relative flex items-center gap-2">
@@ -887,11 +910,13 @@ export function SettingsPage() {
                           disabled={loadingCloudConfig || savingCloudConfig}
                           onChange={(e) => setCloudApiKeyInput(e.target.value)}
                           placeholder={
-                            cloudHasApiKey
-                              ? "Nhập API Key mới để thay thế..."
-                              : cloudProvider === "gemini"
-                                ? "AIza..."
-                                : "sk-..."
+                            endpointChanged
+                              ? "Nhập API Key cho Provider / Base URL mới..."
+                              : cloudHasApiKey
+                                ? "Nhập API Key mới để thay thế..."
+                                : cloudProvider === "gemini"
+                                  ? "AIza..."
+                                  : "sk-..."
                           }
                           autoComplete="off"
                         />
@@ -909,6 +934,11 @@ export function SettingsPage() {
                           )}
                         </Button>
                       </div>
+                      {endpointChanged && !cloudApiKeyInput.trim() && (
+                        <p className="mt-1 text-[11px] text-amber-600">
+                          Lưu ý bảo mật: API Key của cấu hình cũ sẽ bị xóa khi chuyển Provider hoặc Base URL để tránh rò rỉ khóa sang endpoint mới.
+                        </p>
+                      )}
                     </FormField>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

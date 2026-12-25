@@ -373,6 +373,7 @@ async def answer_query(
     document_ids: Optional[list[str]] = None,
     mode: str = "auto",
     reasoning_mode: Optional[str] = "auto",
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     query = _sanitize_incoming_query(query)
     history = (history or [])[-8:]
@@ -483,6 +484,7 @@ async def answer_query(
         history=history,
         image_base64=image_base64,
         task_tier=task_tier,
+        user_id=user_id,
     )
     result.update({
         "workspace_id": workspace_id,
@@ -518,6 +520,7 @@ async def stream_query(
     collector: Optional[Dict[str, Any]] = None,
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
     reasoning_mode: Optional[str] = "auto",
+    user_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     query = _sanitize_incoming_query(query)
     history = (history or [])[-8:]
@@ -641,5 +644,6 @@ async def stream_query(
         collector=collector,
         is_disconnected=is_disconnected,
         task_tier=task_tier,
+        user_id=user_id,
     ):
         yield chunk

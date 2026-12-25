@@ -1,11 +1,17 @@
 import base64
+import hashlib
+import ipaddress
 import json
 import httpx
 import re
 import logging
+import socket
 import unicodedata
 from typing import List, Dict, Any, Optional, AsyncGenerator, Awaitable, Callable
+from urllib.parse import urlparse
+from cryptography.fernet import Fernet, InvalidToken
 from app.config import (
+    APP_SECRET_KEY,
     OLLAMA_BASE_URL,
     DEFAULT_LLM_MODEL,
     OLLAMA_TIMEOUT,
@@ -25,6 +31,156 @@ DEFAULT_CLOUD_BYOK_CONFIG: Dict[str, Any] = {
     "enabled": False,
 }
 CLOUD_API_TIMEOUT = 90.0
+_GEMINI_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_OPENAI_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+_DATA_URI_IMAGE_RE = re.compile(
+    r"^data:(image/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$",
+    re.IGNORECASE,
+)
+
+
+def _get_byok_fernet() -> Fernet:
+    """Dẫn xuất khóa mã hóa đối xứng Fernet từ APP_SECRET_KEY để bảo vệ API key khi lưu SQLite."""
+    digest = hashlib.sha256(f"pbl6-byok-fernet:{APP_SECRET_KEY}".encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def _encrypt_api_key(raw_key: str) -> str:
+    clean = (raw_key or "").strip()
+    if not clean:
+        return ""
+    return _get_byok_fernet().encrypt(clean.encode("utf-8")).decode("ascii")
+
+
+def _decrypt_api_key(token: str) -> str:
+    clean = (token or "").strip()
+    if not clean:
+        return ""
+    try:
+        return _get_byok_fernet().decrypt(clean.encode("ascii")).decode("utf-8").strip()
+    except (InvalidToken, ValueError, Exception):
+        logger.warning("Không thể giải mã API key BYOK đã lưu (có thể APP_SECRET_KEY đã thay đổi)")
+        return ""
+
+
+def _cloud_settings_storage_key(user_id: Optional[str] = None) -> str:
+    uid = (user_id or "").strip()
+    return f"cloud_byok_config:{uid}" if uid else "cloud_byok_config"
+
+
+def _validate_cloud_model(provider: str, model: str) -> str:
+    clean = (model or "").strip()
+    if not clean:
+        raise ValueError("Tên model Cloud không được để trống.")
+    if ".." in clean or "?" in clean or "#" in clean or "\\" in clean:
+        raise ValueError("Tên model Cloud chứa ký tự không hợp lệ.")
+    if provider == "gemini":
+        if not _GEMINI_MODEL_NAME_RE.fullmatch(clean):
+            raise ValueError(
+                "Tên model Gemini chỉ được chứa chữ cái, chữ số, dấu chấm (.), gạch dưới (_) hoặc gạch ngang (-)."
+            )
+    elif not _OPENAI_MODEL_NAME_RE.fullmatch(clean):
+        raise ValueError("Tên model OpenAI-compatible chứa ký tự không hợp lệ.")
+    return clean
+
+
+def _is_forbidden_ip(ip_obj: Any) -> bool:
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_safe_public_https_url(url: str) -> str:
+    """Xác thực Base URL phải là HTTPS công cộng, chặn SSRF vào loopback/RFC1918/metadata/DNS nội bộ."""
+    clean = (url or "").strip().rstrip("/")
+    if not clean:
+        return ""
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError("Base URL phải sử dụng giao thức https:// hợp lệ.")
+    if parsed.username or parsed.password:
+        raise ValueError("Base URL không được chứa thông tin xác thực trong URL.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Base URL không được chứa query string hoặc fragment.")
+
+    host = (parsed.hostname or "").strip().lower()
+    if (
+        not host
+        or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+        or host.endswith((".local", ".internal", ".localhost"))
+    ):
+        raise ValueError("Base URL không được trỏ tới localhost hoặc tên miền nội bộ.")
+
+    try:
+        ip = ipaddress.ip_address(host)
+        if _is_forbidden_ip(ip):
+            raise ValueError("Base URL không được trỏ tới dải IP nội bộ hoặc riêng tư.")
+        return clean
+    except ValueError as exc:
+        if "Base URL" in str(exc):
+            raise
+
+    if "." not in host:
+        raise ValueError("Base URL phải sử dụng tên miền công cộng hợp lệ.")
+
+    try:
+        for info in socket.getaddrinfo(host, None):
+            addr_str = info[4][0].split("%")[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr_str)
+            except ValueError:
+                continue
+            if _is_forbidden_ip(resolved_ip):
+                raise ValueError("Base URL phân giải về địa chỉ IP nội bộ không được phép.")
+    except socket.gaierror:
+        pass
+    return clean
+
+
+def _parse_image_base64(image_base64: str) -> tuple[str, str]:
+    """Tách tiền tố data URI (nếu có) và xác định đúng MIME type từ nội dung ảnh base64."""
+    raw = (image_base64 or "").strip()
+    mime_type = ""
+    pure_b64 = raw
+
+    match = _DATA_URI_IMAGE_RE.match(raw)
+    if match:
+        mime_type = match.group(1).lower()
+        if mime_type == "image/jpg":
+            mime_type = "image/jpeg"
+        pure_b64 = re.sub(r"\s+", "", match.group(2))
+    else:
+        if raw.lower().startswith("data:") and ";base64," in raw:
+            header, payload = raw.split(";base64,", 1)
+            candidate_mime = header[5:].strip().lower()
+            if candidate_mime == "image/jpg":
+                candidate_mime = "image/jpeg"
+            if candidate_mime in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+                mime_type = candidate_mime
+            pure_b64 = re.sub(r"\s+", "", payload)
+        else:
+            pure_b64 = re.sub(r"\s+", "", raw)
+
+    if not mime_type:
+        try:
+            head = base64.b64decode(pure_b64[:64], validate=False)
+            if head.startswith(b"\x89PNG\r\n\x1a\n"):
+                mime_type = "image/png"
+            elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+                mime_type = "image/webp"
+            elif head.startswith((b"GIF87a", b"GIF89a")):
+                mime_type = "image/gif"
+            else:
+                mime_type = "image/jpeg"
+        except Exception:
+            mime_type = "image/jpeg"
+
+    return mime_type, pure_b64
 
 
 def mask_api_key(raw_key: str) -> str:
@@ -36,13 +192,15 @@ def mask_api_key(raw_key: str) -> str:
     return "***"
 
 
-def get_cloud_byok_config() -> Dict[str, Any]:
-    """Đọc cấu hình BYOK Cloud API từ SQLite `app_settings` (mặc định tắt để giữ Local-First)."""
+def get_cloud_byok_config(user_id: Optional[str] = None) -> Dict[str, Any]:
+    """Đọc cấu hình BYOK Cloud API theo từng user_id từ SQLite `app_settings` (mặc định tắt để giữ Local-First)."""
+    storage_key = _cloud_settings_storage_key(user_id)
     conn = None
     try:
         conn = get_db_connection()
         row = conn.execute(
-            "SELECT value FROM app_settings WHERE key = 'cloud_byok_config'"
+            "SELECT value FROM app_settings WHERE key = ?",
+            (storage_key,),
         ).fetchone()
         if row and row["value"]:
             parsed = json.loads(row["value"])
@@ -51,12 +209,23 @@ def get_cloud_byok_config() -> Dict[str, Any]:
                 if provider not in {"gemini", "openai"}:
                     provider = "gemini"
                 default_model = "gemini-2.5-flash" if provider == "gemini" else "gpt-4o-mini"
-                api_key = str(parsed.get("api_key") or "").strip()
+                encrypted_key = str(parsed.get("api_key_encrypted") or "").strip()
+                if encrypted_key:
+                    api_key = _decrypt_api_key(encrypted_key)
+                else:
+                    api_key = str(parsed.get("api_key") or "").strip()
+                raw_base_url = str(parsed.get("base_url") or "").strip()
+                safe_base_url = ""
+                if provider == "openai" and raw_base_url:
+                    try:
+                        safe_base_url = _validate_safe_public_https_url(raw_base_url)
+                    except ValueError:
+                        safe_base_url = ""
                 return {
                     "provider": provider,
                     "model": str(parsed.get("model") or default_model).strip() or default_model,
                     "api_key": api_key,
-                    "base_url": str(parsed.get("base_url") or "").strip(),
+                    "base_url": safe_base_url,
                     "enabled": bool(parsed.get("enabled") and api_key),
                 }
     except Exception:
@@ -73,35 +242,49 @@ def save_cloud_byok_config(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     enabled: bool = False,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Lưu cấu hình BYOK Cloud API vào SQLite và trả về bản tóm tắt đã ẩn khóa."""
-    current = get_cloud_byok_config()
+    """Lưu cấu hình BYOK Cloud API theo từng user_id với mã hóa API key và kiểm tra SSRF."""
+    current = get_cloud_byok_config(user_id=user_id)
     final_provider = provider if provider in {"gemini", "openai"} else "gemini"
     default_model = "gemini-2.5-flash" if final_provider == "gemini" else "gpt-4o-mini"
-    final_model = (model or "").strip() or default_model
-    final_key = current.get("api_key", "") if api_key is None else api_key.strip()
-    final_base_url = (
-        current.get("base_url", "")
-        if base_url is None
-        else base_url.strip().rstrip("/")
+    final_model = _validate_cloud_model(final_provider, (model or "").strip() or default_model)
+
+    if final_provider == "openai":
+        raw_base_url = current.get("base_url", "") if base_url is None else base_url
+        final_base_url = _validate_safe_public_https_url(raw_base_url)
+    else:
+        final_base_url = ""
+
+    endpoint_changed = (
+        final_provider != current.get("provider")
+        or (final_provider == "openai" and final_base_url != (current.get("base_url") or ""))
     )
+
+    if api_key is None:
+        # Không bao giờ tái sử dụng API key cũ khi provider hoặc base_url đã thay đổi
+        final_key = "" if endpoint_changed else current.get("api_key", "")
+    else:
+        final_key = api_key.strip()
+
     new_cfg = {
         "provider": final_provider,
         "model": final_model,
-        "api_key": final_key,
+        "api_key_encrypted": _encrypt_api_key(final_key),
         "base_url": final_base_url,
         "enabled": bool(enabled and final_key),
     }
 
+    storage_key = _cloud_settings_storage_key(user_id)
     conn = get_db_connection()
     try:
         conn.execute(
             """
             INSERT INTO app_settings (key, value, updated_at)
-            VALUES ('cloud_byok_config', ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
             """,
-            (json.dumps(new_cfg, ensure_ascii=False),),
+            (storage_key, json.dumps(new_cfg, ensure_ascii=False)),
         )
         conn.commit()
     finally:
@@ -117,8 +300,8 @@ def save_cloud_byok_config(
     }
 
 
-def is_cloud_byok_active(cfg: Optional[Dict[str, Any]] = None) -> bool:
-    c = cfg if cfg is not None else get_cloud_byok_config()
+def is_cloud_byok_active(cfg: Optional[Dict[str, Any]] = None, user_id: Optional[str] = None) -> bool:
+    c = cfg if cfg is not None else get_cloud_byok_config(user_id=user_id)
     return bool(c.get("enabled") and str(c.get("api_key") or "").strip())
 
 
@@ -137,11 +320,12 @@ def _build_gemini_payload(
 
     user_parts: List[Dict[str, Any]] = [{"text": user_prompt}]
     if image_base64:
+        mime_type, pure_b64 = _parse_image_base64(image_base64)
         user_parts.append(
             {
                 "inline_data": {
-                    "mime_type": "image/jpeg",
-                    "data": image_base64,
+                    "mime_type": mime_type,
+                    "data": pure_b64,
                 }
             }
         )
@@ -172,11 +356,12 @@ def _build_openai_payload(
         messages.append({"role": turn["role"], "content": turn["content"]})
 
     if image_base64:
+        mime_type, pure_b64 = _parse_image_base64(image_base64)
         user_content: Any = [
             {"type": "text", "text": user_prompt},
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{image_base64}"},
+                "image_url": {"url": f"data:{mime_type};base64,{pure_b64}"},
             },
         ]
     else:
@@ -203,7 +388,7 @@ async def _call_cloud_chat(
 ) -> str:
     """Gọi Cloud API (Gemini hoặc OpenAI-compatible) ở chế độ đồng bộ."""
     provider = cfg["provider"]
-    model = cfg["model"]
+    model = _validate_cloud_model(provider, cfg["model"])
     api_key = cfg["api_key"]
     timeout = httpx.Timeout(CLOUD_API_TIMEOUT, connect=15.0)
 
@@ -229,7 +414,8 @@ async def _call_cloud_chat(
                 raise ValueError("Gemini trả về phản hồi rỗng")
             return text
 
-        base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+        raw_base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip()
+        base_url = _validate_safe_public_https_url(raw_base_url)
         url = f"{base_url}/chat/completions"
         payload = _build_openai_payload(
             model, system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature, stream=False
@@ -261,7 +447,7 @@ async def _stream_cloud_chat(
 ) -> AsyncGenerator[str, None]:
     """Stream từng đoạn văn bản (delta) từ Cloud API (Gemini hoặc OpenAI-compatible)."""
     provider = cfg["provider"]
-    model = cfg["model"]
+    model = _validate_cloud_model(provider, cfg["model"])
     api_key = cfg["api_key"]
     timeout = httpx.Timeout(connect=15.0, read=CLOUD_API_TIMEOUT, write=60.0, pool=60.0)
 
@@ -296,7 +482,8 @@ async def _stream_cloud_chat(
                         continue
             return
 
-        base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+        raw_base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip()
+        base_url = _validate_safe_public_https_url(raw_base_url)
         url = f"{base_url}/chat/completions"
         payload = _build_openai_payload(
             model, system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature, stream=True
@@ -2148,12 +2335,13 @@ async def generate_rag_answer(
     history: Optional[List[Dict[str, str]]] = None,
     image_base64: Optional[str] = None,
     task_tier: str = "standard",
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Tạo câu trả lời thông minh đồng bộ: trò chuyện tự nhiên, tổng hợp ý nghĩa sâu sắc, kèm trích dẫn
     """
-    cloud_cfg = get_cloud_byok_config()
-    cloud_active = is_cloud_byok_active(cloud_cfg)
+    cloud_cfg = get_cloud_byok_config(user_id=user_id)
+    cloud_active = is_cloud_byok_active(cloud_cfg, user_id=user_id)
 
     ollama_status = await check_ollama_status()
     model_name, model_available = _resolve_model_for_chat(model_name, ollama_status, image_base64, task_tier=task_tier)
@@ -2461,12 +2649,13 @@ async def stream_rag_answer(
     collector: Optional[Dict[str, Any]] = None,
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
     task_tier: str = "standard",
+    user_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Sinh câu trả lời RAG dạng luồng (Server-Sent Events) theo thời gian thực từ Ollama cục bộ.
     """
-    cloud_cfg = get_cloud_byok_config()
-    cloud_active = is_cloud_byok_active(cloud_cfg)
+    cloud_cfg = get_cloud_byok_config(user_id=user_id)
+    cloud_active = is_cloud_byok_active(cloud_cfg, user_id=user_id)
 
     ollama_status = await check_ollama_status()
     model_name, model_available = _resolve_model_for_chat(model_name, ollama_status, image_base64, task_tier=task_tier)
