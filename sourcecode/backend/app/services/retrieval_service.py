@@ -860,7 +860,7 @@ def _get_workspace_vector_index(cursor: Any, workspace_id: str) -> Dict[str, Any
     for dims, bucket in raw_buckets.items():
         if np is not None:
             # Lưu ma trận chuẩn hóa L2 dạng float16 để giảm 50% RAM cho LRU Vector Cache
-            matrix = np.vstack(bucket["vecs"]).astype(np.float16)
+            matrix = np.vstack(bucket["vecs"])
             doc_ids_arr = np.asarray(bucket["doc_ids"], dtype=object)
             latest_arr = np.asarray(bucket["is_latest"], dtype=bool)
         else:

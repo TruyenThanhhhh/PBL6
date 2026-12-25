@@ -1333,23 +1333,27 @@ def process_and_index_document(
 
     # Chỉ chạy đồng bộ trong luồng HTTP nếu đang chạy unit test (mock) hoặc tài liệu rất nhỏ (<= 4 chunks)
     run_sync_embed = _is_mocked_callable(embed_texts) or len(all_chunks) <= 4
-    reused_blobs: Dict[str, Tuple[int, bytes]] = {}
     sync_embed_rows: List[Tuple[str, str, int, bytes]] = []
     if run_sync_embed and all_chunks:
         reused_map = _lookup_reusable_chunk_vectors(workspace_id, [c["chunk_hash"] for c in all_chunks])
-        missing_chunks: List[Dict[str, Any]] = []
+        unique_missing_by_hash: Dict[str, List[Dict[str, Any]]] = {}
         for ch in all_chunks:
-            hit = reused_map.get(ch["chunk_hash"])
+            h_val = ch["chunk_hash"]
+            hit = reused_map.get(h_val)
             if hit:
-                reused_blobs[ch["id"]] = hit
                 sync_embed_rows.append((ch["id"], EMBEDDING_MODEL, hit[0], hit[1]))
             else:
-                missing_chunks.append(ch)
-        if missing_chunks:
-            new_vecs = embed_texts([chunk["content"] for chunk in missing_chunks])
+                unique_missing_by_hash.setdefault(h_val, []).append(ch)
+        if unique_missing_by_hash:
+            hash_keys = list(unique_missing_by_hash.keys())
+            rep_texts = [unique_missing_by_hash[h][0]["content"] for h in hash_keys]
+            new_vecs = embed_texts(rep_texts)
             if new_vecs:
-                for chunk, vector in zip(missing_chunks, new_vecs):
-                    sync_embed_rows.append((chunk["id"], EMBEDDING_MODEL, len(vector), pack_vector(vector)))
+                for h_val, vector in zip(hash_keys, new_vecs):
+                    packed = pack_vector(vector)
+                    dims = len(vector)
+                    for ch in unique_missing_by_hash[h_val]:
+                        sync_embed_rows.append((ch["id"], EMBEDDING_MODEL, dims, packed))
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1448,7 +1452,7 @@ def process_and_index_document(
         "file_type": ext,
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
-        "dense_indexed": bool(sync_embed_rows),
+        "dense_indexed": bool(all_chunks) and len(sync_embed_rows) == len(all_chunks),
         "vector_pending": not run_sync_embed and bool(all_chunks),
         "status": "indexed",
         "version_group_id": version_group_id,

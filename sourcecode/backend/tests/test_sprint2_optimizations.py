@@ -55,6 +55,13 @@ class Sprint2OptimizationsTestCase(unittest.TestCase):
             self.assertIn("idx_chunks_doc_idx", indexes)
             self.assertIn("idx_chunks_ws_hash", indexes)
             self.assertIn("idx_messages_session_created", indexes)
+            self.assertNotIn("idx_chunks_doc", indexes)
+            self.assertNotIn("idx_messages_session", indexes)
+
+            journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            busy_timeout = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+            self.assertEqual(journal_mode, "wal")
+            self.assertEqual(busy_timeout, 30000)
 
             migs = {
                 row["version"]
@@ -230,11 +237,45 @@ class Sprint2OptimizationsTestCase(unittest.TestCase):
             self.assertEqual(res_err["answer"], "OK")
             self.assertEqual(res_err["web_search"], "unavailable_or_no_results")
 
-    def test_gzip_middleware_compresses_large_json(self):
+        # CancelledError (BaseException) phải được truyền thẳng ra ngoài thay vì bị nuốt
+        async def _cancelled_web(_q):
+            raise asyncio.CancelledError()
+
+        with patch.object(router_mod, "_retrieve_local_sources", side_effect=_slow_local), \
+             patch.object(router_mod, "search_web", side_effect=_cancelled_web), \
+             patch.object(router_mod, "generate_rag_answer", side_effect=_fake_gen):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(
+                    router_mod.answer_query(
+                        workspace_id="ws1",
+                        query="Giải thích cơ chế hybrid RAG",
+                        mode="hybrid",
+                        include_web=True,
+                    )
+                )
+
+    def test_gzip_middleware_compresses_large_json_and_skips_stream(self):
         client = TestClient(app)
         resp = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.headers.get("content-encoding"), "gzip")
+
+        # Kiểm tra middleware bỏ qua nén cho route /stream hoặc Accept: text/event-stream
+        from fastapi import FastAPI
+        from fastapi.responses import PlainTextResponse
+        from app.main import _SSESafeGZipMiddleware
+
+        mini_app = FastAPI()
+        mini_app.add_middleware(_SSESafeGZipMiddleware, minimum_size=100)
+
+        @mini_app.get("/api/test/stream")
+        def _fake_stream_route():
+            return PlainTextResponse("data: " + ("x" * 2000) + "\n\n", media_type="text/event-stream")
+
+        mini_client = TestClient(mini_app)
+        s_resp = mini_client.get("/api/test/stream", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(s_resp.status_code, 200)
+        self.assertIsNone(s_resp.headers.get("content-encoding"))
 
 
 if __name__ == "__main__":

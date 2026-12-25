@@ -130,7 +130,12 @@ class _SSESafeGZipMiddleware:
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             path = str(scope.get("path") or "")
-            if path.endswith("/stream") or "/stream" in path:
+            accept = ""
+            for k, v in scope.get("headers") or ():
+                if k.lower() == b"accept":
+                    accept = v.decode("latin-1", errors="ignore").lower()
+                    break
+            if path.endswith("/stream") or "/stream/" in path or "text/event-stream" in accept:
                 await self.app(scope, receive, send)
                 return
             await self.gzip(scope, receive, send)

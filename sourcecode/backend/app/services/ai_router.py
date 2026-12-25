@@ -474,12 +474,16 @@ async def answer_query(
             search_web(query),
             return_exceptions=True,
         )
-        if isinstance(local_res, Exception):
+        if isinstance(local_res, BaseException):
+            if not isinstance(local_res, Exception):
+                raise local_res
             logger.warning("Local retrieval failed in parallel hybrid mode: %s", local_res)
             local_sources = []
         else:
             local_sources = local_res or []
-        if isinstance(web_res, Exception):
+        if isinstance(web_res, BaseException):
+            if not isinstance(web_res, Exception):
+                raise web_res
             logger.warning("Web search failed in parallel hybrid mode: %s", web_res)
             web_sources = []
         else:
@@ -609,7 +613,8 @@ async def stream_query(
     run_web_parallel = bool(should_web and not is_chitchat and intent.kind != "compose_document")
 
     if run_local and run_web_parallel:
-        yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang truy xuất song song tài liệu cá nhân & Internet...'}, ensure_ascii=False)}\n\n"
+        if not embedding_was_cold:
+            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang truy xuất song song tài liệu cá nhân & Internet...'}, ensure_ascii=False)}\n\n"
         local_res, web_res = await asyncio.gather(
             _retrieve_local_sources(
                 workspace_id=workspace_id,
@@ -622,12 +627,16 @@ async def stream_query(
             search_web(query),
             return_exceptions=True,
         )
-        if isinstance(local_res, Exception):
+        if isinstance(local_res, BaseException):
+            if not isinstance(local_res, Exception):
+                raise local_res
             logger.warning("Local retrieval failed in parallel hybrid stream: %s", local_res)
             local_sources = []
         else:
             local_sources = local_res or []
-        if isinstance(web_res, Exception):
+        if isinstance(web_res, BaseException):
+            if not isinstance(web_res, Exception):
+                raise web_res
             logger.warning("Web search failed in parallel hybrid stream: %s", web_res)
             web_sources = []
         else:

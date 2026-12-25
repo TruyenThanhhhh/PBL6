@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 from typing import Dict, Optional, Union
@@ -16,16 +17,22 @@ def get_db_connection() -> sqlite3.Connection:
 
 
 def backup_database_safe(dest_path: Union[str, Path]) -> Path:
-    """Sao lưu an toàn file SQLite (hỗ trợ đang chạy WAL) bằng API sqlite3.Connection.backup()."""
+    """Sao lưu an toàn file SQLite (hỗ trợ đang chạy WAL) bằng API sqlite3.Connection.backup() và ghi nguyên tử qua file tạm."""
     target = Path(dest_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_target = target.with_suffix(target.suffix + ".tmp")
     src_conn = get_db_connection()
-    dst_conn = sqlite3.connect(target)
+    dst_conn = sqlite3.connect(tmp_target)
     try:
         src_conn.backup(dst_conn)
-    finally:
+    except Exception:
         dst_conn.close()
         src_conn.close()
+        tmp_target.unlink(missing_ok=True)
+        raise
+    dst_conn.close()
+    src_conn.close()
+    os.replace(tmp_target, target)
     return target
 
 
@@ -364,12 +371,12 @@ def init_db() -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_hash ON documents(workspace_id, content_hash);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_version_group ON documents(workspace_id, version_group_id, version_number);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_latest ON documents(workspace_id, is_latest);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id);")
+    cursor.execute("DROP INDEX IF EXISTS idx_chunks_doc;")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_idx ON document_chunks(document_id, chunk_index);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON document_chunks(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_ws_hash ON document_chunks(workspace_id, chunk_hash);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON chat_sessions(workspace_id);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);")
+    cursor.execute("DROP INDEX IF EXISTS idx_messages_session;")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_created ON chat_messages(session_id, created_at);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_workspace ON study_artifacts(workspace_id);")
