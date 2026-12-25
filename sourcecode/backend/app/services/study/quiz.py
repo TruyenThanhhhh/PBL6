@@ -1,0 +1,543 @@
+"""
+Service sinh bài trắc nghiệm (Quiz) AI kết hợp fallback bám sát tài liệu gốc (từ vựng & văn bản).
+"""
+import logging
+import re
+from typing import Any, Dict, List, Optional
+
+from app.config import DEFAULT_LLM_MODEL, OLLAMA_TIMEOUT
+from app.services.study.common import (
+    _call_ollama_chat,
+    _ensure_ollama_chat_model,
+    _extract_prose_statements,
+    _make_citation_from_ref,
+    _parse_json_response,
+    _pick_distinct_distractors,
+    _resolve_question_citation,
+    _salvage_json_objects,
+)
+from app.services.study.context import (
+    _get_document_context_items,
+    _is_generic_focus_prompt,
+)
+from app.services.study.vocab_parser import _extract_vocab_entries
+
+logger = logging.getLogger(__name__)
+
+
+def _salvage_json_question_dicts(raw_text: str) -> List[Dict[str, Any]]:
+    """Cứu dữ liệu các object câu hỏi hoàn chỉnh ngay cả khi chuỗi JSON bị cắt cụt ở cuối."""
+    return _salvage_json_objects(
+        raw_text,
+        lambda obj: any(k in obj for k in ("prompt", "question", "cau_hoi", "text", "title"))
+        and any(k in obj for k in ("options", "choices", "answers", "lua_chon", "A")),
+    )
+
+
+def _resolve_answer_index(raw_q: Dict[str, Any], options: List[str]) -> int:
+    """Chuẩn hoá chỉ số đáp án đúng từ nhiều định dạng trả về khác nhau của LLM."""
+    if not options:
+        return 0
+
+    letter_map = {"A": 0, "B": 1, "C": 2, "D": 3}
+
+    for key in ("answerIndex", "answer_index", "correctIndex", "correct_index"):
+        val = raw_q.get(key)
+        if val is not None:
+            if isinstance(val, int) and 0 <= val < len(options):
+                return val
+            val_str = str(val).strip().upper()
+            if val_str in letter_map and letter_map[val_str] < len(options):
+                return letter_map[val_str]
+            try:
+                num = int(val_str)
+                if 0 <= num < len(options):
+                    return num
+            except ValueError:
+                pass
+
+    for key in ("answer", "correctAnswer", "correct_answer", "dap_an"):
+        ans_val = raw_q.get(key)
+        if ans_val is None:
+            continue
+        ans_str = str(ans_val).strip()
+        if not ans_str:
+            continue
+        upper = ans_str.upper()
+        if upper in letter_map and letter_map[upper] < len(options):
+            return letter_map[upper]
+        for idx, opt in enumerate(options):
+            opt_clean = opt.strip()
+            if opt_clean.lower() == ans_str.lower():
+                return idx
+        for idx, opt in enumerate(options):
+            if ans_str.lower() in opt.lower() or opt.lower() in ans_str.lower():
+                return idx
+
+    return 0
+
+
+def _extract_and_normalize_llm_questions(
+    raw_res: str,
+    source_refs: List[Dict[str, Any]],
+    vocab_entries: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Phân tích và lọc danh sách câu hỏi hợp lệ, bám sát tài liệu từ phản hồi JSON của LLM."""
+    raw_items: List[Any] = []
+    try:
+        data = _parse_json_response(raw_res)
+        if isinstance(data, list):
+            raw_items = data
+        elif isinstance(data, dict):
+            for k in ("questions", "quiz", "quizQuestions", "quiz_questions", "data", "items", "cau_hoi"):
+                if isinstance(data.get(k), list):
+                    raw_items = data[k]
+                    break
+            if not raw_items:
+                for v in data.values():
+                    if isinstance(v, list) and v and isinstance(v[0], dict):
+                        raw_items = v
+                        break
+            if not raw_items and any(k in data for k in ("prompt", "question", "cau_hoi")):
+                raw_items = [data]
+    except Exception:
+        raw_items = []
+
+    if not raw_items:
+        raw_items = _salvage_json_question_dicts(raw_res)
+
+    is_vocab_doc = len(vocab_entries) >= 8
+    vocab_known_tokens: set[str] = set()
+    if is_vocab_doc:
+        for ve in vocab_entries:
+            vocab_known_tokens.add(ve["term"].lower())
+            vocab_known_tokens.add(ve["reading"].lower())
+            vocab_known_tokens.add(ve["meaning"].lower())
+
+    valid_questions: List[Dict[str, Any]] = []
+    seen_prompts: set[str] = set()
+
+    for q in raw_items:
+        if not isinstance(q, dict):
+            continue
+        prompt_raw = (
+            q.get("prompt")
+            or q.get("question")
+            or q.get("cau_hoi")
+            or q.get("text")
+            or q.get("title")
+        )
+        if not prompt_raw:
+            continue
+        prompt_str = str(prompt_raw).strip()
+        if len(prompt_str) < 8:
+            continue
+        prompt_key = prompt_str.lower()
+        if prompt_key in seen_prompts:
+            continue
+
+        # Loại bỏ các câu hỏi lạc đề về hệ thống RAG hoặc câu hỏi tiếng Anh hỏi số dòng bảng
+        if re.search(r"(?i)\b(?:number of entries|provided data|hybrid rag|sparse retrieval|bm25|reciprocal rank)\b", prompt_str):
+            if not any("hybrid rag" in (r.get("_search_text") or "") for r in source_refs):
+                continue
+
+        raw_opts = q.get("options") or q.get("choices") or q.get("answers") or q.get("lua_chon")
+        if not isinstance(raw_opts, list) and all(k in q for k in ("A", "B", "C", "D")):
+            raw_opts = [q["A"], q["B"], q["C"], q["D"]]
+        if not isinstance(raw_opts, list):
+            continue
+
+        cleaned_opts: List[str] = []
+        for opt in raw_opts:
+            opt_s = re.sub(r"^[A-Da-d][\.\)\:\-]\s*", "", str(opt or "").strip()).strip()
+            if opt_s and opt_s not in cleaned_opts:
+                cleaned_opts.append(opt_s)
+        options = cleaned_opts[:4]
+        if len(options) < 2:
+            continue
+
+        ans_idx = _resolve_answer_index(q, options)
+
+        if is_vocab_doc:
+            # Với tài liệu bảng từ vựng, đảm bảo câu hỏi tiếng Việt và chứa từ/nghĩa thực trong tài liệu
+            if not re.search(
+                r"[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]",
+                prompt_str.lower(),
+            ):
+                continue
+            combined_q = f"{prompt_str} {options[ans_idx]}".lower()
+            if not any(tok in combined_q for tok in vocab_known_tokens if len(tok) >= 1):
+                continue
+
+        seen_prompts.add(prompt_key)
+        explanation = str(
+            q.get("explanation")
+            or q.get("giai_thich")
+            or q.get("reason")
+            or "Theo nội dung kiến thức trong tài liệu nguồn."
+        ).strip()
+
+        item_q: Dict[str, Any] = {
+            "id": f"ai-q-{len(valid_questions) + 1}",
+            "prompt": prompt_str,
+            "options": options,
+            "answerIndex": ans_idx,
+            "explanation": explanation,
+        }
+        citation = _resolve_question_citation(
+            {
+                "prompt": prompt_str,
+                "explanation": explanation,
+                "sourceIndex": q.get("sourceIndex") or q.get("source_index"),
+            },
+            source_refs,
+        )
+        if citation:
+            item_q["citation"] = citation
+        valid_questions.append(item_q)
+
+    return valid_questions
+
+
+def _build_vocab_grounded_questions(
+    vocab_entries: List[Dict[str, Any]],
+    needed: int,
+    existing_prompts: set[str],
+    semantic_focus: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Tạo câu hỏi trắc nghiệm từ vựng chuẩn xác 100% từ bảng từ vựng trong tài liệu nguồn."""
+    if len(vocab_entries) < 4 or needed <= 0:
+        return []
+
+    ordered_entries = list(vocab_entries)
+    if semantic_focus:
+        focus_l = semantic_focus.lower()
+        prioritized = [
+            e
+            for e in ordered_entries
+            if focus_l in e["term"].lower()
+            or focus_l in e["reading"].lower()
+            or focus_l in e["meaning"].lower()
+        ]
+        others = [e for e in ordered_entries if e not in prioritized]
+        ordered_entries = prioritized + others
+
+    # Lấy mẫu trải đều trên toàn bộ danh sách từ vựng để đề thi đa dạng
+    total_entries = len(ordered_entries)
+    sampled_entries: List[Dict[str, Any]] = []
+    used_indices: set[int] = set()
+    sample_target = min(total_entries, max(needed * 2, 12))
+    step = total_entries / max(1, sample_target)
+    for i in range(sample_target):
+        idx = min(total_entries - 1, int(i * step))
+        if idx not in used_indices:
+            used_indices.add(idx)
+            sampled_entries.append(ordered_entries[idx])
+    for idx, entry in enumerate(ordered_entries):
+        if idx not in used_indices:
+            sampled_entries.append(entry)
+
+    meanings_pool = list(dict.fromkeys([e["meaning"] for e in ordered_entries if e["meaning"]]))
+    terms_pool = list(
+        dict.fromkeys(
+            [
+                f"{e['term']} ({e['reading']})" if e["term"] != e["reading"] else e["term"]
+                for e in ordered_entries
+            ]
+        )
+    )
+    readings_pool = list(
+        dict.fromkeys([e["reading"] for e in ordered_entries if e["term"] != e["reading"] and e["reading"]])
+    )
+
+    generated: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(sampled_entries):
+        if len(generated) >= needed:
+            break
+        term = entry["term"]
+        reading = entry["reading"]
+        meaning = entry["meaning"]
+        ref = entry["ref"]
+        doc_name = ref.get("documentName") or "Tài liệu từ vựng"
+        page_num = ref.get("pageNumber") or 1
+
+        has_distinct_reading = term != reading and len(readings_pool) >= 4
+        q_mode = idx % (3 if has_distinct_reading else 2)
+
+        if q_mode == 0:
+            display_word = f"「{term}」 ({reading})" if term != reading else f"「{term}」"
+            prompt = f"Trong tài liệu từ vựng, từ {display_word} có nghĩa tiếng Việt là gì?"
+            correct_opt = meaning
+            distractors = _pick_distinct_distractors(meanings_pool, correct_opt, 3, idx * 5 + 3)
+            explanation = (
+                f"Theo bảng từ vựng trong {doc_name} (Trang {page_num}), "
+                f"từ {display_word} có nghĩa là \"{meaning}\"."
+            )
+        elif q_mode == 1:
+            prompt = f"Từ vựng nào trong tài liệu mang nghĩa là \"{meaning}\"?"
+            correct_opt = f"{term} ({reading})" if term != reading else term
+            distractors = _pick_distinct_distractors(terms_pool, correct_opt, 3, idx * 5 + 5)
+            explanation = (
+                f"Theo {doc_name} (Trang {page_num}), nghĩa \"{meaning}\" "
+                f"tương ứng với từ 「{term}」 ({reading})."
+            )
+        else:
+            prompt = f"Cách đọc Hiragana đúng của từ 「{term}」 (nghĩa: \"{meaning}\") trong tài liệu là gì?"
+            correct_opt = reading
+            distractors = _pick_distinct_distractors(readings_pool, correct_opt, 3, idx * 5 + 7)
+            explanation = (
+                f"Theo bảng từ vựng trong {doc_name} (Trang {page_num}), "
+                f"từ 「{term}」 (nghĩa: \"{meaning}\") được đọc là 「{reading}」."
+            )
+
+        if prompt.lower() in existing_prompts or len(distractors) < 3:
+            continue
+
+        ans_idx = (len(existing_prompts) + len(generated) * 3 + 1) % 4
+        options = list(distractors[:3])
+        options.insert(ans_idx, correct_opt)
+
+        existing_prompts.add(prompt.lower())
+        generated.append(
+            {
+                "id": f"ai-q-vocab-{len(generated) + 1}",
+                "prompt": prompt,
+                "options": options,
+                "answerIndex": ans_idx,
+                "explanation": explanation,
+                "citation": _make_citation_from_ref(ref),
+            }
+        )
+
+    return generated
+
+
+def _build_prose_grounded_questions(
+    source_refs: List[Dict[str, Any]],
+    needed: int,
+    existing_prompts: set[str],
+) -> List[Dict[str, Any]]:
+    """Tạo câu hỏi trắc nghiệm bám sát các mệnh đề thực tế trong tài liệu văn bản khi cần bổ sung đủ số câu."""
+    if not source_refs or needed <= 0:
+        return []
+
+    statements = _extract_prose_statements(source_refs)
+    if len(statements) < 2:
+        return []
+
+    stmt_texts = [s[0] for s in statements]
+    fallback_distractors = [
+        "Thông tin này không được đề cập hoặc trái ngược với nội dung tài liệu nguồn.",
+        "Nội dung chỉ áp dụng ngoài phạm vi tài liệu đang xét.",
+        "Nhận định suy diễn không có bằng chứng trong các trang tài liệu.",
+    ]
+
+    generated: List[Dict[str, Any]] = []
+    total_stmts = len(statements)
+    for i in range(needed * 2):
+        if len(generated) >= needed:
+            break
+        stmt, ref = statements[(i * max(1, total_stmts // max(1, needed))) % total_stmts]
+        doc_name = ref.get("documentName") or "Tài liệu"
+        page_num = ref.get("pageNumber") or 1
+
+        prompt = (
+            f"Theo nội dung tài liệu \"{doc_name}\" (Trang {page_num} - Đoạn #{(ref.get('chunkIndex') or 0) + 1}), "
+            f"nhận định hay thông tin nào sau đây được nêu chính xác?"
+        )
+        if prompt.lower() in existing_prompts:
+            prompt = (
+                f"Trong tài liệu \"{doc_name}\" (Trang {page_num}), "
+                f"chi tiết nào dưới đây phản ánh đúng nội dung bài học (câu #{len(generated) + 1})?"
+            )
+        if prompt.lower() in existing_prompts:
+            continue
+
+        other_pool = [
+            f"Không đề cập trong đoạn này: {t[:120]}"
+            for t in stmt_texts
+            if t.lower() != stmt.lower()
+        ] + fallback_distractors
+        distractors = _pick_distinct_distractors(other_pool, stmt, 3, i * 3 + 1)
+        if len(distractors) < 3:
+            continue
+
+        ans_idx = (len(existing_prompts) + len(generated) + 1) % 4
+        options = list(distractors[:3])
+        options.insert(ans_idx, stmt)
+
+        existing_prompts.add(prompt.lower())
+        generated.append(
+            {
+                "id": f"ai-q-doc-{len(generated) + 1}",
+                "prompt": prompt,
+                "options": options,
+                "answerIndex": ans_idx,
+                "explanation": f"Theo nội dung gốc tại {doc_name} (Trang {page_num}): \"{stmt}\".",
+                "citation": _make_citation_from_ref(ref),
+            }
+        )
+
+    return generated
+
+
+async def generate_ai_quiz(
+    workspace_id: str,
+    document_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
+    difficulty: str = "medium",
+    question_count: int = 5,
+    focus_prompt: Optional[str] = None,
+    model: str = DEFAULT_LLM_MODEL,
+) -> Dict[str, Any]:
+    """
+    Sinh danh sách câu hỏi trắc nghiệm kiểm tra kiến thức dựa trên nội dung tài liệu kèm citation.
+    Đảm bảo trả về đúng số lượng câu hỏi (question_count) và bám sát 100% phạm vi tài liệu đã chọn.
+    """
+    count = min(max(question_count, 1), 20)
+    max_chunks = min(20, max(12, count + 4))
+    max_chars = 4800
+    context, source_refs = _get_document_context_items(
+        workspace_id,
+        document_id,
+        document_ids,
+        max_chunks=max_chunks,
+        max_chars=max_chars,
+        focus_prompt=focus_prompt,
+        numbered_sources=True,
+    )
+    if not context:
+        return {
+            "title": "Quiz trắc nghiệm",
+            "questions": [],
+            "error": "Chưa có nội dung tài liệu để tạo câu hỏi trắc nghiệm.",
+            "is_mock": False,
+        }
+
+    chosen_model, model_error = await _ensure_ollama_chat_model(model)
+    if model_error or not chosen_model:
+        return {
+            "title": "Quiz trắc nghiệm",
+            "questions": [],
+            "error": model_error or "Ollama chưa được khởi động.",
+            "is_mock": True,
+        }
+
+    clean_focus = (focus_prompt or "").strip()
+    semantic_focus = clean_focus if clean_focus and not _is_generic_focus_prompt(clean_focus) else None
+    vocab_entries = _extract_vocab_entries(source_refs)
+
+    # Nếu tài liệu là bảng từ vựng (Excel/CSV), định dạng lại ngữ cảnh gọn rõ để LLM đọc nhanh và chính xác
+    llm_context = context
+    if len(vocab_entries) >= 8:
+        sampled_vocab_lines: List[str] = []
+        step = max(1, len(vocab_entries) // 12)
+        for idx in range(0, len(vocab_entries), step):
+            ve = vocab_entries[idx]
+            ref_idx = ve["ref"].get("ref_index", 1)
+            sampled_vocab_lines.append(
+                f"[Nguồn {ref_idx}] Từ vựng: {ve['term']} | Cách đọc: {ve['reading']} | Nghĩa tiếng Việt: {ve['meaning']}"
+            )
+            if len(sampled_vocab_lines) >= 12:
+                break
+        llm_context = "\n".join(sampled_vocab_lines)
+        llm_ask_count = min(count, 3)
+        llm_timeout = min(OLLAMA_TIMEOUT, 25.0)
+        predict_tokens = 550
+    else:
+        llm_context = context[:2800]
+        llm_ask_count = min(count, 6)
+        llm_timeout = min(OLLAMA_TIMEOUT, 60.0)
+        predict_tokens = min(1400, max(650, llm_ask_count * 180))
+
+    system_prompt = (
+        "Bạn là Chuyên gia Khảo thí và Thiết kế đề thi giáo dục. "
+        "Nhiệm vụ của bạn là đọc kỹ các đoạn nguồn [Nguồn 1], [Nguồn 2]... và soạn câu hỏi trắc nghiệm "
+        "(Multiple Choice Questions) bằng tiếng Việt kiểm tra trực tiếp kiến thức/từ vựng có trong tài liệu.\n"
+        "TUYỆT ĐỐI KHÔNG hỏi các câu ngoài phạm vi tài liệu nguồn, KHÔNG hỏi bằng tiếng Anh.\n\n"
+        "BẠN PHẢI TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ DẠNG:\n"
+        "{\n"
+        '  "questions": [\n'
+        "    {\n"
+        '      "prompt": "Nội dung câu hỏi trắc nghiệm bằng tiếng Việt?",\n'
+        '      "options": ["Lựa chọn A", "Lựa chọn B", "Lựa chọn C", "Lựa chọn D"],\n'
+        '      "answerIndex": 0,\n'
+        '      "explanation": "Giải thích chi tiết vì sao đáp án này đúng dựa trên tài liệu",\n'
+        '      "sourceIndex": 1\n'
+        "    }\n"
+        "  ]\n"
+        "}\n"
+        f"LƯU Ý: Mỗi câu phải có đúng 4 lựa chọn trong mảng 'options', 'answerIndex' là số nguyên từ 0 đến 3, "
+        f"'sourceIndex' là số thứ tự của [Nguồn N]. Hãy tạo đúng {llm_ask_count} câu hỏi."
+    )
+
+    user_prompt = f"TÀI LIỆU NGUỒN:\n{llm_context}\n\n"
+    if semantic_focus:
+        user_prompt += f"TRỌNG TÂM KIẾN THỨC CẦN HỎI: {semantic_focus}\n\n"
+    user_prompt += (
+        f"Hãy tạo đúng {llm_ask_count} câu hỏi trắc nghiệm tiếng Việt (độ khó {difficulty}) "
+        'bám sát nội dung TÀI LIỆU NGUỒN ở trên. Trả về JSON object có key "questions" chứa các phần tử '
+        'gồm {"prompt", "options" (4 phương án), "answerIndex" (0-3), "explanation", "sourceIndex"}:'
+    )
+
+    valid_questions: List[Dict[str, Any]] = []
+    llm_error: Optional[Exception] = None
+
+    try:
+        raw_res = await _call_ollama_chat(
+            system_prompt,
+            user_prompt,
+            model=chosen_model,
+            json_mode=True,
+            timeout_sec=llm_timeout,
+            num_predict=predict_tokens,
+        )
+        valid_questions = _extract_and_normalize_llm_questions(raw_res, source_refs, vocab_entries)
+    except Exception as exc:
+        llm_error = exc
+        logger.warning("LLM sinh Quiz gặp lỗi hoặc quá thời gian, kiểm tra bổ sung từ tài liệu: %s", exc)
+
+    # Bổ sung câu hỏi trực tiếp từ tài liệu nguồn nếu LLM trả về thiếu số lượng (vd: chọn 10 câu nhưng LLM chỉ sinh 5 câu)
+    needed = count - len(valid_questions)
+    if needed > 0:
+        existing_prompts = {q["prompt"].lower() for q in valid_questions}
+        if len(vocab_entries) >= 4:
+            vocab_topup = _build_vocab_grounded_questions(
+                vocab_entries,
+                needed=needed,
+                existing_prompts=existing_prompts,
+                semantic_focus=semantic_focus,
+            )
+            valid_questions.extend(vocab_topup)
+
+        needed = count - len(valid_questions)
+        total_raw_chars = sum(len(str(r.get("_raw_text") or "")) for r in source_refs)
+        if needed > 0 and (total_raw_chars >= 160 or not valid_questions):
+            prose_topup = _build_prose_grounded_questions(
+                source_refs,
+                needed=needed,
+                existing_prompts=existing_prompts,
+            )
+            valid_questions.extend(prose_topup)
+
+    if not valid_questions and llm_error is not None:
+        logger.exception("Lỗi khi sinh Quiz bằng AI: %s", llm_error)
+        return {
+            "title": "Quiz trắc nghiệm",
+            "questions": [],
+            "error": f"Không thể sinh câu hỏi: {str(llm_error)}",
+            "is_mock": True,
+        }
+
+    final_questions = valid_questions[:count]
+    for idx, q in enumerate(final_questions):
+        q["id"] = f"ai-q-{idx + 1}"
+
+    primary_doc_name = source_refs[0]["documentName"] if source_refs else "Tài liệu học tập"
+    title_topic = clean_focus[:48] if clean_focus else primary_doc_name[:48]
+    return {
+        "title": f"Quiz · {title_topic}",
+        "questions": final_questions,
+        "difficulty": difficulty,
+        "is_mock": False,
+    }

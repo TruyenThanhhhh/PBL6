@@ -838,3 +838,40 @@ export async function exportStudyDocumentApi(payload: {
   })
   return res.blob()
 }
+
+// ==========================================
+// BYOK Cloud API Configuration
+// ==========================================
+
+export type CloudByokProvider = "gemini" | "openai"
+
+export interface CloudByokConfig {
+  provider: CloudByokProvider
+  model: string
+  base_url: string
+  enabled: boolean
+  has_api_key: boolean
+  masked_api_key: string
+}
+
+export interface CloudByokConfigUpdate {
+  provider: CloudByokProvider
+  model: string
+  api_key?: string | null
+  base_url?: string | null
+  enabled: boolean
+}
+
+export async function fetchCloudConfigApi(): Promise<CloudByokConfig> {
+  return request<CloudByokConfig>("/api/v1/system/cloud-config")
+}
+
+export async function updateCloudConfigApi(
+  payload: CloudByokConfigUpdate,
+): Promise<CloudByokConfig> {
+  return request<CloudByokConfig>("/api/v1/system/cloud-config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}

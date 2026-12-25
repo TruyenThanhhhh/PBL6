@@ -3,7 +3,10 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   Activity,
   Bot,
+  Cloud,
   Database,
+  Eye,
+  EyeOff,
   KeyRound,
   Palette,
   RefreshCw,
@@ -22,7 +25,12 @@ import { FormField, Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { useAuthSession } from "@/hooks/useAuthSession"
 import { useAppStore } from "@/store/app-store"
-import { fetchSystemStatus } from "@/services/api"
+import {
+  fetchCloudConfigApi,
+  fetchSystemStatus,
+  updateCloudConfigApi,
+  type CloudByokProvider,
+} from "@/services/api"
 import { changePassword, logout, updateProfile } from "@/services/auth-service"
 import type { AIMode } from "@/types"
 
@@ -104,6 +112,134 @@ export function SettingsPage() {
 
   const [checking, setChecking] = useState(false)
   const [confirmResetOpen, setConfirmResetOpen] = useState(false)
+
+  // BYOK Cloud API configuration state (Local-First default)
+  const [cloudProvider, setCloudProvider] = useState<CloudByokProvider>("gemini")
+  const [cloudModel, setCloudModel] = useState("gemini-2.5-flash")
+  const [cloudBaseUrl, setCloudBaseUrl] = useState("")
+  const [cloudApiKeyInput, setCloudApiKeyInput] = useState("")
+  const [cloudEnabled, setCloudEnabled] = useState(false)
+  const [cloudHasApiKey, setCloudHasApiKey] = useState(false)
+  const [cloudMaskedKey, setCloudMaskedKey] = useState("")
+  const [showCloudApiKey, setShowCloudApiKey] = useState(false)
+  const [loadingCloudConfig, setLoadingCloudConfig] = useState(false)
+  const [savingCloudConfig, setSavingCloudConfig] = useState(false)
+
+  useEffect(() => {
+    if (activeSection !== "models" || !authenticated) return
+    let cancelled = false
+    const loadConfig = async () => {
+      try {
+        const cfg = await fetchCloudConfigApi()
+        if (cancelled) return
+        setCloudProvider(cfg.provider)
+        setCloudModel(cfg.model)
+        setCloudBaseUrl(cfg.base_url || "")
+        setCloudEnabled(cfg.enabled)
+        setCloudHasApiKey(cfg.has_api_key)
+        setCloudMaskedKey(cfg.masked_api_key || "")
+      } catch {
+        // Bỏ qua khi backend offline để giữ Local-First UI không bị gián đoạn
+      } finally {
+        if (!cancelled) setLoadingCloudConfig(false)
+      }
+    }
+    void loadConfig()
+    return () => {
+      cancelled = true
+    }
+  }, [activeSection, authenticated])
+
+  const handleCloudProviderChange = (nextProvider: CloudByokProvider) => {
+    setCloudProvider(nextProvider)
+    if (nextProvider === "gemini" && (!cloudModel || cloudModel === "gpt-4o-mini")) {
+      setCloudModel("gemini-2.5-flash")
+    } else if (nextProvider === "openai" && (!cloudModel || cloudModel === "gemini-2.5-flash")) {
+      setCloudModel("gpt-4o-mini")
+    }
+  }
+
+  const handleSaveCloudConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmedModel = cloudModel.trim()
+    if (!trimmedModel) {
+      toast({ title: "Vui lòng nhập tên model Cloud", tone: "error" })
+      return
+    }
+    const trimmedKey = cloudApiKeyInput.trim()
+    if (cloudEnabled && !trimmedKey && !cloudHasApiKey) {
+      toast({
+        title: "Chưa có API Key",
+        description: "Vui lòng nhập API Key trước khi bật chế độ Hybrid BYOK Cloud.",
+        tone: "error",
+      })
+      return
+    }
+    setSavingCloudConfig(true)
+    try {
+      const updated = await updateCloudConfigApi({
+        provider: cloudProvider,
+        model: trimmedModel,
+        api_key: trimmedKey ? trimmedKey : undefined,
+        base_url: cloudProvider === "openai" ? cloudBaseUrl.trim() : "",
+        enabled: cloudEnabled,
+      })
+      setCloudProvider(updated.provider)
+      setCloudModel(updated.model)
+      setCloudBaseUrl(updated.base_url || "")
+      setCloudEnabled(updated.enabled)
+      setCloudHasApiKey(updated.has_api_key)
+      setCloudMaskedKey(updated.masked_api_key || "")
+      setCloudApiKeyInput("")
+      toast({
+        title: updated.enabled
+          ? `Đã bật Hybrid Cloud (${updated.provider === "gemini" ? "Gemini" : "OpenAI-compatible"})`
+          : "Đã lưu cấu hình Cloud (đang ở chế độ Local-First)",
+        description: updated.enabled
+          ? `Model đang dùng: ${updated.model}`
+          : "Hệ thống tiếp tục ưu tiên thực thi cục bộ qua Ollama.",
+        tone: "success",
+      })
+    } catch (err) {
+      toast({
+        title: "Không thể lưu cấu hình Cloud API",
+        description: err instanceof Error ? err.message : "Kiểm tra kết nối Backend",
+        tone: "error",
+      })
+    } finally {
+      setSavingCloudConfig(false)
+    }
+  }
+
+  const handleClearCloudKey = async () => {
+    setSavingCloudConfig(true)
+    try {
+      const updated = await updateCloudConfigApi({
+        provider: cloudProvider,
+        model: cloudModel.trim() || (cloudProvider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini"),
+        api_key: "",
+        base_url: cloudProvider === "openai" ? cloudBaseUrl.trim() : "",
+        enabled: false,
+      })
+      setCloudEnabled(updated.enabled)
+      setCloudHasApiKey(updated.has_api_key)
+      setCloudMaskedKey("")
+      setCloudApiKeyInput("")
+      toast({
+        title: "Đã xóa API Key Cloud",
+        description: "Hệ thống đã chuyển về chế độ Local-First mặc định.",
+        tone: "success",
+      })
+    } catch (err) {
+      toast({
+        title: "Không thể xóa API Key",
+        description: err instanceof Error ? err.message : "Lỗi kết nối",
+        tone: "error",
+      })
+    } finally {
+      setSavingCloudConfig(false)
+    }
+  }
 
   const readyDocs = documents.filter((d) => d.status === "ready").length
   const failedDocs = documents.filter((d) => d.status === "failed").length
@@ -572,6 +708,163 @@ export function SettingsPage() {
                 <p className="text-[11px] text-muted">
                   Lưu ý: Thay đổi tại đây được lưu vào cấu hình client. Để thực thi suy luận thật, dịch vụ Backend và Ollama cần đang chạy với model tương ứng.
                 </p>
+              </div>
+
+              {/* Hybrid BYOK Cloud API Card */}
+              <div className="space-y-4 border-t border-line pt-5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">
+                        Hybrid Cloud API (BYOK — Bring Your Own Key)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-muted">
+                        Tùy chọn kết nối API Key cá nhân (Google Gemini hoặc OpenAI-compatible) để tăng tốc suy luận. Mặc định hệ thống vẫn chạy Local-First qua Ollama.
+                      </p>
+                    </div>
+                  </div>
+                  <Badge tone={cloudEnabled && cloudHasApiKey ? "success" : "neutral"}>
+                    {cloudEnabled && cloudHasApiKey
+                      ? `Cloud Active · ${cloudProvider === "gemini" ? "Gemini" : "OpenAI"}`
+                      : "Local-First (Mặc định)"}
+                  </Badge>
+                </div>
+
+                {!authenticated ? (
+                  <div className="rounded-md border border-line bg-bg-secondary/40 p-3.5 text-xs text-muted">
+                    Đăng nhập tài khoản để lưu và quản lý cấu hình BYOK Cloud API trên Backend cục bộ.
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleSaveCloudConfig(e)}
+                    className="space-y-4 rounded-lg border border-line bg-bg-secondary/30 p-4"
+                  >
+                    <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line bg-bg p-3 hover:bg-bg-hover">
+                      <input
+                        type="checkbox"
+                        checked={cloudEnabled}
+                        disabled={loadingCloudConfig || savingCloudConfig}
+                        onChange={(e) => setCloudEnabled(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium text-ink">
+                          Bật chế độ Hybrid BYOK Cloud API
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          Khi bật và có API Key hợp lệ, Chat RAG sẽ ưu tiên gọi Cloud API; nếu gặp lỗi mạng hoặc hết hạn mức sẽ tự động chuyển về Local Ollama.
+                        </div>
+                      </div>
+                    </label>
+
+                    <div className="grid gap-3.5 sm:grid-cols-2">
+                      <FormField label="Nhà cung cấp (Provider)">
+                        <Select
+                          value={cloudProvider}
+                          disabled={loadingCloudConfig || savingCloudConfig}
+                          onChange={(e) =>
+                            handleCloudProviderChange(e.target.value as CloudByokProvider)
+                          }
+                        >
+                          <option value="gemini">Google Gemini (AI Studio)</option>
+                          <option value="openai">
+                            OpenAI-compatible (OpenAI / Groq / OpenRouter / DeepSeek)
+                          </option>
+                        </Select>
+                      </FormField>
+
+                      <FormField label="Tên Model Cloud">
+                        <Input
+                          value={cloudModel}
+                          disabled={loadingCloudConfig || savingCloudConfig}
+                          onChange={(e) => setCloudModel(e.target.value)}
+                          placeholder={
+                            cloudProvider === "gemini"
+                              ? "gemini-2.5-flash"
+                              : "gpt-4o-mini"
+                          }
+                        />
+                      </FormField>
+                    </div>
+
+                    {cloudProvider === "openai" && (
+                      <FormField label="Base URL (Tùy chọn cho OpenAI-compatible)">
+                        <Input
+                          value={cloudBaseUrl}
+                          disabled={loadingCloudConfig || savingCloudConfig}
+                          onChange={(e) => setCloudBaseUrl(e.target.value)}
+                          placeholder="https://api.openai.com/v1 (hoặc https://api.groq.com/openai/v1)"
+                        />
+                      </FormField>
+                    )}
+
+                    <FormField
+                      label={
+                        cloudHasApiKey
+                          ? `API Key (Đã lưu: ${cloudMaskedKey} — để trống nếu giữ nguyên)`
+                          : "API Key"
+                      }
+                    >
+                      <div className="relative flex items-center gap-2">
+                        <Input
+                          type={showCloudApiKey ? "text" : "password"}
+                          value={cloudApiKeyInput}
+                          disabled={loadingCloudConfig || savingCloudConfig}
+                          onChange={(e) => setCloudApiKeyInput(e.target.value)}
+                          placeholder={
+                            cloudHasApiKey
+                              ? "Nhập API Key mới để thay thế..."
+                              : cloudProvider === "gemini"
+                                ? "AIza..."
+                                : "sk-..."
+                          }
+                          autoComplete="off"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowCloudApiKey((v) => !v)}
+                          aria-label={showCloudApiKey ? "Ẩn API Key" : "Hiện API Key"}
+                        >
+                          {showCloudApiKey ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </Button>
+                      </div>
+                    </FormField>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="text-[11px] text-muted">
+                        Khóa API chỉ lưu cục bộ trong SQLite trên máy bạn, không gửi về bên thứ ba ngoài nhà cung cấp đã chọn.
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {cloudHasApiKey && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingCloudConfig}
+                            onClick={() => void handleClearCloudKey()}
+                          >
+                            Xóa API Key
+                          </Button>
+                        )}
+                        <Button
+                          type="submit"
+                          size="sm"
+                          loading={savingCloudConfig}
+                          disabled={loadingCloudConfig}
+                        >
+                          Lưu cấu hình Cloud
+                        </Button>
+                      </div>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           )}

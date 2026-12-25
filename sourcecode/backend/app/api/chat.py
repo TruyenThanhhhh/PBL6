@@ -20,7 +20,12 @@ from app.config import (
 )
 from app.database import get_db_connection
 from app.services.ai_router import answer_query, stream_query
-from app.services.llm_service import check_ollama_status
+from app.services.llm_service import (
+    check_ollama_status,
+    get_cloud_byok_config,
+    mask_api_key,
+    save_cloud_byok_config,
+)
 from app.services.web_search_service import search_web
 
 router = APIRouter(prefix="/api/v1", tags=["Chat, Streaming & Conversations"])
@@ -97,6 +102,14 @@ class MessageCreateRequest(BaseModel):
     mode_used: Optional[str] = None
 
 
+class CloudConfigUpdateRequest(BaseModel):
+    provider: Literal["gemini", "openai"] = "gemini"
+    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
+    api_key: Optional[str] = Field(default=None, max_length=300)
+    base_url: Optional[str] = Field(default=None, max_length=300)
+    enabled: bool = False
+
+
 def _assert_workspace_ownership(conn, workspace_id: str, user_id: str) -> None:
     owned = conn.execute(
         "SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?",
@@ -129,14 +142,50 @@ def _ensure_conversation_record(
 @router.get("/status")
 async def get_system_status():
     ollama_info = await check_ollama_status()
+    cloud_cfg = get_cloud_byok_config()
     return {
         "status": "online",
         "database": "SQLite FTS5 Local",
         "ollama": ollama_info,
+        "cloud_byok": {
+            "enabled": bool(cloud_cfg.get("enabled") and cloud_cfg.get("api_key")),
+            "provider": cloud_cfg.get("provider", "gemini"),
+            "model": cloud_cfg.get("model", "gemini-2.5-flash"),
+        },
         "dense_retrieval": {"enabled": ENABLE_DENSE_RETRIEVAL, "model": EMBEDDING_MODEL},
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
     }
+
+
+@router.get("/system/cloud-config")
+async def get_cloud_byok_config_endpoint(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lấy cấu hình BYOK Cloud API hiện tại (ẩn khóa API khi trả về client)."""
+    cfg = get_cloud_byok_config()
+    raw_key = str(cfg.get("api_key") or "")
+    return {
+        "provider": cfg.get("provider", "gemini"),
+        "model": cfg.get("model", "gemini-2.5-flash"),
+        "base_url": cfg.get("base_url", ""),
+        "enabled": bool(cfg.get("enabled") and raw_key),
+        "has_api_key": bool(raw_key),
+        "masked_api_key": mask_api_key(raw_key),
+    }
+
+
+@router.put("/system/cloud-config")
+async def update_cloud_byok_config_endpoint(
+    req: CloudConfigUpdateRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Cập nhật cấu hình BYOK Cloud API (mặc định Local-First nếu tắt hoặc chưa nhập key)."""
+    return save_cloud_byok_config(
+        provider=req.provider,
+        model=req.model,
+        api_key=req.api_key,
+        base_url=req.base_url,
+        enabled=req.enabled,
+    )
 
 
 # =============================================================================

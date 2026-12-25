@@ -292,6 +292,14 @@ def init_db() -> None:
     );
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+
     # =========================================================================
     # 5. CHỈ MỤC TĂNG TỐC TRUY VẤN (INDEXES)
     # =========================================================================

@@ -10,8 +10,316 @@ from app.config import (
     VISION_MODEL,
     VISION_MODEL_FALLBACK,
 )
+from app.database import get_db_connection
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_CLOUD_BYOK_CONFIG: Dict[str, Any] = {
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "api_key": "",
+    "base_url": "",
+    "enabled": False,
+}
+CLOUD_API_TIMEOUT = 90.0
+
+
+def mask_api_key(raw_key: str) -> str:
+    key = (raw_key or "").strip()
+    if not key:
+        return ""
+    if len(key) >= 10:
+        return f"{key[:4]}...{key[-4:]}"
+    return "***"
+
+
+def get_cloud_byok_config() -> Dict[str, Any]:
+    """Đọc cấu hình BYOK Cloud API từ SQLite `app_settings` (mặc định tắt để giữ Local-First)."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'cloud_byok_config'"
+        ).fetchone()
+        if row and row["value"]:
+            parsed = json.loads(row["value"])
+            if isinstance(parsed, dict):
+                provider = str(parsed.get("provider") or "gemini").strip().lower()
+                if provider not in {"gemini", "openai"}:
+                    provider = "gemini"
+                default_model = "gemini-2.5-flash" if provider == "gemini" else "gpt-4o-mini"
+                api_key = str(parsed.get("api_key") or "").strip()
+                return {
+                    "provider": provider,
+                    "model": str(parsed.get("model") or default_model).strip() or default_model,
+                    "api_key": api_key,
+                    "base_url": str(parsed.get("base_url") or "").strip(),
+                    "enabled": bool(parsed.get("enabled") and api_key),
+                }
+    except Exception:
+        logger.debug("Không thể đọc cấu hình BYOK Cloud từ app_settings, dùng mặc định Local-First")
+    finally:
+        if conn is not None:
+            conn.close()
+    return dict(DEFAULT_CLOUD_BYOK_CONFIG)
+
+
+def save_cloud_byok_config(
+    provider: str = "gemini",
+    model: str = "gemini-2.5-flash",
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    enabled: bool = False,
+) -> Dict[str, Any]:
+    """Lưu cấu hình BYOK Cloud API vào SQLite và trả về bản tóm tắt đã ẩn khóa."""
+    current = get_cloud_byok_config()
+    final_provider = provider if provider in {"gemini", "openai"} else "gemini"
+    default_model = "gemini-2.5-flash" if final_provider == "gemini" else "gpt-4o-mini"
+    final_model = (model or "").strip() or default_model
+    final_key = current.get("api_key", "") if api_key is None else api_key.strip()
+    final_base_url = (
+        current.get("base_url", "")
+        if base_url is None
+        else base_url.strip().rstrip("/")
+    )
+    new_cfg = {
+        "provider": final_provider,
+        "model": final_model,
+        "api_key": final_key,
+        "base_url": final_base_url,
+        "enabled": bool(enabled and final_key),
+    }
+
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('cloud_byok_config', ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+            """,
+            (json.dumps(new_cfg, ensure_ascii=False),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "provider": new_cfg["provider"],
+        "model": new_cfg["model"],
+        "base_url": new_cfg["base_url"],
+        "enabled": new_cfg["enabled"],
+        "has_api_key": bool(final_key),
+        "masked_api_key": mask_api_key(final_key),
+    }
+
+
+def is_cloud_byok_active(cfg: Optional[Dict[str, Any]] = None) -> bool:
+    c = cfg if cfg is not None else get_cloud_byok_config()
+    return bool(c.get("enabled") and str(c.get("api_key") or "").strip())
+
+
+def _build_gemini_payload(
+    system_prompt: str,
+    user_prompt: str,
+    history_messages: List[Dict[str, str]],
+    image_base64: Optional[str] = None,
+    max_tokens: int = 2048,
+    temperature: float = 0.5,
+) -> Dict[str, Any]:
+    contents: List[Dict[str, Any]] = []
+    for turn in history_messages:
+        role = "model" if turn.get("role") == "assistant" else "user"
+        contents.append({"role": role, "parts": [{"text": turn["content"]}]})
+
+    user_parts: List[Dict[str, Any]] = [{"text": user_prompt}]
+    if image_base64:
+        user_parts.append(
+            {
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": image_base64,
+                }
+            }
+        )
+    contents.append({"role": "user", "parts": user_parts})
+
+    return {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": contents,
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": max_tokens,
+        },
+    }
+
+
+def _build_openai_payload(
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    history_messages: List[Dict[str, str]],
+    image_base64: Optional[str] = None,
+    max_tokens: int = 2048,
+    temperature: float = 0.5,
+    stream: bool = False,
+) -> Dict[str, Any]:
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for turn in history_messages:
+        messages.append({"role": turn["role"], "content": turn["content"]})
+
+    if image_base64:
+        user_content: Any = [
+            {"type": "text", "text": user_prompt},
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{image_base64}"},
+            },
+        ]
+    else:
+        user_content = user_prompt
+    messages.append({"role": "user", "content": user_content})
+
+    return {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": stream,
+    }
+
+
+async def _call_cloud_chat(
+    system_prompt: str,
+    user_prompt: str,
+    history_messages: List[Dict[str, str]],
+    cfg: Dict[str, Any],
+    image_base64: Optional[str] = None,
+    max_tokens: int = 2048,
+    temperature: float = 0.5,
+) -> str:
+    """Gọi Cloud API (Gemini hoặc OpenAI-compatible) ở chế độ đồng bộ."""
+    provider = cfg["provider"]
+    model = cfg["model"]
+    api_key = cfg["api_key"]
+    timeout = httpx.Timeout(CLOUD_API_TIMEOUT, connect=15.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        if provider == "gemini":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            payload = _build_gemini_payload(
+                system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature
+            )
+            resp = await client.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                raise ValueError("Gemini không trả về nội dung phản hồi")
+            parts = candidates[0].get("content", {}).get("parts") or []
+            text = "".join(str(p.get("text") or "") for p in parts).strip()
+            if not text:
+                raise ValueError("Gemini trả về phản hồi rỗng")
+            return text
+
+        base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+        url = f"{base_url}/chat/completions"
+        payload = _build_openai_payload(
+            model, system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature, stream=False
+        )
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            raise ValueError("Cloud OpenAI-compatible không trả về lựa chọn nào")
+        text = str(choices[0].get("message", {}).get("content") or "").strip()
+        if not text:
+            raise ValueError("Cloud OpenAI-compatible trả về phản hồi rỗng")
+        return text
+
+
+async def _stream_cloud_chat(
+    system_prompt: str,
+    user_prompt: str,
+    history_messages: List[Dict[str, str]],
+    cfg: Dict[str, Any],
+    image_base64: Optional[str] = None,
+    max_tokens: int = 2048,
+    temperature: float = 0.5,
+) -> AsyncGenerator[str, None]:
+    """Stream từng đoạn văn bản (delta) từ Cloud API (Gemini hoặc OpenAI-compatible)."""
+    provider = cfg["provider"]
+    model = cfg["model"]
+    api_key = cfg["api_key"]
+    timeout = httpx.Timeout(connect=15.0, read=CLOUD_API_TIMEOUT, write=60.0, pool=60.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        if provider == "gemini":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+            payload = _build_gemini_payload(
+                system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature
+            )
+            async with client.stream(
+                "POST",
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            ) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        chunk_data = json.loads(data_str)
+                        candidates = chunk_data.get("candidates") or []
+                        if candidates:
+                            parts = candidates[0].get("content", {}).get("parts") or []
+                            delta = "".join(str(p.get("text") or "") for p in parts)
+                            if delta:
+                                yield delta
+                    except Exception:
+                        continue
+            return
+
+        base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+        url = f"{base_url}/chat/completions"
+        payload = _build_openai_payload(
+            model, system_prompt, user_prompt, history_messages, image_base64, max_tokens, temperature, stream=True
+        )
+        async with client.stream(
+            "POST",
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if not data_str or data_str == "[DONE]":
+                    continue
+                try:
+                    chunk_data = json.loads(data_str)
+                    choices = chunk_data.get("choices") or []
+                    if choices:
+                        delta = str(choices[0].get("delta", {}).get("content") or "")
+                        if delta:
+                            yield delta
+                except Exception:
+                    continue
 
 
 def is_conversational_query(query: str) -> bool:
@@ -219,6 +527,9 @@ async def generate_rag_answer(
     """
     Tạo câu trả lời thông minh đồng bộ: trò chuyện tự nhiên, tổng hợp ý nghĩa sâu sắc, kèm trích dẫn
     """
+    cloud_cfg = get_cloud_byok_config()
+    cloud_active = is_cloud_byok_active(cloud_cfg)
+
     ollama_status = await check_ollama_status()
     model_available = model_name in ollama_status["available_models"]
     if image_base64 and ollama_status["running"] and not model_available:
@@ -243,6 +554,24 @@ async def generate_rag_answer(
             "Giới thiệu ngắn gọn rằng bạn có thể giúp người dùng đọc hiểu tài liệu, tổng hợp ý nghĩa, giải thích kiến thức "
             "và tạo các công cụ học tập như quiz, tóm tắt."
         )
+        if cloud_active:
+            try:
+                ans = await _call_cloud_chat(
+                    chitchat_prompt,
+                    query,
+                    history_messages,
+                    cloud_cfg,
+                    max_tokens=256,
+                    temperature=0.6,
+                )
+                return {
+                    "answer": ans,
+                    "citations": [],
+                    "model_used": cloud_cfg["model"],
+                    "engine": f"cloud_{cloud_cfg['provider']}",
+                }
+            except Exception:
+                logger.warning("BYOK Cloud chitchat thất bại, tự động fallback về Ollama cục bộ", exc_info=True)
         if ollama_status["running"] and model_available:
             try:
                 timeout = httpx.Timeout(connect=15.0, read=OLLAMA_TIMEOUT, write=60.0, pool=60.0)
@@ -283,6 +612,26 @@ async def generate_rag_answer(
     system_prompt, user_prompt, citations = _prepare_rag_prompts_and_citations(
         query, context_chunks, web_sources, image_base64
     )
+
+    if cloud_active:
+        try:
+            answer = await _call_cloud_chat(
+                system_prompt,
+                user_prompt,
+                history_messages,
+                cloud_cfg,
+                image_base64=image_base64,
+                max_tokens=1024 if image_base64 else 2048,
+                temperature=0.5,
+            )
+            return {
+                "answer": answer,
+                "citations": citations,
+                "model_used": cloud_cfg["model"],
+                "engine": f"cloud_{cloud_cfg['provider']}",
+            }
+        except Exception:
+            logger.warning("BYOK Cloud RAG generation thất bại, tự động fallback về Ollama cục bộ", exc_info=True)
 
     if image_base64 and not model_available:
         missing_model_message = (
@@ -375,6 +724,9 @@ async def stream_rag_answer(
     """
     Sinh câu trả lời RAG dạng luồng (Server-Sent Events) theo thời gian thực từ Ollama cục bộ.
     """
+    cloud_cfg = get_cloud_byok_config()
+    cloud_active = is_cloud_byok_active(cloud_cfg)
+
     ollama_status = await check_ollama_status()
     model_available = model_name in ollama_status["available_models"]
     if image_base64 and ollama_status["running"] and not model_available:
@@ -400,6 +752,49 @@ async def stream_rag_answer(
             "Giới thiệu ngắn gọn rằng bạn có thể giúp người dùng đọc hiểu tài liệu, tổng hợp ý nghĩa, giải thích kiến thức "
             "và tạo các công cụ học tập như quiz, tóm tắt."
         )
+        if cloud_active:
+            cloud_engine = f"cloud_{cloud_cfg['provider']}"
+            full_text = ""
+            meta_sent = False
+            try:
+                async for delta in _stream_cloud_chat(
+                    chitchat_prompt,
+                    query,
+                    history_messages,
+                    cloud_cfg,
+                    max_tokens=256,
+                    temperature=0.6,
+                ):
+                    if not meta_sent:
+                        meta = {
+                            "citations": [],
+                            "model_used": cloud_cfg["model"],
+                            "engine": cloud_engine,
+                        }
+                        yield f"data: {json.dumps(meta, ensure_ascii=False)}\n\n"
+                        meta_sent = True
+                    full_text += delta
+                    yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+                if full_text:
+                    if collector is not None:
+                        collector["full_answer"] = full_text
+                        collector["citations"] = []
+                        collector["model_used"] = cloud_cfg["model"]
+                        collector["engine"] = cloud_engine
+                    yield f"data: {json.dumps({'answer': full_text, 'done': True}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+            except Exception:
+                logger.warning("BYOK Cloud chitchat stream thất bại, fallback về Ollama cục bộ", exc_info=True)
+                if meta_sent and full_text:
+                    if collector is not None:
+                        collector["full_answer"] = full_text
+                        collector["citations"] = []
+                        collector["model_used"] = cloud_cfg["model"]
+                        collector["engine"] = cloud_engine
+                    yield f"data: {json.dumps({'answer': full_text, 'done': True}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
         if ollama_status["running"] and model_available:
             meta = {
                 "citations": [],
@@ -468,6 +863,51 @@ async def stream_rag_answer(
     system_prompt, user_prompt, citations = _prepare_rag_prompts_and_citations(
         query, context_chunks, web_sources, image_base64
     )
+
+    if cloud_active:
+        cloud_engine = f"cloud_{cloud_cfg['provider']}"
+        full_answer = ""
+        meta_sent = False
+        try:
+            async for delta in _stream_cloud_chat(
+                system_prompt,
+                user_prompt,
+                history_messages,
+                cloud_cfg,
+                image_base64=image_base64,
+                max_tokens=1024 if image_base64 else 2048,
+                temperature=0.5,
+            ):
+                if not meta_sent:
+                    initial_meta = {
+                        "citations": citations,
+                        "model_used": cloud_cfg["model"],
+                        "engine": cloud_engine,
+                    }
+                    yield f"data: {json.dumps(initial_meta, ensure_ascii=False)}\n\n"
+                    meta_sent = True
+                full_answer += delta
+                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            if full_answer:
+                if collector is not None:
+                    collector["full_answer"] = full_answer
+                    collector["citations"] = citations
+                    collector["model_used"] = cloud_cfg["model"]
+                    collector["engine"] = cloud_engine
+                yield f"data: {json.dumps({'answer': full_answer, 'done': True}, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+        except Exception:
+            logger.warning("BYOK Cloud RAG stream thất bại, tự động fallback về Ollama cục bộ", exc_info=True)
+            if meta_sent and full_answer:
+                if collector is not None:
+                    collector["full_answer"] = full_answer
+                    collector["citations"] = citations
+                    collector["model_used"] = cloud_cfg["model"]
+                    collector["engine"] = cloud_engine
+                yield f"data: {json.dumps({'answer': full_answer, 'done': True}, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
 
     engine_name = "ollama_local" if (ollama_status["running"] and model_available) else "fallback_pipeline"
     initial_meta = {
