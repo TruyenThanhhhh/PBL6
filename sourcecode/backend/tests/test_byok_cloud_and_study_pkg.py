@@ -55,7 +55,7 @@ class ByokCloudConfigAndExecutionTestCase(unittest.TestCase):
         doc_mod.UPLOAD_DIR = db_mod.UPLOAD_DIR
 
         db_mod.init_db()
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://localhost")
 
         reg = self.client.post(
             "/api/v1/auth/register",

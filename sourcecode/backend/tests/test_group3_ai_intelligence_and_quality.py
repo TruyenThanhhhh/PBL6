@@ -221,7 +221,7 @@ class Group3AIIntelligenceAndQualityTestCase(unittest.TestCase):
         self.assertEqual(risk.kind, "deep_reasoning")
 
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg = client.post(
                 "/api/v1/auth/register",
                 json={"email": "prevexp@example.com", "password": "Password123!", "name": "Export Prev User"},
