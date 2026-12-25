@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.auth import get_current_user
 from app.database import get_db_connection
+from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.research_service import (
     delete_research_project_record,
     list_workspace_research_projects,
@@ -68,19 +69,22 @@ async def stream_workspace_research(
     _assert_workspace_owner(workspace_id, user["id"])
 
     async def event_gen():
-        async for chunk in stream_research_synthesis(
-            workspace_id=workspace_id,
-            question=req.question,
-            title=req.title,
-            project_id=req.project_id,
-            notebook_id=req.notebook_id,
-            document_ids=req.document_ids,
-            allow_web=req.allow_web,
-            mode=req.mode,
-            model=req.model,
-            is_disconnected=request.is_disconnected,
-        ):
-            yield chunk
+        if ollama_queue.is_busy():
+            yield format_sse_queue_event(ollama_queue.next_queue_position(), stream_kind="research")
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            async for chunk in stream_research_synthesis(
+                workspace_id=workspace_id,
+                question=req.question,
+                title=req.title,
+                project_id=req.project_id,
+                notebook_id=req.notebook_id,
+                document_ids=req.document_ids,
+                allow_web=req.allow_web,
+                mode=req.mode,
+                model=req.model,
+                is_disconnected=request.is_disconnected,
+            ):
+                yield chunk
 
     return StreamingResponse(
         event_gen(),
@@ -100,17 +104,18 @@ async def synthesize_workspace_research(
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     _assert_workspace_owner(workspace_id, user["id"])
-    project = await synthesize_research_project_sync(
-        workspace_id=workspace_id,
-        question=req.question,
-        title=req.title,
-        project_id=req.project_id,
-        notebook_id=req.notebook_id,
-        document_ids=req.document_ids,
-        allow_web=req.allow_web,
-        mode=req.mode,
-        model=req.model,
-    )
+    async with ollama_queue.acquire():
+        project = await synthesize_research_project_sync(
+            workspace_id=workspace_id,
+            question=req.question,
+            title=req.title,
+            project_id=req.project_id,
+            notebook_id=req.notebook_id,
+            document_ids=req.document_ids,
+            allow_web=req.allow_web,
+            mode=req.mode,
+            model=req.model,
+        )
     return {"project": project}
 
 

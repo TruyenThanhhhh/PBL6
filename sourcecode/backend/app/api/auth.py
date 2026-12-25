@@ -27,6 +27,7 @@ from app.config import (
     SESSION_HTTPS_ONLY,
 )
 from app.database import get_db_connection
+from app.services.concurrency_service import enforce_auth_rate_limit
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
@@ -249,7 +250,10 @@ def get_current_user_optional(authorization: Optional[str] = Header(default=None
 
 
 @router.post("/register", status_code=201)
-def register(req: RegisterRequest):
+def register(
+    req: RegisterRequest,
+    _rate_limit: None = Depends(enforce_auth_rate_limit("auth_register")),
+):
     email = req.email.strip().lower()
     if not EMAIL_PATTERN.fullmatch(email):
         raise HTTPException(status_code=422, detail="Địa chỉ email không hợp lệ")
@@ -302,7 +306,10 @@ def register(req: RegisterRequest):
 
 
 @router.post("/login")
-def login(req: LoginRequest):
+def login(
+    req: LoginRequest,
+    _rate_limit: None = Depends(enforce_auth_rate_limit("auth_login")),
+):
     conn = get_db_connection()
     try:
         row = conn.execute(

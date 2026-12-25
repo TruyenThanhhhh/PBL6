@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.api.auth import get_current_user_optional
 from app.config import DEFAULT_LLM_MODEL
+from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.export_service import build_content_disposition, build_export_payload
 from app.services.study_service import (
     generate_ai_summary,
@@ -120,34 +121,43 @@ async def create_study_summary(
     """
     Sinh bản tóm tắt học tập định dạng Markdown bằng LLM AI từ tài liệu nguồn thực tế.
     """
-    return await _run_until_disconnect(
-        request,
-        generate_ai_summary(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-        ),
-    )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_summary(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/summary/stream")
 async def create_study_summary_stream(
     req: StudySummaryRequest,
+    request: Request,
     user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
 ):
     """
     Stream bản tóm tắt học tập định dạng Markdown theo thời gian thực (SSE).
     """
+    async def queued_summary_stream():
+        if ollama_queue.is_busy():
+            yield format_sse_queue_event(ollama_queue.next_queue_position(), stream_kind="summary")
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            async for chunk in stream_ai_summary(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+            ):
+                yield chunk
+
     return StreamingResponse(
-        stream_ai_summary(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-        ),
+        queued_summary_stream(),
         media_type="text/event-stream",
     )
 
@@ -160,15 +170,16 @@ async def create_study_quiz(
     """
     Sinh bài trắc nghiệm trắc nghiệm nhiều lựa chọn (Multiple Choice) bằng AI kèm lời giải thích.
     """
-    return await generate_ai_quiz(
-        workspace_id=req.workspace_id,
-        document_id=req.document_id,
-        document_ids=req.document_ids,
-        difficulty=req.difficulty,
-        question_count=req.question_count,
-        focus_prompt=req.focus_prompt,
-        model=req.model or DEFAULT_LLM_MODEL,
-    )
+    async with ollama_queue.acquire():
+        return await generate_ai_quiz(
+            workspace_id=req.workspace_id,
+            document_id=req.document_id,
+            document_ids=req.document_ids,
+            difficulty=req.difficulty,
+            question_count=req.question_count,
+            focus_prompt=req.focus_prompt,
+            model=req.model or DEFAULT_LLM_MODEL,
+        )
 
 
 @router.post("/flashcards")
@@ -180,18 +191,19 @@ async def create_study_flashcards(
     """
     Trích xuất danh sách thẻ học tập Flashcards (thuật ngữ & định nghĩa, hỏi đáp, từ vựng, điền khuyết) bằng AI từ tài liệu.
     """
-    return await _run_until_disconnect(
-        request,
-        generate_ai_flashcards(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            count=req.count,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-            card_style=req.card_style,
-        ),
-    )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_flashcards(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                count=req.count,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+                card_style=req.card_style,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/mindmap")
@@ -202,14 +214,15 @@ async def create_study_mindmap(
     """
     Sinh sơ đồ tư duy (Mindmap) phân cấp bằng AI từ tài liệu nguồn.
     """
-    return await generate_ai_mindmap(
-        workspace_id=req.workspace_id,
-        document_id=req.document_id,
-        document_ids=req.document_ids,
-        focus_prompt=req.focus_prompt,
-        max_depth=req.max_depth,
-        model=req.model or DEFAULT_LLM_MODEL,
-    )
+    async with ollama_queue.acquire():
+        return await generate_ai_mindmap(
+            workspace_id=req.workspace_id,
+            document_id=req.document_id,
+            document_ids=req.document_ids,
+            focus_prompt=req.focus_prompt,
+            max_depth=req.max_depth,
+            model=req.model or DEFAULT_LLM_MODEL,
+        )
 
 
 @router.post("/notes")
@@ -220,13 +233,14 @@ async def create_study_notes(
     """
     Sinh ghi chú học tập có cấu trúc Markdown bằng AI từ tài liệu nguồn.
     """
-    return await generate_ai_notes(
-        workspace_id=req.workspace_id,
-        document_id=req.document_id,
-        document_ids=req.document_ids,
-        focus_prompt=req.focus_prompt,
-        model=req.model or DEFAULT_LLM_MODEL,
-    )
+    async with ollama_queue.acquire():
+        return await generate_ai_notes(
+            workspace_id=req.workspace_id,
+            document_id=req.document_id,
+            document_ids=req.document_ids,
+            focus_prompt=req.focus_prompt,
+            model=req.model or DEFAULT_LLM_MODEL,
+        )
 
 
 @router.post("/plan")
@@ -237,15 +251,16 @@ async def create_study_plan(
     """
     Sinh lộ trình học tập (danh sách nhiệm vụ kèm hạn) bằng AI từ tài liệu nguồn.
     """
-    return await generate_ai_plan(
-        workspace_id=req.workspace_id,
-        document_id=req.document_id,
-        document_ids=req.document_ids,
-        start_date=req.start_date,
-        day_span=req.day_span,
-        focus_prompt=req.focus_prompt,
-        model=req.model or DEFAULT_LLM_MODEL,
-    )
+    async with ollama_queue.acquire():
+        return await generate_ai_plan(
+            workspace_id=req.workspace_id,
+            document_id=req.document_id,
+            document_ids=req.document_ids,
+            start_date=req.start_date,
+            day_span=req.day_span,
+            focus_prompt=req.focus_prompt,
+            model=req.model or DEFAULT_LLM_MODEL,
+        )
 
 
 @router.post("/export")
