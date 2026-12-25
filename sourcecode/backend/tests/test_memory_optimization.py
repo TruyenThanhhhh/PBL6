@@ -114,18 +114,20 @@ class MemoryOptimizationTestCase(unittest.TestCase):
 
         # Khi model đang nạp trong RAM và quá thời gian nhàn rỗi -> tự dỡ bỏ
         rerank_mod._RERANK_MODEL = MagicMock()
-        rerank_mod._RERANK_LAST_USED_AT = time.monotonic() - 120.0
+        rerank_mod._RERANK_LAST_USED_AT = 1000.0
         self.assertTrue(rerank_mod.is_reranker_loaded())
-        with patch("app.services.reranker_service.trim_process_memory") as mock_trim:
+        with patch("app.services.reranker_service.time.monotonic", return_value=1120.0), \
+             patch("app.services.reranker_service.trim_process_memory") as mock_trim:
             self.assertTrue(rerank_mod.maybe_evict_idle_reranker_model(max_idle_sec=45.0))
             self.assertFalse(rerank_mod.is_reranker_loaded())
             mock_trim.assert_called_once()
 
     def test_embedding_idle_eviction_and_free_memory_endpoint(self):
         emb_mod._ST_MODEL = MagicMock()
-        emb_mod._EMBED_LAST_USED_AT = time.monotonic() - 200.0
+        emb_mod._EMBED_LAST_USED_AT = 1000.0
         self.assertTrue(emb_mod.is_embedding_model_loaded())
-        with patch("app.services.embedding_service.trim_process_memory") as mock_trim:
+        with patch("app.services.embedding_service.time.monotonic", return_value=1200.0), \
+             patch("app.services.embedding_service.trim_process_memory") as mock_trim:
             self.assertTrue(emb_mod.maybe_evict_idle_embedding_model(max_idle_sec=60.0))
             self.assertFalse(emb_mod.is_embedding_model_loaded())
             mock_trim.assert_called_once()

@@ -937,16 +937,20 @@ def _resolve_sampling_options(
         dyn_predict = min(max_predict, 1536)
 
     if estimated_input_tokens > 0:
-        needed = estimated_input_tokens + dyn_predict + 192
+        # Chừa biên an toàn +25% cho tokenizer tiếng Việt/OCR (đặc biệt trên Gemma 3) để đầu ra không bị cắt ngang tại 4096
+        needed = int(estimated_input_tokens * 1.25) + dyn_predict + 256
         if needed <= 1536:
             dyn_ctx = 1536
         elif needed <= 2048:
             dyn_ctx = 2048
         elif needed <= 3072:
             dyn_ctx = 3072
+        elif needed <= 4096:
+            dyn_ctx = max(num_ctx, 4096)
+        elif needed <= 6144:
+            dyn_ctx = 6144
         else:
-            dyn_ctx = num_ctx
-        dyn_ctx = min(num_ctx, dyn_ctx)
+            dyn_ctx = 8192
     else:
         dyn_ctx = num_ctx
 

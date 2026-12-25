@@ -45,16 +45,18 @@ _IMPERATIVE_ACTION_ASCII_RE = re.compile(
 _VERSION_DIFF_RE = re.compile(
     r"(?:"
     r"(?:so\s*sánh|đối\s*chiếu|khác\s*(?:nhau\s*)?gì|thay\s*đổi\s*gì|sửa\s*đổi\s*gì|cập\s*nhật\s*gì|điểm\s*mới)"
-    r".{0,60}(?:phiên\s*bản|v\d+|bản\s*cũ|bản\s*mới|ngày\s*\d+|trước\s*đó|hiệu\s*lực|lần\s*trước)"
+    r".{0,60}(?:phiên\s*bản|v\d+|bản\s*cũ|bản\s*mới|bản\s*năm\s*\d{4}|năm\s*\d{4}|ngày\s*\d+|trước\s*đó|hiệu\s*lực|lần\s*trước)"
     r"|bản\s*mới.{0,30}(?:khác|thay\s*đổi|sửa)\s*(?:gì|những\s*gì|thế\s*nào)"
+    r"|(?:so\s*với|giữa)\s+(?:bản|phiên\s*bản|tài\s*liệu|văn\s*bản|thông\s*tư|nghị\s*định)?\s*(?:năm\s*\d{4}|v\d+|cũ|trước).{0,60}(?:thay\s*đổi|khác(?:\s*nhau)?|sửa\s*đổi|cập\s*nhật|bổ\s*sung|điểm\s*mới)"
     r")",
     re.IGNORECASE | re.UNICODE,
 )
 _VERSION_DIFF_ASCII_RE = re.compile(
     r"(?:"
     r"(?:so\s*sanh|doi\s*chieu|khac\s*(?:nhau\s*)?gi|thay\s*doi\s*gi|sua\s*doi\s*gi|cap\s*nhat\s*gi|diem\s*moi)"
-    r".{0,60}(?:phien\s*ban|v\d+|ban\s*cu|ban\s*moi|ngay\s*\d+|truoc\s*do|hieu\s*luc|lan\s*truoc)"
+    r".{0,60}(?:phien\s*ban|v\d+|ban\s*cu|ban\s*moi|ban\s*nam\s*\d{4}|nam\s*\d{4}|ngay\s*\d+|truoc\s*do|hieu\s*luc|lan\s*truoc)"
     r"|ban\s*moi.{0,30}(?:khac|thay\s*doi|sua)\s*(?:gi|nhung\s*gi|the\s*nao)"
+    r"|(?:so\s*voi|giua)\s+(?:ban|phien\s*ban|tai\s*lieu|van\s*ban|thong\s*tu|nghi\s*dinh)?\s*(?:nam\s*\d{4}|v\d+|cu|truoc).{0,60}(?:thay\s*doi|khac(?:\s*nhau)?|sua\s*doi|cap\s*nhat|bo\s*sung|diem\s*moi)"
     r")",
     re.IGNORECASE,
 )

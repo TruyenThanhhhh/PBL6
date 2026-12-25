@@ -1,4 +1,5 @@
 """Routes a turn through local retrieval and optionally adds online sources, supporting sync and streaming."""
+import asyncio
 import json
 import logging
 import re
@@ -454,10 +455,42 @@ async def answer_query(
     is_chitchat = intent.kind == "chitchat"
 
     local_sources: List[Dict[str, Any]] = []
-    if should_local and not is_chitchat:
-        if image_base64 and not (selected_document_id or document_ids):
+    web_sources: List[Dict[str, Any]] = []
+    network_status = "not_requested"
+    run_local = bool(should_local and not is_chitchat and not (image_base64 and not (selected_document_id or document_ids)))
+    run_web = bool(should_web and not is_chitchat)
+
+    if run_local and run_web:
+        # Chạy song song Local RAG và Web Search ở chế độ Hybrid để giảm độ trễ từ T_local + T_web xuống max(T_local, T_web)
+        local_res, web_res = await asyncio.gather(
+            _retrieve_local_sources(
+                workspace_id=workspace_id,
+                query=query,
+                history=history,
+                top_k=top_k,
+                selected_document_id=selected_document_id,
+                document_ids=document_ids,
+            ),
+            search_web(query),
+            return_exceptions=True,
+        )
+        if isinstance(local_res, BaseException):
+            if not isinstance(local_res, Exception):
+                raise local_res
+            logger.warning("Local retrieval failed in parallel hybrid mode: %s", local_res)
             local_sources = []
         else:
+            local_sources = local_res or []
+        if isinstance(web_res, BaseException):
+            if not isinstance(web_res, Exception):
+                raise web_res
+            logger.warning("Web search failed in parallel hybrid mode: %s", web_res)
+            web_sources = []
+        else:
+            web_sources = web_res or []
+        network_status = "online" if web_sources else "unavailable_or_no_results"
+    else:
+        if run_local:
             local_sources = await _retrieve_local_sources(
                 workspace_id=workspace_id,
                 query=query,
@@ -466,12 +499,9 @@ async def answer_query(
                 selected_document_id=selected_document_id,
                 document_ids=document_ids,
             )
-
-    web_sources: List[Dict[str, Any]] = []
-    network_status = "not_requested"
-    if should_web and not is_chitchat:
-        web_sources = await search_web(query)
-        network_status = "online" if web_sources else "unavailable_or_no_results"
+        if run_web:
+            web_sources = await search_web(query)
+            network_status = "online" if web_sources else "unavailable_or_no_results"
 
     selected_model = (VISION_MODEL if image_base64 else (model or DEFAULT_LLM_MODEL))
     task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
@@ -578,23 +608,51 @@ async def stream_query(
             yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin...'}, ensure_ascii=False)}\n\n"
 
     local_sources: List[Dict[str, Any]] = []
-    if should_local and not is_chitchat:
-        if image_base64 and not (selected_document_id or document_ids):
-            local_sources = []
-        else:
-            local_sources = await _retrieve_local_sources(
+    web_sources: List[Dict[str, Any]] = []
+    run_local = bool(should_local and not is_chitchat and not (image_base64 and not (selected_document_id or document_ids)))
+    run_web_parallel = bool(should_web and not is_chitchat and intent.kind != "compose_document")
+
+    if run_local and run_web_parallel:
+        if not embedding_was_cold:
+            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang truy xuất song song tài liệu cá nhân & Internet...'}, ensure_ascii=False)}\n\n"
+        local_res, web_res = await asyncio.gather(
+            _retrieve_local_sources(
                 workspace_id=workspace_id,
                 query=query,
                 history=history,
                 top_k=top_k,
                 selected_document_id=selected_document_id,
                 document_ids=document_ids,
-            )
-            if embedding_was_cold:
-                from app.services.embedding_service import is_embedding_model_loaded
+            ),
+            search_web(query),
+            return_exceptions=True,
+        )
+        if isinstance(local_res, BaseException):
+            if not isinstance(local_res, Exception):
+                raise local_res
+            logger.warning("Local retrieval failed in parallel hybrid stream: %s", local_res)
+            local_sources = []
+        else:
+            local_sources = local_res or []
+        if isinstance(web_res, BaseException):
+            if not isinstance(web_res, Exception):
+                raise web_res
+            logger.warning("Web search failed in parallel hybrid stream: %s", web_res)
+            web_sources = []
+        else:
+            web_sources = web_res or []
+    elif run_local:
+        local_sources = await _retrieve_local_sources(
+            workspace_id=workspace_id,
+            query=query,
+            history=history,
+            top_k=top_k,
+            selected_document_id=selected_document_id,
+            document_ids=document_ids,
+        )
 
-                if is_embedding_model_loaded():
-                    yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đã nạp xong BGE-M3, đang tổng hợp câu trả lời...'}, ensure_ascii=False)}\n\n"
+    if embedding_was_cold and run_local:
+        yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tổng hợp kết quả truy xuất tài liệu...'}, ensure_ascii=False)}\n\n"
 
     if is_disconnected and await is_disconnected():
         return
@@ -626,12 +684,8 @@ async def stream_query(
             yield chunk
         return
 
-    web_sources: List[Dict[str, Any]] = []
-    if should_web and not is_chitchat:
-        if local_sources:
-            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang đối chiếu thêm nguồn Internet...'}, ensure_ascii=False)}\n\n"
-        else:
-            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
+    if should_web and not is_chitchat and not run_local:
+        yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
         web_sources = await search_web(query)
 
     if is_disconnected and await is_disconnected():

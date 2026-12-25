@@ -103,12 +103,14 @@ async def _run_study_action(
     reply_md = ""
 
     if action_kind == "create_quiz":
+        req_quiz_style = str(params.get("quiz_style") or "auto")
         res = await generate_ai_quiz(
             workspace_id=workspace_id,
             document_id=target_doc_id,
             document_ids=document_ids,
             difficulty=str(params.get("difficulty") or "medium"),
             question_count=int(params.get("question_count") or 5),
+            quiz_style=req_quiz_style,
             focus_prompt=str(params.get("focus_prompt") or query),
             model=model_name,
         )
@@ -125,6 +127,7 @@ async def _run_study_action(
                 title,
                 {
                     "difficulty": str(params.get("difficulty") or "medium"),
+                    "quizStyle": str(res.get("quiz_style") or req_quiz_style),
                     "questions": questions,
                     "answers": {},
                     "submitted": False,

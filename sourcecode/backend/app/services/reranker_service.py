@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from app.config import (
+    FASTEMBED_CACHE_DIR,
     RERANK_BATCH_SIZE,
     RERANK_ENABLED,
     RERANK_MODEL,
@@ -56,7 +57,11 @@ def _get_model():
     with _RERANK_LOCK:
         if _RERANK_MODEL is None:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
-            _RERANK_MODEL = TextCrossEncoder(model_name=RERANK_MODEL)
+            FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            _RERANK_MODEL = TextCrossEncoder(
+                model_name=RERANK_MODEL,
+                cache_dir=str(FASTEMBED_CACHE_DIR),
+            )
         _RERANK_LAST_USED_AT = time.monotonic()
         return _RERANK_MODEL
 

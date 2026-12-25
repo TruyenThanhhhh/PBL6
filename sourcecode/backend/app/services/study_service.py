@@ -105,15 +105,128 @@ def _is_generic_focus_prompt(focus_prompt: Optional[str]) -> bool:
         clean,
     ):
         return True
+    if re.match(
+        r"^(?:hãy\s+|xin\s+|vui\s+lòng\s+|giúp\s+mình\s+)?(?:đặt|tạo|sinh|làm)\s+\d*\s*(?:câu\s+hỏi|quiz|đề)\s+(?:ôn\s+tập|trắc\s+nghiệm|kiểm\s+tra)(?:\s+(?:từ|dựa\s+trên|về|của|trong|nội\s+dung|tài\s+liệu|file|tệp))*\s*[\"'“”]?[^\"'“”]{0,120}[\"'“”]?[\.\!\?]*$",
+        clean,
+    ):
+        return True
     return False
 
 
+_STUDY_BOILERPLATE_LINE_RE = re.compile(
+    r"(?i)(?:"
+    r"\bvndoc(?:\.com)?\b|"
+    r"\btailieu\.vn\b|"
+    r"\bvietjack\b|"
+    r"\bloigiaihay\b|"
+    r"\bhocmai\b|"
+    r"\bdownload\.vn\b|"
+    r"\bmegabook(?:\.vn)?\b|"
+    r"^(?:\|\s*)?(?:website|hotline|fanpage|email|zalo|sđt|điện\s*thoại|liên\s*hệ|facebook|youtube|tiktok|instagram)\s*[:\|]|"
+    r"https?://\S+|"
+    r"\bwww\.[a-z0-9\-]+\.[a-z]{2,}\b|"
+    r"\b[a-z0-9][a-z0-9\-]{2,}\.(?:com|vn|net|org|edu\.vn|gov\.vn)\b|"
+    r"(?:\bhotline\b|\bđiện\s*thoại\b|\bsđt\b)[^\n]{0,20}\d{3,}|"
+    r"\b0\d{2,3}[\s\.\-]\d{3}[\s\.\-]\d{2}[\s\.\-]?\d{2}\b|"
+    r"chuyên\s+gia\s+sách\s+luyện\s+thi|"
+    r"tải\s+tài\s+liệu\s*,\s*văn\s+bản\s+pháp\s+luật|"
+    r"biểu\s+mẫu\s+miễn\s+phí|"
+    r"chúc\s+(?:các\s+)?bạn\s+(?:học|ôn\s+tập|làm\s+bài)[^.!?\n]{0,60}(?:hiệu\s+quả|tốt|thành\s+công)|"
+    r"mời\s+các\s+bạn\s+cùng\s+theo\s+dõi|"
+    r"hy\s+vọng\s+(?:bài\s+viết|tài\s+liệu)\s+này\s+sẽ\s+mang\s+lại|"
+    r"để\s+giúp\s+các\s+bạn\s+học\s+[^.!?\n]{0,60}xin\s+giới\s+thiệu|"
+    r"^trang\s+\d+(?:\s*/\s*\d+)?$|"
+    r"^page\s+\d+(?:\s+of\s+\d+)?$"
+    r")"
+)
+
+_FOCUS_META_STOPWORDS = {
+    "tóm", "tắt", "nội", "dung", "tài", "liệu", "trong", "của", "các", "những",
+    "tạo", "sinh", "làm", "cho", "tôi", "mình", "giúp", "hãy", "vui", "lòng", "đặt",
+    "câu", "hỏi", "quiz", "trắc", "nghiệm", "kiểm", "tra", "ôn", "tập", "bài",
+    "đề", "thi", "từ", "vựng", "thuật", "ngữ", "khái", "niệm", "định", "nghĩa",
+    "nghĩa", "tiếng", "anh", "việt", "nhật", "hàn", "trung", "về", "chủ", "đề",
+    "phần", "mục", "theo", "dạng", "kiểu", "mức", "độ", "tình", "huống", "vận",
+    "dụng", "thực", "tế", "dễ", "nhầm", "lẫn", "phân", "biệt", "bám", "sát",
+    "tập", "trung", "vào", "chỉ", "ưu", "tiên", "sang", "cần", "muốn", "này",
+    "file", "tệp", "trang", "pdf", "docx", "xlsx", "txt", "doc", "pptx",
+}
+
+
+def _is_boilerplate_study_line(line: str) -> bool:
+    """Nhận diện dòng watermark/header/footer quảng cáo web không mang giá trị kiến thức."""
+    clean = (line or "").strip()
+    if not clean:
+        return True
+    if re.match(r"^(?:https?://|www\.)\S+$", clean, flags=re.IGNORECASE):
+        return True
+    if re.match(r"^(?:[-•*]\s*)?\[(?:trang|page)\s+\d+\]", clean, flags=re.IGNORECASE):
+        return True
+    if re.match(r"^\[CÂY\s+MỤC\s+LỤC\b", clean, flags=re.IGNORECASE):
+        return True
+    if re.search(r"(?i)danh\s+mục\s+\d+\s+chương\s*/\s*điều\s*/\s*mục\s+chính", clean):
+        return True
+    # Loại bỏ banner tên trung tâm / đơn vị biên soạn lặp đầu trang dạng "Tên A | Tên B & Tên C"
+    if "|" in clean and "&" in clean and "/" not in clean and len(clean) < 110 and not re.search(r"\d{2,}", clean):
+        return True
+    if _STUDY_BOILERPLATE_RE_MATCH := _STUDY_BOILERPLATE_LINE_RE.search(clean):
+        # Giữ lại nếu dòng rất dài và có chứa nhiều mệnh đề học thuật tách biệt, nhưng cắt phần câu rác ở mức câu
+        if len(clean) < 220 and _STUDY_BOILERPLATE_RE_MATCH:
+            return True
+    return False
+
+
+def _clean_study_chunk_text(text: str) -> str:
+    """Loại bỏ dòng header/footer quảng cáo, lời chào/chúc sáo rỗng và lỗi font VNI cũ khỏi chunk trước khi đưa vào AI."""
+    raw = (text or "").replace("ƣ", "ư").replace("Ƣ", "Ư").strip()
+    if not raw:
+        return ""
+    cleaned_lines: List[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if _is_boilerplate_study_line(stripped):
+            continue
+        # Nếu 1 dòng dài gộp nhiều câu mà câu đầu/cuối là quảng cáo VnDoc, lọc theo câu
+        if _STUDY_BOILERPLATE_LINE_RE.search(stripped):
+            kept_sents = [
+                s.strip()
+                for s in re.split(r"(?<=[\.\!\?])\s+", stripped)
+                if s.strip() and not _STUDY_BOILERPLATE_LINE_RE.search(s)
+            ]
+            if not kept_sents:
+                continue
+            stripped = " ".join(kept_sents)
+        cleaned_lines.append(stripped)
+    return "\n".join(cleaned_lines).strip()
+
+
+def _extract_requested_pages(focus_prompt: Optional[str]) -> List[int]:
+    """Trích xuất danh sách số trang nếu người dùng chỉ định rõ (VD: 'trang 2', 'trang 2-4')."""
+    if not focus_prompt:
+        return []
+    pages: set[int] = set()
+    for m in re.finditer(r"(?i)\b(?:trang|page)\s*(\d{1,4})(?:\s*(?:-|–|đến|tới|to)\s*(\d{1,4}))?\b", focus_prompt):
+        p1 = int(m.group(1))
+        p2 = int(m.group(2)) if m.group(2) else p1
+        if 1 <= p1 <= 2000 and 1 <= p2 <= 2000:
+            lo, hi = min(p1, p2), min(max(p1, p2), min(p1, p2) + 20)
+            for p in range(lo, hi + 1):
+                pages.add(p)
+    return sorted(pages)
+
+
 def _is_low_value_header_chunk(text: str) -> bool:
-    """Phát hiện các chunk chỉ chứa tiêu đề cột lặp lại hoặc mục lục số lượng dòng trong bảng Excel."""
+    """Phát hiện các chunk mục lục ảo ([CÂY MỤC LỤC...]) hoặc tiêu đề cột lặp lại trong bảng Excel."""
     clean = (text or "").strip()
     if not clean:
         return True
     lower = clean.lower()
+    if lower.startswith("[cây mục lục") or "chương / điều / mục chính trong toàn bộ tài liệu" in lower:
+        return True
+    if len(re.findall(r"(?m)^\s*(?:[-•*]\s*)?\[(?:trang|page)\s+\d+\]", clean, flags=re.IGNORECASE)) >= 2:
+        return True
     if lower.count("stt | kanji | hiragana | meaning") >= 3:
         non_header = re.sub(r"(?i)stt\s*\|\s*kanji\s*\|\s*hiragana\s*\|\s*meaning\s*\|?", "", clean).strip()
         if len(non_header) < 40:
@@ -147,7 +260,7 @@ def _get_document_context_items(
         chunk_idx: Optional[int],
     ) -> bool:
         nonlocal total_len
-        clean_text = (c_text or "").strip()
+        clean_text = _clean_study_chunk_text(c_text)
         if not clean_text or _is_low_value_header_chunk(clean_text):
             return True
         key = (doc_id, chunk_idx)
@@ -186,7 +299,7 @@ def _get_document_context_items(
         )
         return total_len < max_chars and len(source_refs) < max_chunks
 
-    # 1. Nếu có yêu cầu trọng tâm thực sự, ưu tiên Positional (đầu/cuối) hoặc FTS5 (BM25 < 5ms) để tránh trễ CPU
+    # 1. Nếu có yêu cầu trọng tâm thực sự, ưu tiên Trang chỉ định / Positional / FTS5 nhưng vẫn chừa chỗ lấy mẫu toàn tài liệu
     semantic_focus = (
         focus_prompt.strip()
         if focus_prompt and not _is_generic_focus_prompt(focus_prompt)
@@ -194,10 +307,74 @@ def _get_document_context_items(
     )
     if semantic_focus:
         try:
+            requested_pages = _extract_requested_pages(semantic_focus)
+            if requested_pages:
+                conn_pg = get_db_connection()
+                try:
+                    cur_pg = conn_pg.cursor()
+                    resolved_pg_ids = _resolve_document_ids(cur_pg, workspace_id, document_id, document_ids)
+                    if resolved_pg_ids:
+                        doc_ph = ",".join("?" for _ in resolved_pg_ids)
+                        pg_ph = ",".join("?" for _ in requested_pages)
+                        pg_rows = cur_pg.execute(
+                            f"""
+                            SELECT c.content, c.document_id, d.file_name, c.page_number, c.chunk_index
+                            FROM document_chunks c
+                            JOIN documents d ON d.id = c.document_id
+                            WHERE c.workspace_id = ?
+                              AND c.document_id IN ({doc_ph})
+                              AND c.page_number IN ({pg_ph})
+                            ORDER BY c.page_number ASC, c.chunk_index ASC
+                            LIMIT ?
+                            """,
+                            (workspace_id, *resolved_pg_ids, *requested_pages, max_chunks),
+                        ).fetchall()
+                        for row in pg_rows:
+                            ok = _append_chunk(
+                                str(row["content"] or ""),
+                                row["document_id"],
+                                str(row["file_name"] or "Tài liệu"),
+                                int(row["page_number"] or 1),
+                                row["chunk_index"],
+                            )
+                            if not ok:
+                                break
+                finally:
+                    conn_pg.close()
+                if source_refs:
+                    return "\n\n".join(parts), source_refs
+
             from app.services.retrieval_service import (
                 detect_positional_intent,
+                detect_section_intent,
                 search_positional_chunks,
+                search_section_chunks,
             )
+
+            sec_intent = detect_section_intent(semantic_focus, None)
+            if sec_intent:
+                sec_type, sec_num = sec_intent
+                sec_chunks = search_section_chunks(
+                    workspace_id=workspace_id,
+                    sec_type=sec_type,
+                    sec_num=sec_num,
+                    max_chunks=max_chunks,
+                    document_id=document_id,
+                    document_ids=document_ids,
+                    query=semantic_focus,
+                )
+                for c in sec_chunks:
+                    ok = _append_chunk(
+                        str(c.get("content") or ""),
+                        c.get("document_id"),
+                        str(c.get("document_name") or "Tài liệu"),
+                        int(c.get("page_number") or 1),
+                        c.get("chunk_index"),
+                    )
+                    if not ok:
+                        break
+                if source_refs:
+                    return "\n\n".join(parts), source_refs
 
             pos_intent = detect_positional_intent(semantic_focus)
             if pos_intent:
@@ -226,10 +403,11 @@ def _get_document_context_items(
             tokens = [
                 t
                 for t in re.findall(r"[\w]{2,}", semantic_focus, flags=re.UNICODE)
-                if t.lower() not in {"tóm", "tắt", "nội", "dung", "tài", "liệu", "trong", "của", "các", "những"}
+                if t.lower() not in _FOCUS_META_STOPWORDS and not t.isdigit()
             ]
             if tokens:
                 fts_query = " OR ".join(f'"{t}"' for t in tokens[:8])
+                fts_limit = max(3, int(max_chunks * 0.6))
                 conn_fts = get_db_connection()
                 try:
                     cur_fts = conn_fts.cursor()
@@ -243,12 +421,12 @@ def _get_document_context_items(
                             JOIN document_chunks c ON c.id = f.chunk_id
                             JOIN documents d ON d.id = c.document_id
                             WHERE f.workspace_id = ?
-                              AND c.document_id IN ({placeholders})
-                              AND chunks_fts MATCH ?
+                               AND c.document_id IN ({placeholders})
+                               AND chunks_fts MATCH ?
                             ORDER BY bm25(chunks_fts)
                             LIMIT ?
                             """,
-                            (workspace_id, *resolved_fts_ids, fts_query, max_chunks),
+                            (workspace_id, *resolved_fts_ids, fts_query, fts_limit),
                         ).fetchall()
                         for row in fts_rows:
                             ok = _append_chunk(
@@ -263,7 +441,7 @@ def _get_document_context_items(
                 finally:
                     conn_fts.close()
 
-            if len(source_refs) >= min(5, max_chunks) or total_len >= int(max_chars * 0.65):
+            if len(source_refs) >= max_chunks or total_len >= max_chars:
                 return "\n\n".join(parts), source_refs
         except Exception as exc:
             logger.debug("Truy vấn nhanh FTS5 không khớp, bổ sung bằng spanning sampling: %s", exc)
@@ -459,15 +637,21 @@ async def _call_ollama_chat(
     json_mode: bool = False,
     timeout_sec: float = OLLAMA_TIMEOUT,
     num_predict: int = 1200,
+    allow_extended_predict: bool = False,
     stream_salvage: bool = False,
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> str:
     budget = _get_study_runtime_budget()
-    effective_num_predict = (
-        min(num_predict, budget["num_predict"])
-        if budget["profile_id"] == "eco" and num_predict > budget["num_predict"]
-        else num_predict
-    )
+    if allow_extended_predict:
+        effective_num_predict = min(num_predict, 1800)
+        effective_num_ctx = max(int(budget["num_ctx"]), 3072)
+    else:
+        effective_num_predict = (
+            min(num_predict, budget["num_predict"])
+            if budget["profile_id"] == "eco" and num_predict > budget["num_predict"]
+            else num_predict
+        )
+        effective_num_ctx = int(budget["num_ctx"])
     payload: Dict[str, Any] = {
         "model": model,
         "messages": [
@@ -477,10 +661,10 @@ async def _call_ollama_chat(
         "stream": False,
         "keep_alive": get_recommended_keep_alive(),
         "options": {
-            "temperature": 0.4 if json_mode else 0.7,
+            "temperature": 0.45 if json_mode else 0.7,
             "top_p": 0.9,
             "num_predict": effective_num_predict,
-            "num_ctx": budget["num_ctx"],
+            "num_ctx": effective_num_ctx,
         },
     }
     if json_mode:
@@ -497,12 +681,12 @@ async def _call_ollama_chat(
             payload["stream"] = True
             stream_timeout = httpx.Timeout(
                 connect=10.0,
-                read=min(max(timeout_sec, 20.0), 45.0),
+                read=min(max(timeout_sec, 25.0), 60.0),
                 write=15.0,
                 pool=10.0,
             )
             collected: List[str] = []
-            stream_deadline = time.monotonic() + max(timeout_sec, 15.0)
+            stream_deadline = time.monotonic() + max(timeout_sec, 20.0)
             try:
                 async with client.stream(
                     "POST",
@@ -529,6 +713,7 @@ async def _call_ollama_chat(
                         if chunk_data.get("done") or time.monotonic() >= stream_deadline:
                             break
             except Exception:
+                # Nếu đã stream được một phần JSON (ví dụ chạm trần timeout), giữ lại để cứu hộ các câu đã hoàn thiện
                 partial = "".join(collected).strip()
                 if len(partial) >= 60:
                     return partial
@@ -589,7 +774,7 @@ def _prepare_summary_prompts(
             sampled_lines.append(f"- {ve['term']} ({ve['reading']}): {ve['meaning']}")
             if len(sampled_lines) >= 13:
                 break
-        effective_context = "\n".join(sampled_lines)
+        effective_context = "\n".join(sampled_lines)[:summary_max_chars]
     else:
         effective_context = context[:summary_max_chars]
 
@@ -734,6 +919,61 @@ async def stream_ai_summary(
 _VOCAB_ROW_PATTERN = re.compile(
     r"(?:^|\||\s)(\d{1,4})\s*\|\s*([^|\n]{1,35}?)\s*\|\s*([^|\n]{1,40}?)\s*\|\s*([^|\n]{2,90}?)(?=\s*(?:\|\s*\d{1,4}\s*\||\s+\d{1,4}\s*\||\r?\n|$))"
 )
+_IPA_VOCAB_LINE_PATTERN = re.compile(
+    r"^(?:[-•*]\s*|\d{1,4}[\.\)]\s*)?"
+    r"([A-Za-z][A-Za-z0-9\s\-\'\.\(\),]{0,68}?)\s+"
+    r"(/[^/\n]{1,42}/(?:\s*(?:,|;|or)?\s*/[^/\n]{1,42}/)*)\s+"
+    r"([^\n]{2,140})$"
+)
+_IPA_POS_SPLIT_RE = re.compile(
+    r"^(?P<word>[A-Za-z][A-Za-z0-9\s\-\'\.]{0,38}?)\s+"
+    r"(?P<pos>(?:(?:modal|aux|linking|phrasal)\s+)?(?:n|v|adj|adv|prep|conj|pron|det|num|abbr|interj|excl|exclamation|idiom)\."
+    r"(?:[\s,;]*(?:(?:modal|aux|linking|phrasal)\s+)?(?:n|v|adj|adv|prep|conj|pron|det|num|abbr|interj|excl)\.)*"
+    r"(?:\s*\([^\(\)]{1,40}\))?)$",
+    flags=re.IGNORECASE,
+)
+_GLOSSARY_LINE_PATTERN = re.compile(
+    r"^(?:[-•*]\s*|\d{1,3}[\.\)]\s*)?([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s\-\'\/\(\),\.]{0,58}?)\s*(?::|;|–|—|\s-\s)\s*([^\n]{2,115})$"
+)
+
+
+def _has_balanced_delimiters(text: str) -> bool:
+    """Kiểm tra dấu ngoặc (), [], và dấu phiên âm IPA /.../ cân bằng, tránh chuỗi bị cắt dở (VD: '/ə'tə' hoặc 'ni/')."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    for open_ch, close_ch in (("(", ")"), ("[", "]")):
+        depth = 0
+        for ch in s:
+            if ch == open_ch:
+                depth += 1
+            elif ch == close_ch:
+                depth -= 1
+                if depth < 0:
+                    return False
+        if depth != 0:
+            return False
+    # Đếm dấu '/' ở ranh giới token (phiên âm IPA /.../), không tính '/' nối giữa 2 từ như 'piano/dương cầm' hay '20/7/1954'
+    ipa_opens = len(re.findall(r"(?:^|[\s\(\[])/(?=[^\s\)\]])", s))
+    ipa_closes = len(re.findall(r"(?<=[^\s\(\[])/(?=$|[\s,\.;:\)\]])", s))
+    if ipa_opens != ipa_closes:
+        return False
+    return True
+
+
+def _split_ipa_headword_and_pos(left_raw: str) -> tuple[str, str]:
+    """Tách từ gốc và từ loại/ghi chú trong dòng từ điển IPA (VD: 'attorney n. (especially NAmE)' -> ('attorney', 'n. (especially NAmE)'))."""
+    clean = re.sub(r"\s+", " ", (left_raw or "").strip(" []-•*\t"))
+    m = _IPA_POS_SPLIT_RE.match(clean)
+    if m:
+        return m.group("word").strip(" ,;"), m.group("pos").strip()
+    return _split_glossary_headword(clean)
+_NON_GLOSSARY_TERM_PREFIX_RE = re.compile(
+    r"(?i)^(?:chương|bài|phần|mục|điều|khoản|bước|đoạn|ý|luận\s*điểm|trường\s*hợp|giai\s*đoạn|"
+    r"lưu\s*ý|chú\s*ý|ví\s*dụ|tóm\s*tắt|kết\s*luận|mở\s*đầu|yêu\s*cầu|mục\s*tiêu|nhiệm\s*vụ|"
+    r"công\s*thức|định\s*nghĩa|nguyên\s*lý|định\s*lý|nhận\s*xét|câu\s*hỏi|câu\s*\d|trang\s*\d|page\s*\d|"
+    r"sheet|nguồn|hình\s*\d|bảng\s*\d|vndoc|http|www\.)\b|(?:\bsố\s*\d+|\bthứ\s*\d+)$"
+)
 _HEADER_WORDS = {
     "stt",
     "kanji",
@@ -744,10 +984,16 @@ _HEADER_WORDS = {
     "nghia",
     "từ vựng",
     "tu vung",
+    "thuật ngữ",
+    "thuat ngu",
     "cách đọc",
     "cach doc",
+    "phiên âm",
+    "phien am",
     "word",
+    "term",
     "reading",
+    "definition",
 }
 
 
@@ -761,9 +1007,23 @@ def _make_citation_from_ref(ref: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _split_glossary_headword(term_raw: str) -> tuple[str, str]:
+    """Tách thuật ngữ gốc và ghi chú trong ngoặc nếu có, VD: 'amp (viết tắt của amplifier)' -> ('amp', 'viết tắt của amplifier')."""
+    clean = re.sub(r"\s+", " ", term_raw).strip(" []-•*\t")
+    m = re.match(r"^([^\(\)]{1,42}?)\s*\(([^\(\)]{1,48})\)$", clean)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return clean, ""
+
+
 def _extract_vocab_entries(source_refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Trích xuất các mục từ vựng dạng bảng (STT | Từ | Cách đọc | Nghĩa) từ các đoạn nguồn."""
+    """
+    Trích xuất các mục từ vựng / thuật ngữ từ tài liệu nguồn:
+    1) Bảng từ vựng 4 cột (STT | Từ | Cách đọc | Nghĩa)
+    2) Danh sách thuật ngữ / từ vựng song ngữ dạng dòng (`term: nghĩa`, `term; nghĩa`, `term - nghĩa`) hoặc bảng 2-3 cột.
+    """
     entries: List[Dict[str, Any]] = []
+    glossary_candidates: List[Dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
     for ref in source_refs:
@@ -783,7 +1043,7 @@ def _extract_vocab_entries(source_refs: List[Dict[str, Any]]) -> List[Dict[str, 
                 continue
             if not re.search(r"[a-zA-ZÀ-ỹ]", meaning):
                 continue
-            key = (term, reading, meaning.lower())
+            key = (term.lower(), reading.lower(), meaning.lower())
             if key in seen:
                 continue
             seen.add(key)
@@ -792,9 +1052,117 @@ def _extract_vocab_entries(source_refs: List[Dict[str, Any]]) -> List[Dict[str, 
                     "term": term,
                     "reading": reading,
                     "meaning": meaning,
+                    "note": "",
+                    "is_cjk_table": True,
                     "ref": ref,
                 }
             )
+
+        for raw_line in raw_text.splitlines():
+            line = raw_line.strip()
+            if not line or _is_boilerplate_study_line(line):
+                continue
+            # Bỏ qua dòng bảng nhiều cột đã khớp ở _VOCAB_ROW_PATTERN
+            if line.count("|") >= 3:
+                continue
+
+            # Ưu tiên nhận diện dòng từ điển có phiên âm IPA: `word [pos] [(note)] /IPA/ meaning`
+            # (tránh để dấu ':' bên trong IPA như `/ə'tə:ni/` bị tách nhầm bởi _GLOSSARY_LINE_PATTERN)
+            ipa_m = _IPA_VOCAB_LINE_PATTERN.match(line)
+            if ipa_m:
+                left_raw, ipa_raw, meaning_raw = ipa_m.group(1).strip(), ipa_m.group(2).strip(), ipa_m.group(3).strip()
+                headword, pos_note = _split_ipa_headword_and_pos(left_raw)
+                meaning_clean = re.sub(r"\s+", " ", meaning_raw).strip(" .;:")
+                if (
+                    headword
+                    and 1 <= len(headword) <= 42
+                    and len(headword.split()) <= 5
+                    and headword.lower() not in _HEADER_WORDS
+                    and not _NON_GLOSSARY_TERM_PREFIX_RE.search(headword)
+                    and 2 <= len(meaning_clean) <= 135
+                    and re.search(r"[a-zA-ZÀ-ỹ]", meaning_clean)
+                    and _has_balanced_delimiters(headword)
+                    and _has_balanced_delimiters(ipa_raw)
+                    and _has_balanced_delimiters(meaning_clean)
+                ):
+                    key = (headword.lower(), ipa_raw.lower(), meaning_clean.lower())
+                    if key not in seen:
+                        seen.add(key)
+                        glossary_candidates.append(
+                            {
+                                "term": headword,
+                                "reading": ipa_raw,
+                                "meaning": meaning_clean,
+                                "note": pos_note,
+                                "is_cjk_table": False,
+                                "ref": ref,
+                            }
+                        )
+                continue
+
+            term_part = ""
+            reading_part = ""
+            meaning_part = ""
+            if "|" in line:
+                cols = [c.strip(" []") for c in line.strip("| ").split("|") if c.strip(" []")]
+                if len(cols) == 2:
+                    term_part, meaning_part = cols[0], cols[1]
+                elif len(cols) == 3 and not cols[0].isdigit():
+                    term_part, reading_part, meaning_part = cols[0], cols[1], cols[2]
+            else:
+                gm = _GLOSSARY_LINE_PATTERN.match(line)
+                if gm:
+                    term_part, meaning_part = gm.group(1).strip(), gm.group(2).strip()
+
+            if not term_part or not meaning_part:
+                continue
+            # Loại trừ công thức toán học (f(x) ≥ 0, g(x) ≠ 0, dấu ngoặc nhọn hệ phương trình) để không nhận nhầm thành bảng từ vựng
+            if re.search(r"[{}≥≤≠√±⇔⇒∆Δπ=]|\b[fgh]\s*\(", f"{term_part} {meaning_part}"):
+                continue
+            if not _has_balanced_delimiters(term_part) or not _has_balanced_delimiters(meaning_part):
+                continue
+            if _NON_GLOSSARY_TERM_PREFIX_RE.search(term_part):
+                continue
+            headword, paren_note = _split_glossary_headword(term_part)
+            if not headword or len(headword) > 48 or len(headword.split()) > 7:
+                continue
+            if headword.lower() in _HEADER_WORDS or meaning_part.lower() in _HEADER_WORDS:
+                continue
+            if len(meaning_part) < 2 or len(meaning_part) > 115 or len(meaning_part.split()) > 20:
+                continue
+            if meaning_part.endswith(":") or "=" in meaning_part or headword.lower() == meaning_part.lower():
+                continue
+            if not re.search(r"[a-zA-ZÀ-ỹ]", meaning_part):
+                continue
+
+            eff_reading = reading_part.strip() if reading_part.strip() else headword
+            key = (headword.lower(), eff_reading.lower(), meaning_part.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            glossary_candidates.append(
+                {
+                    "term": headword,
+                    "reading": eff_reading,
+                    "meaning": meaning_part.rstrip(" .;"),
+                    "note": paren_note,
+                    "is_cjk_table": False,
+                    "ref": ref,
+                }
+            )
+
+    # Chỉ coi các dòng glossary là bảng thuật ngữ/từ vựng song ngữ khi có >= 5 mục
+    # và phần lớn từ gốc (headword) không mang dấu tiếng Việt (từ ngoại ngữ/thuật ngữ chuyên ngành/viết tắt),
+    # tránh nhầm dàn ý lý thuyết tiếng Việt kiểu "Kinh tế: ...", "Chính trị: ...", "Ý nghĩa: ...".
+    viet_diacritic_re = re.compile(
+        r"[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]",
+        flags=re.IGNORECASE,
+    )
+    if len(glossary_candidates) >= 5:
+        foreign_or_code = [c for c in glossary_candidates if not viet_diacritic_re.search(c["term"])]
+        if len(foreign_or_code) >= 5 and (len(foreign_or_code) / len(glossary_candidates)) >= 0.55:
+            entries.extend(foreign_or_code)
+
     return entries
 
 
@@ -860,6 +1228,28 @@ def _resolve_answer_index(raw_q: Dict[str, Any], options: List[str]) -> int:
 
     letter_map = {"A": 0, "B": 1, "C": 2, "D": 3}
 
+    # Ưu tiên đối chiếu chuỗi đáp án đúng tường minh (correctAnswer / answer) vì model nhỏ 3B-4B hay đếm lệch chỉ số 0-based
+    for key in ("correctAnswer", "correct_answer", "answer", "dap_an"):
+        ans_val = raw_q.get(key)
+        if ans_val is None or isinstance(ans_val, bool):
+            continue
+        ans_str = re.sub(r"^[A-Da-d][\.\)\:\-]\s*", "", str(ans_val).strip()).strip()
+        if not ans_str:
+            continue
+        upper = ans_str.upper()
+        if upper in letter_map and letter_map[upper] < len(options):
+            return letter_map[upper]
+        for idx, opt in enumerate(options):
+            if opt.strip().lower() == ans_str.lower():
+                return idx
+        if len(ans_str) >= 3:
+            matched_idxs = [
+                idx for idx, opt in enumerate(options)
+                if ans_str.lower() in opt.lower() or (len(opt.strip()) >= 3 and opt.strip().lower() in ans_str.lower())
+            ]
+            if len(matched_idxs) == 1:
+                return matched_idxs[0]
+
     for key in ("answerIndex", "answer_index", "correctIndex", "correct_index"):
         val = raw_q.get(key)
         if val is not None:
@@ -875,31 +1265,181 @@ def _resolve_answer_index(raw_q: Dict[str, Any], options: List[str]) -> int:
             except ValueError:
                 pass
 
-    for key in ("answer", "correctAnswer", "correct_answer", "dap_an"):
-        ans_val = raw_q.get(key)
-        if ans_val is None:
-            continue
-        ans_str = str(ans_val).strip()
-        if not ans_str:
-            continue
-        upper = ans_str.upper()
-        if upper in letter_map and letter_map[upper] < len(options):
-            return letter_map[upper]
-        for idx, opt in enumerate(options):
-            opt_clean = opt.strip()
-            if opt_clean.lower() == ans_str.lower():
-                return idx
-        for idx, opt in enumerate(options):
-            if ans_str.lower() in opt.lower() or opt.lower() in ans_str.lower():
-                return idx
-
     return 0
+
+
+_BROKEN_SINGLE_OPTIONS = {
+    "nam", "bắc", "trung", "đông", "tây", "ban", "ngay", "lan", "thanh", "hội",
+    "đảng", "nhà", "nước", "ngày", "tháng", "năm", "sau", "trước", "trong", "ngoài",
+    "theo", "với", "cho", "từ", "các", "một", "những", "được", "đã", "sẽ", "của",
+    "khi", "nếu", "tuy", "nhưng", "hoặc", "hay", "về", "tại", "đến", "cũng",
+}
+
+
+_DANGLING_OPTION_ENDINGS = {
+    "cũng", "và", "hoặc", "của", "thì", "mà", "với", "từ", "để", "khi", "nếu", "nhưng", "bởi", "rằng",
+}
+
+_SECTION_LABEL_OPTION_RE = re.compile(
+    r"^(?:vấn\s*đề|chương|bài|mục|phần|dạng|chuyên\s*đề|tiết|trang|nguồn)\s*(?:[ivxlcdm]{1,6}|\d{1,3})\b\.?$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _normalize_sympy_expr_str(raw: str) -> str:
+    s = (raw or "").strip()
+    for sup, rep in (("²", "**2"), ("³", "**3"), ("⁴", "**4"), ("⁵", "**5")):
+        s = s.replace(sup, rep)
+    s = s.replace("^", "**").replace("×", "*").replace("·", "*").replace("−", "-").replace("–", "-")
+    return s
+
+
+_ALGEBRA_EXPR_RE = re.compile(
+    r"(\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?"
+    r"(?:\s*\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?|"
+    r"\s*[\+\-]\s*(?:\([a-zA-Z0-9\s\+\-\*\/\^²³⁴]+\)(?:\s*[²³⁴]|\s*\^\d)?|\d*[a-dmnxyzA-DMNXYZ]{1,3}(?:[²³⁴]|\^\d)?))+)"
+)
+
+
+def _is_safe_sympy_algebra_expr(norm_expr: str) -> bool:
+    """Allowlist nghiêm ngặt cho biểu thức đại số trước khi gọi sympy.parse_expr + expand()."""
+    s = (norm_expr or "").strip()
+    if not s or len(s) > 80:
+        return False
+    # Chỉ cho phép đúng tập biến đại số chuẩn (a,b,c,d,m,n,x,y,z), chữ số và toán tử cơ bản
+    # (chặn triệt để mọi keyword/hàm Python & SymPy như import, eval, exec, open, oo, factorial, Symbol...)
+    if not re.fullmatch(r"[a-dmnxyzA-DMNXYZ0-9\s\+\-\*\/\(\)\.]+", s):
+        return False
+    # Chặn chuỗi chữ cái dài >= 4 ký tự liền nhau (chỉ cho phép tích ẩn 1-3 biến như x, xy, abc, 4xy)
+    if re.search(r"[a-zA-Z]{4,}", s):
+        return False
+    # Chặn phép chia tầng, *** hoặc lồng ngoặc sâu
+    if "//" in s or "***" in s or s.count("(") > 6 or s.count("(") != s.count(")"):
+        return False
+    # Giới hạn số mũ <= 6, chặn lũy thừa có biểu thức trong số mũ và chặn lũy thừa lồng nhau (vd 2**2**2**2)
+    if re.search(r"\*\*\s*[a-zA-Z0-9\.]+\s*\*\*", s):
+        return False
+    for exp_m in re.finditer(r"\*\*\s*(\(?)\s*(\d+)?", s):
+        if exp_m.group(1) == "(" or not exp_m.group(2):
+            return False
+        if int(exp_m.group(2)) > 6:
+            return False
+    return True
+
+
+def _extract_full_algebra_expr(prompt_str: str) -> Optional[str]:
+    """Trích xuất biểu thức đại số đầy đủ trong đề bài, bỏ qua nếu bị cắt cụt trước toán tử tiếp theo."""
+    m = _ALGEBRA_EXPR_RE.search(prompt_str or "")
+    if not m:
+        return None
+    tail = (prompt_str or "")[m.end() :].lstrip()
+    if tail and tail[0] in "+-*/^²³⁴(":
+        return None
+    return m.group(1).strip()
+
+
+def _verify_algebraic_quiz_options(
+    prompt_str: str,
+    options: List[str],
+    ans_idx: int,
+) -> Optional[int]:
+    """
+    Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (nếu parse được và qua allowlist an toàn):
+    - Nếu đúng 1 phương án tương đương đại số với biểu thức trong đề -> trả về index đó.
+    - Nếu parse được biểu thức đề và >= 2 phương án nhưng KHÔNG có phương án nào đúng -> trả None để loại bỏ câu sai toán.
+    - Nếu không phải câu rút gọn đại số hoặc không parse được -> giữ nguyên ans_idx.
+    """
+    p_low = (prompt_str or "").lower()
+    if not any(k in p_low for k in ("rút gọn", "khai triển", "kết quả", "biểu thức", "hằng đẳng thức", "bằng")):
+        return ans_idx
+    raw_expr = _extract_full_algebra_expr(prompt_str)
+    if not raw_expr:
+        return ans_idx
+    norm_target = _normalize_sympy_expr_str(raw_expr)
+    if not _is_safe_sympy_algebra_expr(norm_target):
+        return ans_idx
+    try:
+        from sympy import expand, simplify
+        from sympy.parsing.sympy_parser import (
+            implicit_multiplication_application,
+            parse_expr,
+            split_symbols,
+            standard_transformations,
+        )
+
+        transforms = standard_transformations + (split_symbols, implicit_multiplication_application)
+        target_expr = expand(parse_expr(norm_target, transformations=transforms))
+    except Exception:
+        return ans_idx
+
+    parsed_count = 0
+    matched_idxs: List[int] = []
+    for idx, opt in enumerate(options):
+        opt_norm = _normalize_sympy_expr_str(opt)
+        if not _is_safe_sympy_algebra_expr(opt_norm):
+            continue
+        try:
+            opt_expr = expand(parse_expr(opt_norm, transformations=transforms))
+            parsed_count += 1
+            if simplify(opt_expr - target_expr) == 0:
+                matched_idxs.append(idx)
+        except Exception:
+            continue
+
+    if parsed_count < 2:
+        return ans_idx
+    if len(matched_idxs) == 1:
+        return matched_idxs[0]
+    if len(matched_idxs) == 0 or len(matched_idxs) > 1:
+        # Không có đáp án nào đúng hoặc có >= 2 đáp án tương đương nhau -> loại câu lỗi toán
+        return None
+    return ans_idx
+
+
+def _is_clean_quiz_question(prompt: str, options: List[str]) -> bool:
+    """Cổng kiểm định chất lượng tổng quát cho mọi câu hỏi Quiz (dù từ LLM hay fallback, áp dụng cho mọi loại tài liệu)."""
+    p = (prompt or "").strip()
+    if len(p) < 8:
+        return False
+    if p[-1] in {",", "-", "–", "—", ";", "(", "["}:
+        return False
+    if not _has_balanced_delimiters(p):
+        return False
+    if _STUDY_BOILERPLATE_LINE_RE.search(p) or re.search(r"(?i)\[(?:trang|page)\s+\d+\]", p):
+        return False
+
+    if not isinstance(options, list) or len(options) < 3:
+        return False
+    seen_opts: set[str] = set()
+    for opt in options:
+        o = (opt or "").strip()
+        if not o or o.lower() in seen_opts:
+            return False
+        if o[-1] in {",", "-", "–", "—", ";", ":", "(", "["}:
+            return False
+        if not _has_balanced_delimiters(o):
+            return False
+        if _STUDY_BOILERPLATE_LINE_RE.search(o) or re.search(r"(?i)\[(?:trang|page)\s+\d+\]", o):
+            return False
+        if re.search(r"(?i)^không\s+đề\s+cập\s+trong\s+đoạn\s+này", o):
+            return False
+        # Chặn phương án chỉ là tên đề mục ('VẤN ĐỀ 1', 'CHƯƠNG 2', 'BÀI 3')
+        if _SECTION_LABEL_OPTION_RE.match(o):
+            return False
+        # Chặn phương án bị cắt cụt kết thúc bằng từ nối/phó từ ('Số 0 cũng', 'Giá trị của')
+        opt_words = re.findall(r"[A-Za-zÀ-ỹ0-9]+", o.lower())
+        if len(opt_words) >= 2 and opt_words[-1] in _DANGLING_OPTION_ENDINGS:
+            return False
+        seen_opts.add(o.lower())
+    return True
 
 
 def _extract_and_normalize_llm_questions(
     raw_res: str,
     source_refs: List[Dict[str, Any]],
     vocab_entries: List[Dict[str, Any]],
+    seen_prompts: Optional[set[str]] = None,
+    start_index: int = 0,
 ) -> List[Dict[str, Any]]:
     """Phân tích và lọc danh sách câu hỏi hợp lệ, bám sát tài liệu từ phản hồi JSON của LLM."""
     raw_items: List[Any] = []
@@ -934,7 +1474,7 @@ def _extract_and_normalize_llm_questions(
             vocab_known_tokens.add(ve["meaning"].lower())
 
     valid_questions: List[Dict[str, Any]] = []
-    seen_prompts: set[str] = set()
+    local_seen = seen_prompts if seen_prompts is not None else set()
 
     for q in raw_items:
         if not isinstance(q, dict):
@@ -949,16 +1489,26 @@ def _extract_and_normalize_llm_questions(
         if not prompt_raw:
             continue
         prompt_str = str(prompt_raw).strip()
+        # Gỡ thẻ nguồn nội bộ '[Nguồn 4]', '(Nguồn 6)' nếu LLM chép nhầm vào đề bài
+        prompt_str = re.sub(
+            r"(?:\s*(?:theo\s+định\s+nghĩa\s+)?(?:trong|ở|tại|theo)\s+)?(?:\[|\()\s*Nguồn\s*\d+\s*(?:\]|\))",
+            "",
+            prompt_str,
+            flags=re.IGNORECASE | re.UNICODE,
+        )
+        prompt_str = re.sub(r"\s{2,}", " ", prompt_str).replace(" ?", "?").strip()
         if len(prompt_str) < 8:
             continue
         prompt_key = prompt_str.lower()
-        if prompt_key in seen_prompts:
+        if prompt_key in local_seen:
             continue
 
-        # Loại bỏ các câu hỏi lạc đề về hệ thống RAG hoặc câu hỏi tiếng Anh hỏi số dòng bảng
+        # Loại bỏ các câu hỏi lạc đề về hệ thống RAG, câu rác quảng cáo hoặc câu hỏi đếm số dòng
         if re.search(r"(?i)\b(?:number of entries|provided data|hybrid rag|sparse retrieval|bm25|reciprocal rank)\b", prompt_str):
             if not any("hybrid rag" in (r.get("_search_text") or "") for r in source_refs):
                 continue
+        if _STUDY_BOILERPLATE_LINE_RE.search(prompt_str):
+            continue
 
         raw_opts = q.get("options") or q.get("choices") or q.get("answers") or q.get("lua_chon")
         if not isinstance(raw_opts, list) and all(k in q for k in ("A", "B", "C", "D")):
@@ -967,15 +1517,38 @@ def _extract_and_normalize_llm_questions(
             continue
 
         cleaned_opts: List[str] = []
+        has_bad_opt = False
         for opt in raw_opts:
             opt_s = re.sub(r"^[A-Da-d][\.\)\:\-]\s*", "", str(opt or "").strip()).strip()
-            if opt_s and opt_s not in cleaned_opts:
+            if not opt_s:
+                continue
+            if (
+                re.search(r"(?i)^không\s+đề\s+cập\s+trong\s+đoạn\s+này", opt_s)
+                or _STUDY_BOILERPLATE_LINE_RE.search(opt_s)
+                or (not is_vocab_doc and opt_s.lower() in _BROKEN_SINGLE_OPTIONS)
+            ):
+                has_bad_opt = True
+                break
+            if opt_s.lower() not in {o.lower() for o in cleaned_opts}:
                 cleaned_opts.append(opt_s)
+        if has_bad_opt:
+            continue
         options = cleaned_opts[:4]
-        if len(options) < 2:
+        if len(options) < 3 or not _is_clean_quiz_question(prompt_str, options):
             continue
 
+        if not is_vocab_doc:
+            opt_lens = [len(o) for o in options]
+            if min(opt_lens) <= 4 and max(opt_lens) >= 48:
+                continue
+
         ans_idx = _resolve_answer_index(q, options)
+        explanation = str(
+            q.get("explanation")
+            or q.get("giai_thich")
+            or q.get("reason")
+            or "Theo nội dung kiến thức trong tài liệu nguồn."
+        ).strip()
 
         if is_vocab_doc:
             # Với tài liệu bảng từ vựng, đảm bảo câu hỏi tiếng Việt và chứa từ/nghĩa thực trong tài liệu
@@ -985,19 +1558,101 @@ def _extract_and_normalize_llm_questions(
             ):
                 continue
             combined_q = f"{prompt_str} {options[ans_idx]}".lower()
-            if not any(tok in combined_q for tok in vocab_known_tokens if len(tok) >= 1):
+            if not any(tok in combined_q for tok in vocab_known_tokens if len(tok) >= 2):
                 continue
 
-        seen_prompts.add(prompt_key)
-        explanation = str(
-            q.get("explanation")
-            or q.get("giai_thich")
-            or q.get("reason")
-            or "Theo nội dung kiến thức trong tài liệu nguồn."
-        ).strip()
+            # Kiểm chứng xác thực answerIndex dựa trên bảng vocab_entries thật (chống model 3B lệch chỉ số đáp án)
+            p_low = prompt_str.lower()
+
+            def _vocab_token_in_prompt(tok: str) -> bool:
+                if not tok:
+                    return False
+                has_cjk = bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", tok))
+                if has_cjk:
+                    return tok in p_low
+                # Từ thuần Latin/ASCII cần >= 2 ký tự và khớp đúng ranh giới từ để tránh 'a'/'in' khớp nhầm vào 'tài liệu'/'thông tin'
+                if len(tok) < 2:
+                    return False
+                return bool(re.search(rf"(?<![A-Za-z0-9_À-ỹ]){re.escape(tok)}(?![A-Za-z0-9_À-ỹ])", p_low))
+
+            matched_ve = None
+            for ve in sorted(vocab_entries, key=lambda x: len(x.get("term") or ""), reverse=True):
+                t_low = (ve.get("term") or "").strip().lower()
+                r_low = (ve.get("reading") or "").strip().lower()
+                if _vocab_token_in_prompt(t_low) or _vocab_token_in_prompt(r_low):
+                    matched_ve = ve
+                    break
+            if matched_ve is not None:
+                m_low = (matched_ve.get("meaning") or "").strip().lower()
+                m_parts = [p.strip() for p in re.split(r"[,;/]", m_low) if len(p.strip()) >= 2]
+                verified_idx: Optional[int] = None
+                for o_i, opt in enumerate(options):
+                    o_low = opt.strip().lower()
+                    if m_low and (m_low == o_low or m_low in o_low or (len(o_low) >= 2 and o_low in m_low)):
+                        verified_idx = o_i
+                        break
+                    if any(mp == o_low or mp in o_low for mp in m_parts):
+                        verified_idx = o_i
+                        break
+                if verified_idx is not None:
+                    ans_idx = verified_idx
+                else:
+                    # Câu hỏi hỏi từ trong bảng nhưng KHÔNG có phương án nào khớp nghĩa thật -> loại bỏ để fallback sinh chuẩn
+                    continue
+        else:
+            # Với tài liệu văn xuôi/toán: nếu phần giải thích nhắc duy nhất 1 phương án (không nằm trong mệnh đề phủ định) và khác options[ans_idx], tự hiệu chỉnh
+            exp_low = explanation.lower()
+            cur_opt_low = options[ans_idx].strip().lower()
+            if cur_opt_low and cur_opt_low not in exp_low:
+                _neg_re = re.compile(r"(?:không\s+phải|sai\s+vì|không\s+đúng|loại\s+trừ|nhầm\s+với|chứ\s+không)", re.IGNORECASE | re.UNICODE)
+                exp_hits = []
+                for o_i, opt in enumerate(options):
+                    o_clean = opt.strip().lower()
+                    if len(o_clean) < 5:
+                        continue
+                    pos = exp_low.find(o_clean)
+                    if pos != -1:
+                        prefix_window = exp_low[max(0, pos - 32) : pos]
+                        if not _neg_re.search(prefix_window):
+                            exp_hits.append(o_i)
+                if len(exp_hits) == 1:
+                    ans_idx = exp_hits[0]
+
+            # Kiểm chứng câu hỏi rút gọn / khai triển đại số bằng SymPy (loại bỏ câu sai cả 4 phương án hoặc trùng nghiệm)
+            verified_math_idx = _verify_algebraic_quiz_options(prompt_str, options, ans_idx)
+            if verified_math_idx is None:
+                continue
+            ans_idx = verified_math_idx
+
+            # Chặn câu hỏi tautology (đáp án đúng lặp lại nguyên văn biểu thức công thức đang hỏi trong đề)
+            ans_clean = options[ans_idx].strip()
+            if (
+                len(ans_clean) >= 8
+                and any(ch in ans_clean for ch in "()+-*/^²³⁴=")
+                and ans_clean.lower() in prompt_str.lower()
+            ):
+                continue
+
+            # Khử trùng câu hỏi cùng hỏi 1 biểu thức công thức cốt lõi trong cùng đề
+            core_expr = _extract_full_algebra_expr(prompt_str)
+            if core_expr:
+                expr_sig = "__expr__:" + re.sub(r"\s+", "", core_expr).lower()
+                if expr_sig in local_seen:
+                    continue
+                local_seen.add(expr_sig)
+
+        # Phân bổ vị trí đáp án đúng (A/B/C/D) tự nhiên thay vì dồn hết vào A (giữ nguyên câu đầu tiên cho tính tất định)
+        global_idx = start_index + len(valid_questions)
+        shift = (global_idx * 3) % len(options)
+        if shift > 0:
+            correct_val = options[ans_idx]
+            options = options[shift:] + options[:shift]
+            ans_idx = options.index(correct_val)
+
+        local_seen.add(prompt_key)
 
         item_q: Dict[str, Any] = {
-            "id": f"ai-q-{len(valid_questions) + 1}",
+            "id": f"ai-q-{global_idx + 1}",
             "prompt": prompt_str,
             "options": options,
             "answerIndex": ans_idx,
@@ -1024,24 +1679,90 @@ def _pick_distinct_distractors(
     needed: int,
     seed_offset: int,
 ) -> List[str]:
-    """Chọn các phương án nhiễu khác biệt hoàn toàn với đáp án đúng từ tập dữ liệu tài liệu."""
-    distractors: List[str] = []
-    correct_norm = correct_val.strip().lower()
-    n = len(pool)
-    if n == 0:
-        return distractors
+    """Chọn các phương án nhiễu hợp lý, tương đồng độ dài và khác biệt nghĩa với đáp án đúng."""
+    correct_clean = correct_val.strip()
+    correct_norm = correct_clean.lower()
+    if not pool:
+        return []
 
-    for step in range(n):
-        cand = pool[(seed_offset + step * 7) % n].strip()
+    candidates: List[str] = []
+    seen_norm: set[str] = {correct_norm}
+    for item in pool:
+        cand = (item or "").strip()
         cand_norm = cand.lower()
-        if not cand or cand_norm == correct_norm:
+        if not cand or cand_norm in seen_norm:
             continue
-        if any(d.lower() == cand_norm for d in distractors):
+        if len(cand_norm) >= 5 and len(correct_norm) >= 5:
+            if cand_norm in correct_norm or correct_norm in cand_norm:
+                continue
+        seen_norm.add(cand_norm)
+        candidates.append(cand)
+
+    if not candidates:
+        return []
+
+    # Ưu tiên các phương án có độ dài gần với đáp án đúng để tránh lộ đáp án qua độ dài câu chữ
+    target_len = max(4, len(correct_clean))
+    close_bucket = [c for c in candidates if 0.35 <= (len(c) / target_len) <= 2.6]
+    far_bucket = [c for c in candidates if c not in close_bucket]
+
+    distractors: List[str] = []
+    for bucket in (close_bucket, far_bucket):
+        b_len = len(bucket)
+        if b_len == 0:
             continue
-        distractors.append(cand)
-        if len(distractors) >= needed:
-            break
+        for step in range(b_len):
+            cand = bucket[(seed_offset + step * 5) % b_len]
+            if cand not in distractors:
+                distractors.append(cand)
+                if len(distractors) >= needed:
+                    return distractors
     return distractors
+
+
+def _detect_vocab_direction_preference(focus_prompt: Optional[str]) -> Optional[int]:
+    """Phát hiện chiều hỏi từ vựng nếu người dùng yêu cầu rõ (0: từ -> nghĩa, 1: nghĩa -> từ)."""
+    if not focus_prompt:
+        return None
+    f = focus_prompt.lower()
+    if re.search(r"(?:anh\s*(?:sang|->|→)\s*việt|từ\s*(?:sang|->|→)\s*nghĩa|hỏi\s+nghĩa\s+(?:tiếng\s+việt\s+)?của)", f):
+        return 0
+    if re.search(r"(?:việt\s*(?:sang|->|→)\s*anh|nghĩa\s*(?:sang|->|→)\s*từ|cho\s+nghĩa\s+chọn\s+từ|chọn\s+thuật\s+ngữ)", f):
+        return 1
+    return None
+
+
+def _prioritize_vocab_by_focus(
+    vocab_entries: List[Dict[str, Any]],
+    semantic_focus: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Đưa các mục từ vựng/thuật ngữ khớp chủ đề người dùng mô tả lên đầu danh sách."""
+    if not semantic_focus:
+        return list(vocab_entries)
+    focus_l = semantic_focus.lower()
+    focus_tokens = [
+        t.lower()
+        for t in re.findall(r"[\w]{2,}", semantic_focus, flags=re.UNICODE)
+        if t.lower() not in _FOCUS_META_STOPWORDS
+    ]
+    if not focus_tokens and len(focus_l) < 3:
+        return list(vocab_entries)
+
+    scored: List[tuple[int, int, Dict[str, Any]]] = []
+    for idx, e in enumerate(vocab_entries):
+        blob = f"{e['term']} {e['reading']} {e['meaning']} {e.get('note', '')}".lower()
+        score = 0
+        if focus_l in blob:
+            score += 4
+        for tok in focus_tokens:
+            if tok in blob:
+                score += 2
+        scored.append((score, idx, e))
+
+    if not any(sc > 0 for sc, _, _ in scored):
+        return list(vocab_entries)
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in scored]
 
 
 def _build_vocab_grounded_questions(
@@ -1049,29 +1770,40 @@ def _build_vocab_grounded_questions(
     needed: int,
     existing_prompts: set[str],
     semantic_focus: Optional[str] = None,
+    quiz_style: str = "auto",
+    difficulty: str = "medium",
 ) -> List[Dict[str, Any]]:
-    """Tạo câu hỏi trắc nghiệm từ vựng chuẩn xác 100% từ bảng từ vựng trong tài liệu nguồn."""
+    """Tạo câu hỏi trắc nghiệm từ vựng / thuật ngữ chuẩn xác 100% bám sát tài liệu và yêu cầu người dùng."""
     if len(vocab_entries) < 4 or needed <= 0:
         return []
 
-    ordered_entries = list(vocab_entries)
-    if semantic_focus:
-        focus_l = semantic_focus.lower()
-        prioritized = [
-            e
-            for e in ordered_entries
-            if focus_l in e["term"].lower()
-            or focus_l in e["reading"].lower()
-            or focus_l in e["meaning"].lower()
-        ]
-        others = [e for e in ordered_entries if e not in prioritized]
-        ordered_entries = prioritized + others
+    ordered_entries = _prioritize_vocab_by_focus(vocab_entries, semantic_focus)
+    preferred_dir = _detect_vocab_direction_preference(semantic_focus)
 
-    # Lấy mẫu trải đều trên toàn bộ danh sách từ vựng để đề thi đa dạng
+    focus_tokens = [
+        t.lower()
+        for t in re.findall(r"[\w]{2,}", semantic_focus or "", flags=re.UNICODE)
+        if t.lower() not in _FOCUS_META_STOPWORDS
+    ]
+    matched_count = 0
+    if focus_tokens:
+        for e in ordered_entries:
+            blob = f"{e['term']} {e['reading']} {e['meaning']} {e.get('note', '')}".lower()
+            if any(tok in blob for tok in focus_tokens):
+                matched_count += 1
+            else:
+                break
+
     total_entries = len(ordered_entries)
     sampled_entries: List[Dict[str, Any]] = []
     used_indices: set[int] = set()
-    sample_target = min(total_entries, max(needed * 2, 12))
+
+    if matched_count >= 4:
+        for idx in range(min(matched_count, max(needed * 2, 12))):
+            used_indices.add(idx)
+            sampled_entries.append(ordered_entries[idx])
+
+    sample_target = min(total_entries, max(needed * 2, 14))
     step = total_entries / max(1, sample_target)
     for i in range(sample_target):
         idx = min(total_entries - 1, int(i * step))
@@ -1091,58 +1823,109 @@ def _build_vocab_grounded_questions(
             ]
         )
     )
-    readings_pool = list(
-        dict.fromkeys([e["reading"] for e in ordered_entries if e["term"] != e["reading"] and e["reading"]])
+    cjk_readings_pool = list(
+        dict.fromkeys(
+            [
+                e["reading"]
+                for e in ordered_entries
+                if e.get("is_cjk_table")
+                and e["term"] != e["reading"]
+                and re.search(r"[\u3040-\u30ff]", e["reading"] or "")
+            ]
+        )
     )
 
     generated: List[Dict[str, Any]] = []
+    used_terms: set[str] = set()
+    base_ans_offset = len(existing_prompts) % 4
     for idx, entry in enumerate(sampled_entries):
         if len(generated) >= needed:
             break
         term = entry["term"]
         reading = entry["reading"]
         meaning = entry["meaning"]
+        note = entry.get("note") or ""
         ref = entry["ref"]
-        doc_name = ref.get("documentName") or "Tài liệu từ vựng"
+        doc_name = ref.get("documentName") or "Tài liệu"
         page_num = ref.get("pageNumber") or 1
 
-        has_distinct_reading = term != reading and len(readings_pool) >= 4
-        q_mode = idx % (3 if has_distinct_reading else 2)
+        if term.lower() in used_terms:
+            continue
+
+        has_cjk_reading = (
+            bool(entry.get("is_cjk_table"))
+            and term != reading
+            and bool(re.search(r"[\u3040-\u30ff]", reading))
+            and len(cjk_readings_pool) >= 4
+        )
+
+        if preferred_dir is not None:
+            q_mode = preferred_dir
+        elif quiz_style == "application" or difficulty == "hard":
+            q_mode = 3 if idx % 2 == 0 else 1
+        elif has_cjk_reading:
+            q_mode = idx % 3
+        else:
+            q_mode = idx % 2
+
+        note_hint = f" ({note})" if note and note.lower() not in meaning.lower() else ""
+        if entry.get("is_cjk_table") and term != reading:
+            display_word = f"「{term}」 ({reading})"
+        elif term != reading:
+            display_word = f"\"{term}\" ({reading})"
+        else:
+            display_word = f"\"{term}\"{note_hint}"
 
         if q_mode == 0:
-            display_word = f"「{term}」 ({reading})" if term != reading else f"「{term}」"
-            prompt = f"Trong tài liệu từ vựng, từ {display_word} có nghĩa tiếng Việt là gì?"
+            prompt = f"Trong tài liệu, thuật ngữ/từ vựng {display_word} mang ý nghĩa tiếng Việt nào sau đây?"
             correct_opt = meaning
             distractors = _pick_distinct_distractors(meanings_pool, correct_opt, 3, idx * 5 + 3)
             explanation = (
-                f"Theo bảng từ vựng trong {doc_name} (Trang {page_num}), "
-                f"từ {display_word} có nghĩa là \"{meaning}\"."
+                f"Theo {doc_name} (Trang {page_num}), "
+                f"{display_word} có nghĩa là \"{meaning}\"."
             )
         elif q_mode == 1:
-            prompt = f"Từ vựng nào trong tài liệu mang nghĩa là \"{meaning}\"?"
+            prompt = f"Thuật ngữ hoặc từ vựng nào trong tài liệu dùng để chỉ \"{meaning}\"?"
             correct_opt = f"{term} ({reading})" if term != reading else term
             distractors = _pick_distinct_distractors(terms_pool, correct_opt, 3, idx * 5 + 5)
             explanation = (
-                f"Theo {doc_name} (Trang {page_num}), nghĩa \"{meaning}\" "
-                f"tương ứng với từ 「{term}」 ({reading})."
+                f"Theo {doc_name} (Trang {page_num}), khái niệm/nghĩa \"{meaning}\" "
+                f"tương ứng với {display_word}."
             )
-        else:
-            prompt = f"Cách đọc Hiragana đúng của từ 「{term}」 (nghĩa: \"{meaning}\") trong tài liệu là gì?"
+        elif q_mode == 2 and has_cjk_reading:
+            prompt = f"Cách đọc Hiragana chuẩn của từ 「{term}」 (nghĩa: \"{meaning}\") trong tài liệu là gì?"
             correct_opt = reading
-            distractors = _pick_distinct_distractors(readings_pool, correct_opt, 3, idx * 5 + 7)
+            distractors = _pick_distinct_distractors(cjk_readings_pool, correct_opt, 3, idx * 5 + 7)
             explanation = (
                 f"Theo bảng từ vựng trong {doc_name} (Trang {page_num}), "
                 f"từ 「{term}」 (nghĩa: \"{meaning}\") được đọc là 「{reading}」."
+            )
+        else:
+            prompt = (
+                f"Khi cần diễn đạt ý nghĩa \"{meaning}\", "
+                f"từ vựng hoặc thuật ngữ nào sau đây là chính xác nhất theo tài liệu?"
+            )
+            correct_opt = f"{term} ({reading})" if term != reading else (f"{term} ({note})" if note else term)
+            alt_pool = [
+                f"{e['term']} ({e['reading']})"
+                if e["term"] != e["reading"]
+                else (f"{e['term']} ({e.get('note')})" if e.get("note") else e["term"])
+                for e in ordered_entries
+            ]
+            distractors = _pick_distinct_distractors(alt_pool, correct_opt, 3, idx * 7 + 2)
+            explanation = (
+                f"Theo {doc_name} (Trang {page_num}), \"{correct_opt}\" chính là thuật ngữ biểu đạt \"{meaning}\"."
             )
 
         if prompt.lower() in existing_prompts or len(distractors) < 3:
             continue
 
-        ans_idx = (len(existing_prompts) + len(generated) * 3 + 1) % 4
+        ans_idx = (base_ans_offset + len(generated)) % 4
         options = list(distractors[:3])
         options.insert(ans_idx, correct_opt)
 
         existing_prompts.add(prompt.lower())
+        used_terms.add(term.lower())
         generated.append(
             {
                 "id": f"ai-q-vocab-{len(generated) + 1}",
@@ -1157,23 +1940,293 @@ def _build_vocab_grounded_questions(
     return generated
 
 
+_VI_UPPER = "A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ"
+_VI_LOWER = "a-zàáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ"
+
+_GENERIC_OUTLINE_KEYS = {
+    "mục tiêu", "mục đích", "nhiệm vụ", "ý nghĩa", "hạn chế", "thiếu sót", "kết quả",
+    "thành tựu", "nguyên nhân", "hoàn cảnh", "bối cảnh", "diễn biến", "chủ trương",
+    "nội dung", "nội dung hội nghị", "nội dung chính", "quyết định",
+    "kinh tế", "chính trị", "xã hội", "đối nội", "đối ngoại", "văn hóa", "giáo dục",
+    "về kinh tế", "về chính trị", "về xã hội", "về đối nội", "về đối ngoại", "về văn hóa",
+    "về quân sự", "về ngoại giao", "nhiệm vụ hàng đầu", "nhiệm vụ chủ yếu", "nhiệm vụ trước mắt",
+    "quân sự", "ngoại giao", "nông nghiệp", "công nghiệp", "thương nghiệp", "giao thông",
+    "tích cực", "tiêu cực", "ưu điểm", "khó khăn", "cơ hội", "thách thức", "âm mưu",
+    "thủ đoạn", "bản chất", "biểu hiện", "ảnh hưởng", "tác động", "đặc điểm", "nguồn gốc",
+    "bài học kinh nghiệm", "công tác chuẩn bị", "lực lượng cách mạng", "lãnh đạo cách mạng",
+    "động lực cách mạng", "chiến lược cách mạng", "nhiệm vụ cách mạng", "phương pháp đấu tranh",
+}
+
+_SECTION_HEADING_RE = re.compile(
+    r"^(?:(?:CHƯƠNG|PHẦN|BÀI|MỤC)\s+[IVXLC0-9]+[\.:\-\s]+|[IVXLC]+\.\s+|\d+[\./]\s+|[a-d][\./\)]\s+|\*\s*)(.{4,120})$",
+    flags=re.IGNORECASE,
+)
+
+_CLEAN_BULLET_PREFIX_RE = re.compile(r"^[\s\+\-\*•–—▪►●○✓è=>→]+")
+
+
+def _clean_statement_text(raw_text: str) -> str:
+    text = _CLEAN_BULLET_PREFIX_RE.sub("", (raw_text or "").strip())
+    text = re.sub(r"\s+", " ", text).strip(" \t\r\n;")
+    return text
+
+
+def _capitalize_option(text: str) -> str:
+    s = (text or "").strip()
+    if not s:
+        return s
+    return s[0].upper() + s[1:]
+
+
+_DANGLING_END_WORDS = {
+    "và", "của", "với", "nhưng", "mà", "để", "là", "trong", "về", "cho", "từ", "đến",
+    "khi", "nếu", "bởi", "do", "tại", "theo", "các", "những", "một", "hai", "ba",
+    "như", "hoặc", "hay", "trên", "dưới", "giữa", "sau", "trước", "tháng", "ngày", "năm",
+    "tổ", "nền", "sự", "việc", "cuộc", "công", "bộ", "ban", "hội", "đảng",
+}
+
+_NEW_BLOCK_LINE_RE = re.compile(
+    r"^(?:[\+\-\*•–—▪►●○✓è=>→]\s*|(?:CHƯƠNG|PHẦN|BÀI|MỤC)\s+[IVXLC0-9]+|[IVXLC]+\.\s+|\d+[\./]\s+|[a-d][\./\)]\s+)",
+    flags=re.IGNORECASE,
+)
+
+
+def _unwrap_pdf_lines(raw_text: str) -> List[str]:
+    """Ghép lại các dòng bị ngắt cứng theo chiều rộng trang PDF (VD: 'tháng 6-\\n1949', 'quyết liệt,\\nlà sự...') thành đoạn hoàn chỉnh."""
+    merged: List[str] = []
+    for raw_line in raw_text.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line or _is_boilerplate_study_line(line):
+            continue
+        if not merged:
+            merged.append(line)
+            continue
+        prev = merged[-1]
+        is_prev_heading = bool(
+            prev.endswith(":")
+            or (prev.isupper() and len(prev) <= 105)
+            or (
+                re.match(r"^(?:CHƯƠNG|PHẦN|BÀI|[IVXLC]+\.)", prev, flags=re.IGNORECASE)
+                and len(prev) <= 105
+            )
+        )
+        is_curr_new_block = bool(
+            _NEW_BLOCK_LINE_RE.match(line)
+            or (line.isupper() and len(line) <= 105)
+            or re.match(r"^[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ\s\-]{1,28}:\s+", line)
+        )
+        prev_incomplete = (
+            not re.search(r"[\.\!\?\:\;»\"”]$", prev)
+            or prev.endswith(",")
+            or prev.endswith("-")
+            or prev.endswith("–")
+        )
+        if not is_prev_heading and not is_curr_new_block and prev_incomplete:
+            if prev.endswith("-") and line and line[0].isdigit():
+                merged[-1] = prev + line
+            else:
+                merged[-1] = f"{prev} {line}"
+        else:
+            merged.append(line)
+    return merged
+
+
+def _is_complete_statement(text: str) -> bool:
+    """Đảm bảo câu/nhận định trọn ý, không bị cắt cụt giữa chừng ở dấu phẩy, gạch ngang hay hư từ cuối câu."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if s[-1] in {",", "-", "–", "—", ";", ":", "(", "[", "“", "/"}:
+        return False
+    words = s.rstrip(".!?\"”").split()
+    if len(words) < 5:
+        return False
+    if words[-1].lower() in _DANGLING_END_WORDS:
+        return False
+    return True
+
+
 def _extract_prose_statements(
     source_refs: List[Dict[str, Any]],
     min_len: int = 35,
-    max_len: int = 190,
-) -> List[tuple[str, Dict[str, Any]]]:
-    """Tách các câu/mệnh đề có nghĩa từ các đoạn văn bản nguồn để làm câu hỏi hoặc flashcard."""
-    statements: List[tuple[str, Dict[str, Any]]] = []
+    max_len: int = 230,
+) -> List[tuple[str, str, Dict[str, Any]]]:
+    """
+    Tách các câu/mệnh đề học thuật trọn ý (đã ghép lại dòng gãy PDF) kèm tiêu đề mục gần nhất (section_title)
+    để câu hỏi giữ đầy đủ ngữ cảnh và không có ký tự đầu dòng thừa (+, -, *).
+    """
+    statements: List[tuple[str, str, Dict[str, Any]]] = []
     seen_stmts: set[str] = set()
 
     for ref in source_refs:
-        raw = str(ref.get("_raw_text") or ref.get("snippet") or "")
-        for part in re.split(r"(?<=[\.\!\?\n])\s+", raw):
-            clean = re.sub(r"\s+", " ", part).strip(" -•*\t\r\n")
-            if min_len <= len(clean) <= max_len and clean.lower() not in seen_stmts:
-                seen_stmts.add(clean.lower())
-                statements.append((clean, ref))
+        raw = _clean_study_chunk_text(str(ref.get("_raw_text") or ref.get("snippet") or ""))
+        current_section = ""
+        for line_clean in _unwrap_pdf_lines(raw):
+            if not line_clean or _is_boilerplate_study_line(line_clean):
+                continue
+
+            # Nhận diện dòng tiêu đề mục (kết thúc bằng ':', viết hoa toàn bộ, hoặc CHƯƠNG/PHẦN/BÀI/I./II.)
+            hm = _SECTION_HEADING_RE.match(line_clean)
+            is_major_heading = bool(
+                re.match(r"^(?:CHƯƠNG|PHẦN|BÀI|[IVXLC]+\.)", line_clean, flags=re.IGNORECASE)
+                and (line_clean.isupper() or line_clean.endswith(":") or len(line_clean) <= 115)
+            )
+            if hm and (
+                is_major_heading
+                or (len(line_clean) <= 105 and (line_clean.endswith(":") or line_clean.isupper()))
+            ):
+                sec = _clean_statement_text(hm.group(1)).rstrip(".:;")
+                if 5 <= len(sec) <= 95 and sec.lower() not in _GENERIC_OUTLINE_KEYS:
+                    current_section = sec
+                continue
+
+            if line_clean.endswith(":") and len(line_clean) <= 85:
+                sec = _clean_statement_text(line_clean).rstrip(".:;")
+                if 5 <= len(sec) <= 80 and sec.lower() not in _GENERIC_OUTLINE_KEYS:
+                    current_section = sec
+                continue
+
+            for part in re.split(r"(?<=[\.\!\?])\s+", line_clean):
+                clean = _clean_statement_text(part)
+                if not (min_len <= len(clean) <= max_len):
+                    continue
+                if _is_boilerplate_study_line(clean) or not _is_complete_statement(clean):
+                    continue
+                if current_section and clean.lower() == current_section.lower():
+                    continue
+                if clean.lower() not in seen_stmts:
+                    seen_stmts.add(clean.lower())
+                    statements.append((clean, current_section, ref))
     return statements
+
+
+_CONCEPT_DEF_PATTERN = re.compile(
+    r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s\-\(\)\/]{2,60}?)\s+"
+    r"(?:là|bao\s+gồm|gồm\s+có|được\s+hiểu\s+là|được\s+định\s+nghĩa\s+là|có\s+nhiệm\s+vụ|có\s+vai\s+trò|nhằm|dùng\s+để)\s+"
+    r"(.{18,165})$",
+    flags=re.IGNORECASE,
+)
+
+_OUTLINE_KV_PATTERN = re.compile(
+    r"^([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s\-\(\)\/,]{2,52}?)\s*:\s*([^\n]{20,165})$"
+)
+
+_TIMELINE_DATE_RE = re.compile(
+    r"(?i)\b("
+    r"(?:ngày\s+)?\d{1,2}\s*[/\-\.]\s*\d{1,2}\s*[/\-\.]\s*\d{4}"
+    r"|(?:tháng\s+)\d{1,2}\s*[/\-\.]\s*\d{4}"
+    r"|(?:năm\s+)\d{4}"
+    r"|(?:từ\s+(?:năm\s+)?)?\d{4}\s*[–\-]\s*\d{4}"
+    r")\b"
+)
+
+_PROPER_PHRASE_RE = re.compile(
+    rf"(?<![{_VI_UPPER}{_VI_LOWER}])"
+    rf"([{_VI_UPPER}][{_VI_LOWER}\-]{{1,18}}(?:\s+[{_VI_UPPER}][{_VI_LOWER}\-]{{1,18}}){{1,4}})"
+    rf"(?![{_VI_UPPER}{_VI_LOWER}])"
+)
+
+_ACRONYM_RE = re.compile(r"(?<![A-Za-zÀ-ỹ])([A-Z]{2,7}(?:-[A-Z0-9]{1,4})?)(?![A-Za-zÀ-ỹ])")
+_QUOTED_CONCEPT_RE = re.compile(r"[\"“”]([^\"“”\n]{6,52})[\"“”]")
+
+_PROPER_STOP_PREFIXES = {
+    "ngày", "tháng", "năm", "sau", "trước", "trong", "ngoài", "từ", "đến", "theo",
+    "nhưng", "tuy", "khi", "nếu", "với", "tại", "trên", "dưới", "giữa", "về", "đầu",
+    "cuối", "nửa", "sang", "qua", "nhờ", "do", "vì", "bởi", "một", "hai", "ba",
+    "các", "những", "nhiều", "toàn", "cả", "mọi", "đây", "đó", "ngay", "riêng",
+    "đặc", "nổi", "tiêu", "chủ", "thực", "bước", "nhằm", "góp", "tạo", "mở",
+}
+
+
+_PROPER_STOP_SUFFIXES = {
+    "cộng", "nhân", "dân", "cách", "quốc", "tuyên", "hội", "ủy", "ban",
+    "đảng", "mặt", "trận", "chiến", "hiệp", "đội", "chủ", "trung", "đồng",
+}
+
+
+def _extract_typed_cloze_target(stmt: str) -> Optional[tuple[str, str, str]]:
+    """
+    Trích xuất cụm khái niệm/thực thể NGUYÊN VẸN kèm phân loại ('quoted' | 'proper_phrase' | 'acronym')
+    để đảm bảo không bao giờ cắt cụt từ tiếng Việt ('Việt Nam' -> 'Nam', 'Đảng Cộng sản' -> 'Đảng Cộng')
+    và chỉ ghép phương án nhiễu cùng loại.
+    """
+    # 1. Ưu tiên thuật ngữ / khẩu hiệu đặt trong ngoặc kép
+    for m in _QUOTED_CONCEPT_RE.finditer(stmt):
+        target = re.sub(r"\s+", " ", m.group(1)).strip(" ,.;:!?")
+        if 6 <= len(target) <= 50 and len(target.split()) >= 2 and not _STUDY_BOILERPLATE_LINE_RE.search(target):
+            masked = stmt[: m.start(1)] + "[...]" + stmt[m.end(1) :]
+            return "quoted", masked, target
+
+    # 2. Cụm danh từ riêng / tên tổ chức ĐẦY ĐỦ (>= 2 tiếng có dấu Unicode, không cắt cụt cụm danh từ)
+    for m in _PROPER_PHRASE_RE.finditer(stmt):
+        target = m.group(1).strip()
+        words = target.split()
+        if len(words) < 2 or len(target) < 6 or len(target) > 48:
+            continue
+        if words[0].lower() in _PROPER_STOP_PREFIXES or words[-1].lower() in _PROPER_STOP_SUFFIXES:
+            continue
+        # Tránh cắt dở tên tổ chức/đơn vị/báo/văn kiện có từ thường nối tiếp như "Đội Việt Nam tuyên truyền...", "Báo Thanh niên"
+        trailing = stmt[m.end(1) :].lstrip()
+        if words[0].lower() in {
+            "đội", "ban", "ủy", "hội", "đảng", "mặt", "bộ", "tổng", "báo", "tờ",
+            "nhà", "chiến", "hiệp", "đại", "liên", "cộng", "phố", "trường", "đường",
+            "luận", "chính", "phong", "trào", "cách", "thực", "chủ",
+        } and re.match(rf"^[{_VI_LOWER}]", trailing):
+            continue
+        if m.start(1) == 0 and len(words) == 2 and words[0].lower() in {"nhà", "ban", "hội", "bộ", "tổ"}:
+            continue
+        masked = stmt[: m.start(1)] + "[...]" + stmt[m.end(1) :]
+        return "proper_phrase", masked, target
+
+    # 3. Từ viết tắt chuyên ngành/tổ chức (VD: XHCN, NATO, ASEAN, SEV, UNESCO)
+    for m in _ACRONYM_RE.finditer(stmt):
+        target = m.group(1).strip()
+        if len(target) < 3 or target in {"III", "VII", "VIII", "XII", "XIII", "XIV", "XIX", "XXI"}:
+            continue
+        masked = stmt[: m.start(1)] + "[...]" + stmt[m.end(1) :]
+        return "acronym", masked, target
+
+    return None
+
+
+def _normalize_date_label(date_str: str) -> str:
+    """Chuẩn hóa chữ hoa/thường đồng nhất cho các mốc thời gian (tránh 'NĂM 2000' lẫn 'Năm 1945')."""
+    s = re.sub(r"\s+", " ", (date_str or "").strip(" ,.;:-"))
+    s = re.sub(r"(?i)^ngày\s+", "Ngày ", s)
+    s = re.sub(r"(?i)^tháng\s+", "Tháng ", s)
+    s = re.sub(r"(?i)^năm\s+", "Năm ", s)
+    s = re.sub(r"(?i)^từ\s+(?:năm\s+)?", "", s)
+    return s.strip()
+
+
+def _extract_timeline_fact(stmt: str) -> Optional[tuple[str, str, str]]:
+    """Trích xuất cặp (loại_mốc, mô_tả_sự_kiện, mốc_thời_gian) từ câu lịch sử/sự kiện hoàn chỉnh."""
+    # Bỏ qua tiêu đề chương/bài viết hoa hoặc dòng mục lục
+    if stmt.isupper() or re.match(r"^(?:bài|chương|phần)\s+\d+", stmt, flags=re.IGNORECASE):
+        return None
+    m = _TIMELINE_DATE_RE.search(stmt)
+    if not m:
+        return None
+    date_str = _normalize_date_label(m.group(1))
+    # Loại bỏ mốc thời gian khỏi mô tả để tránh lộ đáp án
+    before = stmt[: m.start(1)].rstrip(" ,;:-(")
+    after = stmt[m.end(1) :].lstrip(" ,;:-)")
+    event_desc = re.sub(r"\s+", " ", f"{before} {after}".strip(" ,;:-")).strip()
+    event_desc = re.sub(r"^(?:vào|từ|đến|trong|sáng|chiều|tối|đêm|trưa|giữa|cuối|đầu)\s+", "", event_desc, flags=re.IGNORECASE).strip()
+    if len(event_desc) < 28 or len(event_desc) > 165 or not _is_complete_statement(event_desc):
+        return None
+    # Bỏ qua nếu mô tả vẫn còn chứa năm 4 chữ số khác hoặc cụm cụt "từ đến"
+    if re.search(r"(?i)\btừ\s+đến\b|\b\d{4}\b", event_desc):
+        return None
+    if re.search(r"\d{1,2}\s*[/\-\.]\s*\d{1,2}\s*[/\-\.]\s*\d{4}", date_str):
+        kind = "full_date"
+    elif re.search(r"\d{4}\s*[–\-]\s*\d{4}", date_str):
+        kind = "period"
+    elif re.search(r"(?i)^tháng\s+\d{1,2}", date_str):
+        kind = "month_year"
+    else:
+        kind = "year_only"
+    return kind, event_desc, date_str
 
 
 def _build_prose_grounded_questions(
@@ -1181,7 +2234,11 @@ def _build_prose_grounded_questions(
     needed: int,
     existing_prompts: set[str],
 ) -> List[Dict[str, Any]]:
-    """Tạo câu hỏi trắc nghiệm bám sát các mệnh đề thực tế trong tài liệu văn bản khi cần bổ sung đủ số câu."""
+    """
+    Tạo câu hỏi trắc nghiệm ĐA DẠNG (Khái niệm/Vai trò, Nhận diện chủ thể, Mốc thời gian,
+    Nhận định theo chủ đề, và Điền cụm từ nguyên vẹn cùng loại) bám sát tài liệu.
+    Tuyệt đối không lặp 1 form, không cắt cụt từ tiếng Việt và không dùng 'Không đề cập trong đoạn này'.
+    """
     if not source_refs or needed <= 0:
         return []
 
@@ -1189,58 +2246,288 @@ def _build_prose_grounded_questions(
     if len(statements) < 2:
         return []
 
-    stmt_texts = [s[0] for s in statements]
-    fallback_distractors = [
-        "Thông tin này không được đề cập hoặc trái ngược với nội dung tài liệu nguồn.",
-        "Nội dung chỉ áp dụng ngoài phạm vi tài liệu đang xét.",
-        "Nhận định suy diễn không có bằng chứng trong các trang tài liệu.",
+    concept_pairs: List[tuple[str, str, str, Dict[str, Any]]] = []
+    seen_concept_keys: set[tuple[str, str]] = set()
+    timeline_by_kind: Dict[str, List[tuple[str, str, str, Dict[str, Any]]]] = {
+        "full_date": [],
+        "month_year": [],
+        "year_only": [],
+        "period": [],
+    }
+    cloze_by_kind: Dict[str, List[tuple[str, str, str, Dict[str, Any]]]] = {
+        "quoted": [],
+        "proper_phrase": [],
+        "acronym": [],
+    }
+    section_stmts: Dict[str, List[tuple[str, Dict[str, Any]]]] = {}
+
+    for stmt, sec_title, ref in statements:
+        if sec_title and 38 <= len(stmt) <= 170 and stmt.lower() != sec_title.lower():
+            section_stmts.setdefault(sec_title, []).append((stmt, ref))
+
+        cm = _CONCEPT_DEF_PATTERN.match(stmt)
+        if cm:
+            subj = _clean_statement_text(cm.group(1)).strip(" ,;-")
+            pred = cm.group(2).strip().rstrip(".")
+            if 4 <= len(subj) <= 55 and 18 <= len(pred) <= 155 and subj.lower() not in _BROKEN_SINGLE_OPTIONS:
+                display_subj = (
+                    f"{subj} ({sec_title})"
+                    if sec_title and subj.lower() in _GENERIC_OUTLINE_KEYS and sec_title.lower() not in subj.lower()
+                    else subj
+                )
+                ck = (display_subj.lower(), pred.lower())
+                if ck not in seen_concept_keys:
+                    seen_concept_keys.add(ck)
+                    concept_pairs.append((display_subj, pred, stmt, ref))
+        else:
+            km = _OUTLINE_KV_PATTERN.match(stmt)
+            if km:
+                subj = _clean_statement_text(km.group(1)).strip(" ,;-")
+                pred = _clean_statement_text(km.group(2)).strip().rstrip(".")
+                if (
+                    4 <= len(subj) <= 50
+                    and 20 <= len(pred) <= 155
+                    and not re.match(r"^(?:ngày|tháng|năm|\d)", subj, flags=re.IGNORECASE)
+                    and subj.lower() not in _BROKEN_SINGLE_OPTIONS
+                ):
+                    display_subj = (
+                        f"{subj} ({sec_title})"
+                        if sec_title and subj.lower() in _GENERIC_OUTLINE_KEYS and sec_title.lower() not in subj.lower()
+                        else subj
+                    )
+                    ck = (display_subj.lower(), pred.lower())
+                    if ck not in seen_concept_keys:
+                        seen_concept_keys.add(ck)
+                        concept_pairs.append((display_subj, pred, stmt, ref))
+
+        tl = _extract_timeline_fact(stmt)
+        if tl:
+            t_kind, ev_desc, dt_str = tl
+            timeline_by_kind[t_kind].append((ev_desc, dt_str, stmt, ref))
+
+        clz = _extract_typed_cloze_target(stmt)
+        if clz:
+            c_kind, masked, target = clz
+            cloze_by_kind[c_kind].append((masked, target, stmt, ref))
+
+    # Xây dựng các ứng viên theo 5 nhóm dạng câu hỏi khác nhau rồi trộn xen kẽ (round-robin)
+    bucket_concept_fwd: List[Dict[str, Any]] = []
+    bucket_concept_rev: List[Dict[str, Any]] = []
+    bucket_timeline: List[Dict[str, Any]] = []
+    bucket_section_match: List[Dict[str, Any]] = []
+    bucket_cloze: List[Dict[str, Any]] = []
+
+    fwd_stems = [
+        'Theo tài liệu, "{subj}" có nội dung, vai trò hoặc đặc điểm nào sau đây?',
+        'Nội dung nào sau đây phản ánh đúng về "{subj}" theo tài liệu?',
+        'Theo nội dung bài học, "{subj}" được xác định như thế nào?',
+    ]
+    rev_stems = [
+        'Khái niệm, chủ thể hoặc nội dung nào trong tài liệu tương ứng với mô tả sau: "{pred}"?',
+        'Nhận định "{pred}" trong tài liệu dùng để nói về nội dung nào sau đây?',
     ]
 
-    generated: List[Dict[str, Any]] = []
-    total_stmts = len(statements)
-    for i in range(needed * 2):
-        if len(generated) >= needed:
-            break
-        stmt, ref = statements[(i * max(1, total_stmts // max(1, needed))) % total_stmts]
-        doc_name = ref.get("documentName") or "Tài liệu"
-        page_num = ref.get("pageNumber") or 1
+    if len(concept_pairs) >= 4:
+        preds_pool = [_capitalize_option(p) for _, p, _, _ in concept_pairs]
+        subjs_pool = [_capitalize_option(s) for s, _, _, _ in concept_pairs]
+        for idx, (subj, pred, orig_stmt, ref) in enumerate(concept_pairs):
+            doc_name = ref.get("documentName") or "Tài liệu"
+            page_num = ref.get("pageNumber") or 1
+            pred_opt = _capitalize_option(pred)
+            subj_opt = _capitalize_option(subj)
 
-        prompt = (
-            f"Theo nội dung tài liệu \"{doc_name}\" (Trang {page_num} - Đoạn #{(ref.get('chunkIndex') or 0) + 1}), "
-            f"nhận định hay thông tin nào sau đây được nêu chính xác?"
-        )
-        if prompt.lower() in existing_prompts:
-            prompt = (
-                f"Trong tài liệu \"{doc_name}\" (Trang {page_num}), "
-                f"chi tiết nào dưới đây phản ánh đúng nội dung bài học (câu #{len(generated) + 1})?"
+            # Dạng 1: Chủ thể -> Đặc điểm/Nội dung
+            d_fwd = _pick_distinct_distractors(preds_pool, pred_opt, 3, idx * 5 + 1)
+            if len(d_fwd) >= 3:
+                p_fwd = fwd_stems[idx % len(fwd_stems)].format(subj=subj)
+                bucket_concept_fwd.append(
+                    {
+                        "prompt": p_fwd,
+                        "correct": pred_opt,
+                        "distractors": d_fwd[:3],
+                        "fact_key": orig_stmt.lower(),
+                        "explanation": f"Theo {doc_name} (Trang {page_num}): {subj} — {pred}.",
+                        "ref": ref,
+                    }
+                )
+
+            # Dạng 2: Mô tả -> Nhận diện chủ thể (chỉ lấy khi chủ thể không trùng lặp chung chung)
+            if subj.lower() not in _GENERIC_OUTLINE_KEYS:
+                d_rev = _pick_distinct_distractors(subjs_pool, subj_opt, 3, idx * 5 + 3)
+                if len(d_rev) >= 3:
+                    p_rev = rev_stems[idx % len(rev_stems)].format(pred=pred)
+                    bucket_concept_rev.append(
+                        {
+                            "prompt": p_rev,
+                            "correct": subj_opt,
+                            "distractors": d_rev[:3],
+                            "fact_key": orig_stmt.lower(),
+                            "explanation": f"Theo {doc_name} (Trang {page_num}), mô tả này nói về \"{subj}\".",
+                            "ref": ref,
+                        }
+                    )
+
+    # Dạng 3: Mốc thời gian / Giai đoạn (TUYỆT ĐỐI chỉ ghép các mốc cùng cấp độ thời gian với nhau)
+    tl_stems = [
+        'Theo tài liệu, sự kiện "{ev}" diễn ra vào mốc thời gian nào?',
+        'Mốc thời gian nào sau đây gắn liền với sự kiện "{ev}" trong tài liệu?',
+    ]
+    tl_idx = 0
+    for kind_key in ("full_date", "month_year", "year_only", "period"):
+        items = timeline_by_kind[kind_key]
+        same_kind_pool = [_capitalize_option(dt) for _, dt, _, _ in items]
+        if len(set(x.lower() for x in same_kind_pool)) < 4:
+            continue
+        for ev_desc, dt_str, full_stmt, ref in items:
+            dt_opt = _capitalize_option(dt_str)
+            d_tl = _pick_distinct_distractors(same_kind_pool, dt_opt, 3, tl_idx * 7 + 2)
+            if len(d_tl) < 3:
+                continue
+            doc_name = ref.get("documentName") or "Tài liệu"
+            page_num = ref.get("pageNumber") or 1
+            bucket_timeline.append(
+                {
+                    "prompt": tl_stems[tl_idx % len(tl_stems)].format(ev=ev_desc),
+                    "correct": dt_opt,
+                    "distractors": d_tl[:3],
+                    "fact_key": full_stmt.lower(),
+                    "explanation": f"Theo {doc_name} (Trang {page_num}): \"{full_stmt}\".",
+                    "ref": ref,
+                }
             )
-        if prompt.lower() in existing_prompts:
+            tl_idx += 1
+
+    # Dạng 4: Nhận định đúng thuộc chủ đề/mục cụ thể (lấy phương án nhiễu từ các mục KHÁC trong cùng tài liệu)
+    valid_sections = [sec for sec, lst in section_stmts.items() if lst]
+    if len(valid_sections) >= 4:
+        sec_idx = 0
+        for sec in valid_sections:
+            other_stmts = [
+                _capitalize_option(s)
+                for o_sec, o_lst in section_stmts.items()
+                if o_sec != sec
+                for s, _ in o_lst
+            ]
+            if len(other_stmts) < 3:
+                continue
+            for stmt_true, ref in section_stmts[sec][:2]:
+                stmt_opt = _capitalize_option(stmt_true)
+                d_sec = _pick_distinct_distractors(other_stmts, stmt_opt, 3, sec_idx * 5 + 4)
+                if len(d_sec) < 3:
+                    continue
+                doc_name = ref.get("documentName") or "Tài liệu"
+                page_num = ref.get("pageNumber") or 1
+                bucket_section_match.append(
+                    {
+                        "prompt": f'Nội dung nào sau đây thuộc phần "{sec}" theo tài liệu?',
+                        "correct": stmt_opt,
+                        "distractors": d_sec[:3],
+                        "fact_key": stmt_true.lower(),
+                        "explanation": f"Theo mục \"{sec}\" trong {doc_name} (Trang {page_num}): \"{stmt_true}\".",
+                        "ref": ref,
+                    }
+                )
+                sec_idx += 1
+
+    # Dạng 5: Điền cụm từ nguyên vẹn (chỉ ghép cùng loại: quoted/proper_phrase/acronym) — giới hạn tỷ lệ thấp
+    cloze_stems = [
+        'Chọn cụm từ chính xác để hoàn thiện nhận định sau theo tài liệu:\n"{masked}"',
+        'Theo nội dung tài liệu, cụm từ nào phù hợp với vị trí [...] trong câu sau?\n"{masked}"',
+    ]
+    clz_idx = 0
+    for c_kind in ("quoted", "proper_phrase", "acronym"):
+        items = cloze_by_kind[c_kind]
+        same_type_pool = [t for _, t, _, _ in items]
+        if len(set(x.lower() for x in same_type_pool)) < 4:
             continue
+        for masked, target, full_stmt, ref in items:
+            d_clz = _pick_distinct_distractors(same_type_pool, target, 3, clz_idx * 7 + 3)
+            if len(d_clz) < 3:
+                continue
+            doc_name = ref.get("documentName") or "Tài liệu"
+            page_num = ref.get("pageNumber") or 1
+            bucket_cloze.append(
+                {
+                    "prompt": cloze_stems[clz_idx % len(cloze_stems)].format(masked=masked),
+                    "correct": target,
+                    "distractors": d_clz[:3],
+                    "fact_key": full_stmt.lower(),
+                    "explanation": f"Câu gốc trong {doc_name} (Trang {page_num}): \"{full_stmt}\".",
+                    "ref": ref,
+                }
+            )
+            clz_idx += 1
 
-        other_pool = [
-            f"Không đề cập trong đoạn này: {t[:120]}"
-            for t in stmt_texts
-            if t.lower() != stmt.lower()
-        ] + fallback_distractors
-        distractors = _pick_distinct_distractors(other_pool, stmt, 3, i * 3 + 1)
-        if len(distractors) < 3:
-            continue
+    # Trộn xen kẽ (round-robin) giữa các dạng câu hỏi để bộ đề đa dạng, tự nhiên và không lặp 1 form / không trùng dữ kiện
+    has_rich_non_cloze = bool(bucket_concept_fwd or bucket_concept_rev or bucket_timeline or bucket_section_match)
+    max_cloze_allowed = max(1, (needed + 2) // 3) if has_rich_non_cloze else needed
 
-        ans_idx = (len(existing_prompts) + len(generated) + 1) % 4
-        options = list(distractors[:3])
-        options.insert(ans_idx, stmt)
+    ordered_buckets = [
+        ("concept_fwd", bucket_concept_fwd),
+        ("timeline", bucket_timeline),
+        ("concept_rev", bucket_concept_rev),
+        ("section_match", bucket_section_match),
+        ("cloze", bucket_cloze),
+    ]
+    cursors = {name: 0 for name, _ in ordered_buckets}
+    cloze_used = 0
+    used_facts: set[str] = set()
+    used_answers: set[str] = set()
+    generated: List[Dict[str, Any]] = []
 
-        existing_prompts.add(prompt.lower())
-        generated.append(
-            {
-                "id": f"ai-q-doc-{len(generated) + 1}",
-                "prompt": prompt,
-                "options": options,
-                "answerIndex": ans_idx,
-                "explanation": f"Theo nội dung gốc tại {doc_name} (Trang {page_num}): \"{stmt}\".",
-                "citation": _make_citation_from_ref(ref),
-            }
-        )
+    base_ans_offset = len(existing_prompts) % 4
+
+    def _run_round_robin(allow_reused_facts: bool) -> None:
+        nonlocal cloze_used
+        while len(generated) < needed:
+            progressed = False
+            for name, bucket in ordered_buckets:
+                if len(generated) >= needed:
+                    break
+                if name == "cloze" and cloze_used >= max_cloze_allowed:
+                    continue
+                while cursors[name] < len(bucket):
+                    cand = bucket[cursors[name]]
+                    cursors[name] += 1
+                    p_key = cand["prompt"].lower()
+                    ans_key = cand["correct"].lower()
+                    f_key = cand.get("fact_key", "")
+                    if p_key in existing_prompts:
+                        continue
+                    if not allow_reused_facts and f_key and f_key in used_facts:
+                        continue
+                    if not allow_reused_facts and ans_key in used_answers and len(bucket) > needed:
+                        continue
+                    ans_idx = (base_ans_offset + len(generated) * 3 + 1) % 4
+                    options = list(cand["distractors"][:3])
+                    options.insert(ans_idx, cand["correct"])
+                    existing_prompts.add(p_key)
+                    used_answers.add(ans_key)
+                    if f_key:
+                        used_facts.add(f_key)
+                    if name == "cloze":
+                        cloze_used += 1
+                    generated.append(
+                        {
+                            "id": f"ai-q-{name}-{len(generated) + 1}",
+                            "prompt": cand["prompt"],
+                            "options": options,
+                            "answerIndex": ans_idx,
+                            "explanation": cand["explanation"],
+                            "citation": _make_citation_from_ref(cand["ref"]),
+                        }
+                    )
+                    progressed = True
+                    break
+            if not progressed:
+                break
+
+    _run_round_robin(allow_reused_facts=False)
+    if len(generated) < needed:
+        # Nếu vẫn thiếu câu sau khi đã lấy hết các dữ kiện riêng biệt, nới lỏng để đủ số câu yêu cầu
+        max_cloze_allowed = needed
+        cursors = {name: 0 for name, _ in ordered_buckets}
+        _run_round_robin(allow_reused_facts=True)
 
     return generated
 
@@ -1280,8 +2567,62 @@ def _resolve_question_citation(
     return _make_citation_from_ref(chosen)
 
 
-def _format_quiz_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int) -> str:
-    """Định dạng lát cắt nguồn gọn cho từng lô Quiz để giảm thời gian prompt-eval trên model 3B."""
+_QUIZ_DIFFICULTY_GUIDE = {
+    "easy": (
+        "Mức Nhận biết (Dễ): Hỏi trực tiếp định nghĩa, ý nghĩa thuật ngữ/từ vựng hoặc thông tin cốt lõi nêu rõ trong bài; "
+        "câu hỏi ngắn gọn, rõ ràng."
+    ),
+    "medium": (
+        "Mức Thông hiểu (Vừa): Kiểm tra sự hiểu đúng bản chất, phân biệt các thuật ngữ/khái niệm gần nhau trong cùng chủ đề, "
+        "hoặc chọn thuật ngữ đúng cho ngữ cảnh mô tả."
+    ),
+    "hard": (
+        "Mức Vận dụng & Phân tích (Khó): Đặt câu hỏi tình huống thực tế, so sánh điểm khác biệt tinh tế, mối quan hệ nguyên nhân - kết quả; "
+        "4 phương án nhiễu phải rất hợp lý, cùng trường nghĩa và có độ dài tương đương."
+    ),
+}
+
+_QUIZ_STYLE_GUIDE = {
+    "auto": (
+        "Tự động chọn dạng câu hỏi tối ưu theo bản chất tài liệu (nếu là từ vựng/thuật ngữ thì kiểm tra nghĩa, thuật ngữ tương ứng và ngữ cảnh sử dụng; "
+        "nếu là lý thuyết/kỹ thuật thì kiểm tra bản chất khái niệm, nguyên lý và ứng dụng)."
+    ),
+    "vocabulary": (
+        "Tập trung kiểm tra Từ vựng & Thuật ngữ chuyên ngành: hỏi nghĩa chuẩn xác, cho nghĩa/mô tả chọn đúng từ/thuật ngữ, "
+        "và phân biệt các thuật ngữ dễ nhầm lẫn trong tài liệu."
+    ),
+    "concept": (
+        "Tập trung kiểm tra Khái niệm, Định nghĩa & Lý thuyết trọng tâm: hỏi bản chất, vai trò, cấu trúc, quy tắc hoặc số liệu cốt lõi."
+    ),
+    "application": (
+        "Tập trung vào Tình huống & Vận dụng thực tế: đưa ra ví dụ, ngữ cảnh hoặc bài toán cụ thể để người học vận dụng kiến thức/thuật ngữ trong tài liệu chọn đáp án đúng."
+    ),
+    "mixed": (
+        "Kết hợp cân đối nhiều dạng câu hỏi: nhận biết thuật ngữ/khái niệm, thông hiểu bản chất và vận dụng vào ngữ cảnh thực tế."
+    ),
+}
+
+
+_QUIZ_BATCH_ANGLES = [
+    (
+        "Ưu tiên câu hỏi trực tiếp về BẢN CHẤT, NỘI DUNG CỐT LÕI hoặc MỤC TIÊU/NHIỆM VỤ chính trong đoạn trích "
+        "(VD: 'Nội dung cốt lõi của ... là gì?', 'Mục tiêu chủ yếu của ... là gì?'). "
+        "KHÔNG dùng mẫu 'Điền cụm từ vào chỗ trống [...]'."
+    ),
+    (
+        "Ưu tiên câu hỏi về NGUYÊN NHÂN, KẾT QUẢ, Ý NGHĨA hoặc SO SÁNH/PHÂN BIỆT giữa hai sự kiện/khái niệm "
+        "(VD: 'Nguyên nhân dẫn đến ... là gì?', 'Điểm khác biệt cơ bản giữa ... và ... là gì?', 'Ý nghĩa quan trọng nhất của ... là gì?'). "
+        "KHÔNG dùng mẫu 'Điền cụm từ vào chỗ trống [...]'."
+    ),
+    (
+        "Ưu tiên câu hỏi NHẬN DIỆN SỰ KIỆN/TỔ CHỨC/KHÁI NIỆM qua đặc điểm, HỎI MỐC THỜI GIAN/SỐ LIỆU quan trọng, "
+        "hoặc câu hỏi PHỦ ĐỊNH TINH TẾ ('Nội dung nào sau đây KHÔNG đúng về ...?') / TÌNH HUỐNG VẬN DỤNG."
+    ),
+]
+
+
+def _format_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int) -> str:
+    """Định dạng một nhóm đoạn nguồn gọn giữ nguyên số thứ tự [Nguồn k] để ánh xạ Citation chính xác."""
     parts: List[str] = []
     used = 0
     for ref in refs_slice:
@@ -1302,6 +2643,144 @@ def _format_quiz_source_slice(refs_slice: List[Dict[str, Any]], char_limit: int)
     return "\n\n".join(parts)
 
 
+_format_quiz_source_slice = _format_source_slice
+
+
+def _build_math_formula_grounded_questions(
+    source_refs: List[Dict[str, Any]],
+    needed: int,
+    existing_prompts: set[str],
+    semantic_focus: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Sinh câu hỏi trắc nghiệm chuẩn xác 100% từ các công thức / hằng đẳng thức thật trong PDF Toán
+    khi LLM trả thiếu câu trên tài liệu thuần công thức.
+    """
+    if needed <= 0 or not source_refs:
+        return []
+
+    # Trích xuất các đẳng thức dạng `LHS = RHS` sạch từ tài liệu (chỉ quét thêm 4 chunk đầu của từng tài liệu khi KHÔNG có focus_prompt giới hạn chương/trang)
+    formula_pairs: List[tuple[str, str, str, Dict[str, Any]]] = []
+    seen_lhs: set[str] = set()
+    eq_line_re = re.compile(
+        r"^(?:\d{1,2}\s*[.)]\s*)?(?:([^:=\n\(\)]{4,52})\s*:\s*)?"
+        r"([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴]{3,42})\s*=\s*([A-Za-z0-9\(\)\s\+\-\*\/\^²³⁴π√]{4,68})$"
+    )
+    scan_refs: List[Dict[str, Any]] = []
+    if not semantic_focus:
+        unique_docs: List[tuple[str, str]] = []
+        seen_doc_ids: set[str] = set()
+        for r in source_refs:
+            did = r.get("documentId")
+            if did and str(did) not in seen_doc_ids:
+                seen_doc_ids.add(str(did))
+                unique_docs.append((str(did), str(r.get("documentName") or "Tài liệu")))
+        if unique_docs:
+            try:
+                conn_f = get_db_connection()
+                try:
+                    for did, doc_name_f in unique_docs[:3]:
+                        f_rows = conn_f.execute(
+                            "SELECT content, document_id, page_number, chunk_index FROM document_chunks WHERE document_id = ? AND chunk_index <= 4 ORDER BY chunk_index ASC",
+                            (did,),
+                        ).fetchall()
+                        for fr in f_rows:
+                            txt_f = str(fr["content"] or "")
+                            if txt_f.lstrip().startswith("[CÂY MỤC LỤC"):
+                                continue
+                            scan_refs.append({
+                                "documentId": fr["document_id"],
+                                "documentName": doc_name_f,
+                                "pageNumber": int(fr["page_number"] or 1),
+                                "chunkIndex": fr["chunk_index"],
+                                "snippet": txt_f[:280].strip(),
+                                "_raw_text": txt_f,
+                            })
+                finally:
+                    conn_f.close()
+            except Exception:
+                pass
+    scan_refs.extend(source_refs)
+
+    for ref in scan_refs:
+        raw_text = str(ref.get("_raw_text") or ref.get("snippet") or "")
+        for raw_ln in raw_text.splitlines():
+            ln = re.sub(r"\s+", " ", raw_ln.strip()).strip(" .;,")
+            if not ln or len(ln) > 120 or "=" not in ln:
+                continue
+            m = eq_line_re.match(ln)
+            if not m:
+                continue
+            title_part = (m.group(1) or "").strip()
+            if re.match(r"^(?:áp\s*dụng|ta\s+có|suy\s+ra|biến\s+đổi|do\s+đó|vậy|nên)\b", title_part, re.IGNORECASE | re.UNICODE):
+                title_part = ""
+            lhs = m.group(2).strip()
+            rhs = m.group(3).strip()
+            if not any(ch in lhs for ch in "+-^²³⁴()") or not any(ch in rhs for ch in "+-^²³⁴()"):
+                continue
+            if lhs.lower() == rhs.lower() or lhs.lower() in rhs.lower():
+                continue
+            lhs_key = re.sub(r"\s+", "", lhs).lower()
+            if lhs_key in seen_lhs:
+                continue
+            seen_lhs.add(lhs_key)
+            formula_pairs.append((title_part, lhs, rhs, ref))
+
+    if not formula_pairs:
+        return []
+
+    all_rhs = [rhs for _, _, rhs, _ in formula_pairs]
+
+    def _make_sign_distractors(rhs_val: str) -> List[str]:
+        variants: List[str] = []
+        if " + " in rhs_val:
+            variants.append(rhs_val.replace(" + ", " - ", 1))
+        if " - " in rhs_val:
+            variants.append(rhs_val.replace(" - ", " + ", 1))
+        if "2AB" in rhs_val or "2ab" in rhs_val or "2xy" in rhs_val:
+            variants.append(re.sub(r"\b2([a-zA-Z]{2})\b", r"\1", rhs_val, count=1))
+            variants.append(re.sub(r"\b2([a-zA-Z]{2})\b", r"3\1", rhs_val, count=1))
+        if "3A" in rhs_val or "3a" in rhs_val:
+            variants.append(re.sub(r"\b3([a-zA-Z])", r"2\1", rhs_val, count=1))
+        return [v for v in variants if v != rhs_val]
+
+    built: List[Dict[str, Any]] = []
+    for idx, (title_part, lhs, rhs, ref) in enumerate(formula_pairs):
+        if len(built) >= needed:
+            break
+        if title_part and len(title_part) >= 6:
+            prompt = f"Theo tài liệu, công thức đúng của {title_part} ({lhs}) là phương án nào?"
+        else:
+            prompt = f"Theo tài liệu, biểu thức {lhs} được khai triển / viết lại chính xác thành phương án nào?"
+        if prompt.lower() in existing_prompts:
+            continue
+
+        distractors: List[str] = []
+        for cand in _make_sign_distractors(rhs) + [r for r in all_rhs if r != rhs]:
+            c_clean = cand.strip()
+            if c_clean and c_clean.lower() != rhs.lower() and c_clean.lower() not in {d.lower() for d in distractors}:
+                distractors.append(c_clean)
+            if len(distractors) >= 3:
+                break
+        if len(distractors) < 3:
+            continue
+
+        opts = [rhs, *distractors[:3]]
+        shift = (idx * 3 + 1) % len(opts)
+        opts = opts[shift:] + opts[:shift]
+        ans_idx = opts.index(rhs)
+        existing_prompts.add(prompt.lower())
+        built.append({
+            "id": f"math-q-{idx + 1}",
+            "prompt": prompt,
+            "options": opts,
+            "answerIndex": ans_idx,
+            "explanation": f"Theo tài liệu ({ref.get('documentName', 'Tài liệu')}, trang {ref.get('pageNumber', 1)}), đẳng thức chuẩn là: {lhs} = {rhs}.",
+            "citation": _make_citation_from_ref(ref),
+        })
+    return built
+
+
 async def _iter_ai_quiz_events(
     workspace_id: str,
     document_id: Optional[str] = None,
@@ -1310,6 +2789,7 @@ async def _iter_ai_quiz_events(
     question_count: int = 5,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    quiz_style: str = "auto",
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """
@@ -1372,33 +2852,39 @@ async def _iter_ai_quiz_events(
 
     clean_focus = (focus_prompt or "").strip()
     semantic_focus = clean_focus if clean_focus and not _is_generic_focus_prompt(clean_focus) else None
+    eff_style = quiz_style if quiz_style in _QUIZ_STYLE_GUIDE else "auto"
     primary_doc_name = source_refs[0]["documentName"] if source_refs else "Tài liệu học tập"
-    title_topic = clean_focus[:48] if clean_focus else primary_doc_name[:48]
+    title_topic = (semantic_focus or clean_focus or primary_doc_name).strip()
+    if len(title_topic) > 48:
+        title_topic = title_topic[:45].rstrip() + "..."
     quiz_title = f"Quiz · {title_topic}"
 
     yield {
         "type": "meta",
         "title": quiz_title,
         "difficulty": difficulty,
+        "quiz_style": eff_style,
         "total": count,
         "is_mock": False,
     }
 
     vocab_entries = _extract_vocab_entries(source_refs)
+    is_vocab_mode = len(vocab_entries) >= 8 and eff_style != "concept"
     total_raw_chars = sum(len(str(r.get("_raw_text") or "")) for r in source_refs)
 
     # Chia thành các micro-batch nhỏ (2-3 câu/lô) với ngữ cảnh cô đọng để model 3B sinh nhanh (< 15s/lô) và stream sớm
     batch_contexts: List[tuple[int, str]] = []
-    if len(vocab_entries) >= 8:
+    if is_vocab_mode:
+        prioritized_vocab = _prioritize_vocab_by_focus(vocab_entries, semantic_focus)
         sampled_vocab_lines: List[str] = []
-        step = max(1, len(vocab_entries) // 12)
-        for idx in range(0, len(vocab_entries), step):
-            ve = vocab_entries[idx]
+        step = max(1, len(prioritized_vocab) // 16)
+        for idx in range(0, len(prioritized_vocab), step):
+            ve = prioritized_vocab[idx]
             ref_idx = ve["ref"].get("ref_index", 1)
             sampled_vocab_lines.append(
                 f"[Nguồn {ref_idx}] {ve['term']} ({ve['reading']}): {ve['meaning']}"
             )
-            if len(sampled_vocab_lines) >= 12:
+            if len(sampled_vocab_lines) >= 16:
                 break
         batch_contexts.append((min(count, 3), "\n".join(sampled_vocab_lines)))
     else:
@@ -1458,7 +2944,7 @@ async def _iter_ai_quiz_events(
         )
         user_prompt = f"NGUỒN:\n{slice_context}\n"
         if semantic_focus:
-            user_prompt += f"TRỌNG TÂM: {semantic_focus}\n"
+            user_prompt += f"YÊU CẦU RIÊNG CỦA NGƯỜI HỌC (TRỌNG TÂM): {semantic_focus}\n"
         if valid_questions:
             prev_brief = "; ".join(q["prompt"][:60] for q in valid_questions[-4:])
             user_prompt += f"TRÁNH TRÙNG: {prev_brief}\n"
@@ -1526,6 +3012,17 @@ async def _iter_ai_quiz_events(
             topup_batch.extend(vocab_topup)
 
         needed = count - len(valid_questions)
+        if needed > 0:
+            math_topup = _build_math_formula_grounded_questions(
+                source_refs,
+                needed=needed,
+                existing_prompts=existing_prompts,
+                semantic_focus=semantic_focus,
+            )
+            valid_questions.extend(math_topup)
+            topup_batch.extend(math_topup)
+
+        needed = count - len(valid_questions)
         if needed > 0 and (total_raw_chars >= 160 or not valid_questions):
             prose_topup = _build_prose_grounded_questions(
                 source_refs,
@@ -1549,6 +3046,7 @@ async def _iter_ai_quiz_events(
             "type": "error",
             "title": "Quiz trắc nghiệm",
             "difficulty": difficulty,
+            "quiz_style": eff_style,
             "questions": [],
             "error": f"Không thể sinh câu hỏi: {str(llm_error)}",
             "is_mock": True,
@@ -1564,6 +3062,7 @@ async def _iter_ai_quiz_events(
         "title": quiz_title,
         "questions": final_questions,
         "difficulty": difficulty,
+        "quiz_style": eff_style,
         "is_mock": False,
     }
 
@@ -1576,6 +3075,7 @@ async def stream_ai_quiz(
     question_count: int = 5,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    quiz_style: str = "auto",
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[str]:
     """Stream tiến độ và từng lô câu hỏi Quiz theo thời gian thực qua SSE."""
@@ -1587,6 +3087,7 @@ async def stream_ai_quiz(
         question_count=question_count,
         focus_prompt=focus_prompt,
         model=model,
+        quiz_style=quiz_style,
         is_disconnected=is_disconnected,
     ):
         if is_disconnected and await is_disconnected():
@@ -1602,15 +3103,19 @@ async def generate_ai_quiz(
     question_count: int = 5,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    quiz_style: str = "auto",
 ) -> Dict[str, Any]:
     """
     Sinh danh sách câu hỏi trắc nghiệm kiểm tra kiến thức dựa trên nội dung tài liệu kèm citation.
-    Đảm bảo trả về đúng số lượng câu hỏi (question_count) và bám sát 100% phạm vi tài liệu đã chọn.
+    Chia thành các lô ngắn (3-4 câu/lô) trên nhiều lát cắt tài liệu với góc hỏi đa dạng để model local
+    sinh câu hỏi tự nhiên, giàu tính sư phạm và tránh quá hạn (timeout) rơi toàn bộ về fallback.
     """
+    eff_style = quiz_style if quiz_style in _QUIZ_STYLE_GUIDE else "auto"
     final_result: Dict[str, Any] = {
         "title": "Quiz trắc nghiệm",
         "questions": [],
         "difficulty": difficulty,
+        "quiz_style": eff_style,
         "is_mock": False,
     }
     async for evt in _iter_ai_quiz_events(
@@ -1621,6 +3126,7 @@ async def generate_ai_quiz(
         question_count=question_count,
         focus_prompt=focus_prompt,
         model=model,
+        quiz_style=eff_style,
     ):
         if evt.get("type") in ("done", "error"):
             final_result = {k: v for k, v in evt.items() if k != "type"}

@@ -50,7 +50,12 @@ def _load_document_full_text(conn: Any, doc_id: str) -> Tuple[Optional[Dict[str,
         "SELECT content FROM document_chunks WHERE document_id = ? ORDER BY chunk_index ASC",
         (doc_id,),
     ).fetchall()
-    return dict(doc_row), "\n".join(str(r["content"]) for r in chunks)
+    real_chunks = [
+        str(r["content"])
+        for r in chunks
+        if not str(r["content"] or "").lstrip().startswith("[CÂY MỤC LỤC")
+    ]
+    return dict(doc_row), "\n".join(real_chunks if real_chunks else [str(r["content"]) for r in chunks])
 
 
 def resolve_version_pair(
@@ -83,7 +88,14 @@ def resolve_version_pair(
                 (workspace_id, *document_ids[:2]),
             ).fetchall()
             if len(rows) >= 2:
-                return dict(rows[0]), dict(rows[1])
+                d0, d1 = dict(rows[0]), dict(rows[1])
+                # Nếu 2 file cùng version_number nhưng tên file chứa năm (vd 2008.pdf vs 2010.pdf), ưu tiên sắp theo năm tăng dần
+                if d0.get("version_number") == d1.get("version_number"):
+                    y0 = re.search(r"\b(19\d{2}|20\d{2})\b", str(d0.get("file_name") or ""))
+                    y1 = re.search(r"\b(19\d{2}|20\d{2})\b", str(d1.get("file_name") or ""))
+                    if y0 and y1 and int(y0.group(1)) > int(y1.group(1)):
+                        d0, d1 = d1, d0
+                return d0, d1
 
         target_id = new_document_id or old_document_id or (document_ids[0] if document_ids else None)
         if target_id:
@@ -194,6 +206,29 @@ def compute_document_diff(
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
+        # Với 2 tài liệu OCR dài có sai khác ký tự ở nhiều dòng -> chia thành tối đa 6 cặp đoạn trải đều toàn văn thay vì gộp 1 khối duy nhất
+        if tag == "replace" and (i2 - i1) >= 6 and (j2 - j1) >= 6:
+            old_slice = old_units[i1:i2]
+            new_slice = new_units[j1:j2]
+            buckets = min(6, len(old_slice), len(new_slice))
+            for b in range(buckets):
+                os_i = (b * len(old_slice)) // buckets
+                oe_i = max(os_i + 1, ((b + 1) * len(old_slice)) // buckets)
+                ns_i = (b * len(new_slice)) // buckets
+                ne_i = max(ns_i + 1, ((b + 1) * len(new_slice)) // buckets)
+                b_txt = " ".join(old_slice[os_i:oe_i]).strip()
+                a_txt = " ".join(new_slice[ns_i:ne_i]).strip()
+                if b_txt and a_txt and b_txt != a_txt:
+                    changes.append({
+                        "kind": "modified",
+                        "before": b_txt[:600],
+                        "after": a_txt[:600],
+                    })
+                    if len(changes) >= 18:
+                        break
+            if len(changes) >= 18:
+                break
+            continue
         before_txt = " ".join(old_units[i1:i2]).strip()
         after_txt = " ".join(new_units[j1:j2]).strip()
         if before_txt == after_txt:
@@ -207,7 +242,15 @@ def compute_document_diff(
         if len(changes) >= 18:
             break
 
-    similarity_pct = round(matcher.ratio() * 100, 1)
+    unit_ratio = matcher.ratio()
+    if unit_ratio < 0.05 and old_text and new_text:
+        # Tính tương đồng ở mức từ (token) cho tài liệu OCR để tránh báo 0% giả tạo
+        old_toks = re.findall(r"\w+", old_text[:8000].lower())
+        new_toks = re.findall(r"\w+", new_text[:8000].lower())
+        token_ratio = difflib.SequenceMatcher(None, old_toks, new_toks, autojunk=False).ratio()
+        similarity_pct = round(token_ratio * 100, 1)
+    else:
+        similarity_pct = round(unit_ratio * 100, 1)
     return {
         "ok": True,
         "old_document": old_meta,
@@ -270,10 +313,13 @@ async def summarize_diff_with_llm(diff_result: Dict[str, Any], model: str = DEFA
 
     sys_prompt = (
         "Bạn là chuyên gia đối chiếu văn bản & pháp lý. Hãy đọc các điểm khác biệt giữa bản cũ và bản mới dưới đây "
-        "rồi tóm tắt ngắn gọn, chính xác bằng tiếng Việt: Điểm nào giữ nguyên, Điều/Mục nào sửa đổi hoặc bổ sung mới "
-        "(kèm bảng đối chiếu 'Nội dung cũ -> Nội dung mới'). Tuyệt đối không bịa thêm thay đổi không có trong dữ liệu."
+        "rồi tóm tắt ngắn gọn, chính xác bằng tiếng Việt có dấu chuẩn mực: Điểm nào giữ nguyên, Điều/Mục nào sửa đổi hoặc bổ sung mới "
+        "(kèm bảng đối chiếu 'Nội dung cũ -> Nội dung mới'). "
+        "LƯU Ý QUAN TRỌNG CHO VĂN BẢN SCAN/OCR: Tự chuẩn hóa các lỗi nhận diện ký tự OCR (vd 'BO TAI CITiNH' -> 'Bộ Tài chính', "
+        "'S6: A0 4' -> 'Số 104', 'Doclap-Tudn-anhphtic' -> 'Độc lập - Tự do - Hạnh phúc') sang tiếng Việt sạch, KHÔNG chép nguyên văn chuỗi OCR rác "
+        "và bỏ qua các khác biệt chỉ do lỗi chính tả OCR. Tuyệt đối không bịa thêm thay đổi không có trong dữ liệu."
     )
-    user_prompt = f"{deterministic_md}\n\nHãy tóm tắt các thay đổi quan trọng nhất theo bảng đối chiếu và gạch đầu dòng dễ hiểu:"
+    user_prompt = f"{deterministic_md}\n\nHãy tóm tắt các thay đổi thực chất quan trọng nhất bằng tiếng Việt sạch theo bảng đối chiếu và gạch đầu dòng dễ hiểu:"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(OLLAMA_TIMEOUT, connect=10.0)) as client:
             resp = await client.post(
@@ -286,7 +332,7 @@ async def summarize_diff_with_llm(diff_result: Dict[str, Any], model: str = DEFA
                     ],
                     "stream": False,
                     "keep_alive": get_recommended_keep_alive(),
-                    "options": {"num_ctx": 3072, "num_predict": 1200, "temperature": 0.25},
+                    "options": {"num_ctx": 4096, "num_predict": 1400, "temperature": 0.2},
                 },
             )
             if resp.status_code == 200:
