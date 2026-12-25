@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, get_current_user_optional
 from app.config import (
     DEFAULT_LLM_MODEL,
     EMBEDDING_MODEL,
@@ -28,7 +28,14 @@ from app.services.hardware_profile_service import (
     set_selected_profile_mode,
     trim_process_memory,
 )
-from app.services.llm_service import check_ollama_status, is_vision_model_tag, unload_ollama_models
+from app.services.llm_service import (
+    check_ollama_status,
+    get_cloud_byok_config,
+    is_vision_model_tag,
+    mask_api_key,
+    save_cloud_byok_config,
+    unload_ollama_models,
+)
 from app.services.reranker_service import unload_reranker_model
 from app.services.retrieval_service import invalidate_workspace_vector_cache
 from app.services.web_search_service import search_web
@@ -118,6 +125,14 @@ class MessageCreateRequest(BaseModel):
     mode_used: Optional[str] = None
 
 
+class CloudConfigUpdateRequest(BaseModel):
+    provider: Literal["gemini", "openai"] = "gemini"
+    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
+    api_key: Optional[str] = Field(default=None, max_length=300)
+    base_url: Optional[str] = Field(default=None, max_length=300)
+    enabled: bool = False
+
+
 def _assert_workspace_ownership(conn, workspace_id: str, user_id: str) -> None:
     owned = conn.execute(
         "SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?",
@@ -152,8 +167,15 @@ class HardwareProfileUpdateRequest(BaseModel):
 
 
 @router.get("/status")
-async def get_system_status():
+async def get_system_status(
+    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+):
     ollama_info = await check_ollama_status()
+    cloud_cfg = (
+        get_cloud_byok_config(user_id=user["id"])
+        if user and user.get("id")
+        else {"enabled": False, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": ""}
+    )
     hardware_profile = get_hardware_profile_summary()
     available_models = ollama_info.get("available_models") or []
     return {
@@ -162,6 +184,11 @@ async def get_system_status():
         "ollama": {
             **ollama_info,
             "vision_available": any(is_vision_model_tag(str(m)) for m in available_models),
+        },
+        "cloud_byok": {
+            "enabled": bool(cloud_cfg.get("enabled") and cloud_cfg.get("api_key")),
+            "provider": cloud_cfg.get("provider", "gemini"),
+            "model": cloud_cfg.get("model", "gemini-2.5-flash"),
         },
         "dense_retrieval": {
             "enabled": ENABLE_DENSE_RETRIEVAL,
@@ -173,6 +200,40 @@ async def get_system_status():
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
     }
+
+
+@router.get("/system/cloud-config")
+async def get_cloud_byok_config_endpoint(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lấy cấu hình BYOK Cloud API theo user hiện tại (ẩn khóa API khi trả về client)."""
+    cfg = get_cloud_byok_config(user_id=user["id"])
+    raw_key = str(cfg.get("api_key") or "")
+    return {
+        "provider": cfg.get("provider", "gemini"),
+        "model": cfg.get("model", "gemini-2.5-flash"),
+        "base_url": cfg.get("base_url", ""),
+        "enabled": bool(cfg.get("enabled") and raw_key),
+        "has_api_key": bool(raw_key),
+        "masked_api_key": mask_api_key(raw_key),
+    }
+
+
+@router.put("/system/cloud-config")
+async def update_cloud_byok_config_endpoint(
+    req: CloudConfigUpdateRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Cập nhật cấu hình BYOK Cloud API cô lập theo user (mặc định Local-First nếu tắt hoặc chưa nhập key)."""
+    try:
+        return save_cloud_byok_config(
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            enabled=req.enabled,
+            user_id=user["id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/system/hardware-profile")
@@ -212,8 +273,6 @@ async def free_system_memory(
             f"Đã giải phóng bộ nhớ AI (RAM trống: {before_avail:.2f} GB → {after_avail:.2f} GB)."
         ),
     }
-
-
 # =============================================================================
 # 1. CHAT STREAMING & SYNCHRONOUS QUERY
 # =============================================================================
@@ -248,76 +307,6 @@ def _load_recent_history_from_db(conn, session_id: str, limit: int = 8) -> List[
                 pass
         turns.append(turn_obj)
     return turns
-
-
-class CloudConfigUpdateRequest(BaseModel):
-    provider: Literal["gemini", "openai"] = "gemini"
-    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
-    api_key: Optional[str] = Field(default=None, max_length=300)
-    enabled: bool = True
-
-
-def _get_cloud_config_raw() -> Dict[str, Any]:
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT value FROM app_settings WHERE key = 'cloud_byok_config'").fetchone()
-        if row and row["value"]:
-            return json.loads(row["value"])
-    except Exception:
-        pass
-    finally:
-        conn.close()
-    return {"provider": "gemini", "model": "gemini-2.5-flash", "api_key": "", "enabled": False}
-
-
-@router.get("/system/cloud-config")
-async def get_cloud_byok_config(user: Dict[str, Any] = Depends(get_current_user)):
-    cfg = _get_cloud_config_raw()
-    raw_key = str(cfg.get("api_key") or "")
-    masked = f"{raw_key[:4]}...{raw_key[-4:]}" if len(raw_key) >= 10 else ("***" if raw_key else "")
-    return {
-        "provider": cfg.get("provider", "gemini"),
-        "model": cfg.get("model", "gemini-2.5-flash"),
-        "enabled": bool(cfg.get("enabled") and raw_key),
-        "has_api_key": bool(raw_key),
-        "masked_api_key": masked,
-    }
-
-
-@router.put("/system/cloud-config")
-async def update_cloud_byok_config(
-    req: CloudConfigUpdateRequest,
-    user: Dict[str, Any] = Depends(get_current_user),
-):
-    current = _get_cloud_config_raw()
-    final_key = current.get("api_key", "") if req.api_key is None else req.api_key.strip()
-    new_cfg = {
-        "provider": req.provider,
-        "model": req.model.strip(),
-        "api_key": final_key,
-        "enabled": bool(req.enabled and final_key),
-    }
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            """
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES ('cloud_byok_config', ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-            """,
-            (json.dumps(new_cfg, ensure_ascii=False),),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-    masked = f"{final_key[:4]}...{final_key[-4:]}" if len(final_key) >= 10 else ("***" if final_key else "")
-    return {
-        "provider": new_cfg["provider"],
-        "model": new_cfg["model"],
-        "enabled": new_cfg["enabled"],
-        "has_api_key": bool(final_key),
-        "masked_api_key": masked,
-    }
 
 
 @router.post("/chat/stream")
@@ -384,6 +373,7 @@ async def stream_chat_knowledge_base(
                 collector=collector,
                 is_disconnected=request.is_disconnected,
                 reasoning_mode=req.reasoning_mode or "auto",
+                user_id=user["id"],
             ):
                 if chunk.strip() == "data: [DONE]":
                     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
@@ -490,6 +480,7 @@ async def query_knowledge_base(
         document_ids=req.document_ids,
         mode=req.mode or "auto",
         reasoning_mode=req.reasoning_mode or "auto",
+        user_id=user["id"],
     )
     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
     result["latency_seconds"] = elapsed
