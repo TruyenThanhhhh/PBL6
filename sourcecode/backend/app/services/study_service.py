@@ -1316,7 +1316,9 @@ def _is_safe_sympy_algebra_expr(norm_expr: str) -> bool:
     # Chặn phép chia tầng, *** hoặc lồng ngoặc sâu
     if "//" in s or "***" in s or s.count("(") > 6 or s.count("(") != s.count(")"):
         return False
-    # Giới hạn số mũ <= 6 và chặn lũy thừa có biểu thức trong số mũ (tránh DoS kiểu (x+1)^9999)
+    # Giới hạn số mũ <= 6, chặn lũy thừa có biểu thức trong số mũ và chặn lũy thừa lồng nhau (vd 2**2**2**2)
+    if re.search(r"\*\*\s*[a-zA-Z0-9\.]+\s*\*\*", s):
+        return False
     for exp_m in re.finditer(r"\*\*\s*(\(?)\s*(\d+)?", s):
         if exp_m.group(1) == "(" or not exp_m.group(2):
             return False

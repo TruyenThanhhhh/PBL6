@@ -810,23 +810,28 @@ class StudyServiceTestCase(unittest.TestCase):
 
         async def _collect_first_stages():
             stages = []
-            with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
-                with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
-                    async def _fake_stream(*args, **kwargs):
-                        yield 'data: {"token": "ok"}\n\n'
-                        yield "data: [DONE]\n\n"
-                    with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
-                        async for line in stream_query(
-                            workspace_id=self.workspace_id,
-                            query="Tính đóng gói là gì?",
-                            mode="local",
-                            reasoning_mode="fast",
-                        ):
-                            if line.startswith("data:") and "[DONE]" not in line:
-                                import json as _json
-                                payload = _json.loads(line[5:].strip())
-                                if payload.get("stage"):
-                                    stages.append(payload["stage"])
+            with patch("app.config.ENABLE_DENSE_RETRIEVAL", True):
+                with patch(
+                    "app.services.ai_router.get_active_profile_config",
+                    return_value={"enable_dense_retrieval": True},
+                ):
+                    with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
+                        with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
+                            async def _fake_stream(*args, **kwargs):
+                                yield 'data: {"token": "ok"}\n\n'
+                                yield "data: [DONE]\n\n"
+                            with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
+                                async for line in stream_query(
+                                    workspace_id=self.workspace_id,
+                                    query="Tính đóng gói là gì?",
+                                    mode="local",
+                                    reasoning_mode="fast",
+                                ):
+                                    if line.startswith("data:") and "[DONE]" not in line:
+                                        import json as _json
+                                        payload = _json.loads(line[5:].strip())
+                                        if payload.get("stage"):
+                                            stages.append(payload["stage"])
             return stages
 
         stages = asyncio.run(_collect_first_stages())
@@ -834,23 +839,28 @@ class StudyServiceTestCase(unittest.TestCase):
 
         async def _collect_section_stages():
             stages_sec = []
-            with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
-                with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
-                    async def _fake_stream(*args, **kwargs):
-                        yield 'data: {"token": "ok"}\n\n'
-                        yield "data: [DONE]\n\n"
-                    with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
-                        async for line in stream_query(
-                            workspace_id=self.workspace_id,
-                            query="Tóm tắt bài 1 trong tài liệu",
-                            mode="local",
-                            reasoning_mode="fast",
-                        ):
-                            if line.startswith("data:") and "[DONE]" not in line:
-                                import json as _json
-                                payload = _json.loads(line[5:].strip())
-                                if payload.get("stage"):
-                                    stages_sec.append(payload["stage"])
+            with patch("app.config.ENABLE_DENSE_RETRIEVAL", True):
+                with patch(
+                    "app.services.ai_router.get_active_profile_config",
+                    return_value={"enable_dense_retrieval": True},
+                ):
+                    with patch("app.services.embedding_service.is_embedding_model_loaded", return_value=False):
+                        with patch("app.services.ai_router._retrieve_local_sources", new_callable=AsyncMock, return_value=[]):
+                            async def _fake_stream(*args, **kwargs):
+                                yield 'data: {"token": "ok"}\n\n'
+                                yield "data: [DONE]\n\n"
+                            with patch("app.services.ai_router.stream_rag_answer", side_effect=_fake_stream):
+                                async for line in stream_query(
+                                    workspace_id=self.workspace_id,
+                                    query="Tóm tắt bài 1 trong tài liệu",
+                                    mode="local",
+                                    reasoning_mode="fast",
+                                ):
+                                    if line.startswith("data:") and "[DONE]" not in line:
+                                        import json as _json
+                                        payload = _json.loads(line[5:].strip())
+                                        if payload.get("stage"):
+                                            stages_sec.append(payload["stage"])
             return stages_sec
 
         sec_stages = asyncio.run(_collect_section_stages())
