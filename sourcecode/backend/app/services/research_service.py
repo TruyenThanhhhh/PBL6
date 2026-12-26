@@ -1,4 +1,5 @@
 """Dịch vụ Nghiên cứu Sâu đa tài liệu (Multi-Doc Evidence Synthesis + Streaming + SQLite Persistence)."""
+import asyncio
 import json
 import logging
 import uuid
@@ -460,6 +461,19 @@ def _finalize_project_record(
         conn.close()
 
 
+def _cancel_running_project(project_id: str, workspace_id: str) -> None:
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """UPDATE research_projects SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND workspace_id = ? AND status = 'running'""",
+            (project_id, workspace_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 async def stream_research_synthesis(
     workspace_id: str,
     question: str,
@@ -497,7 +511,7 @@ async def stream_research_synthesis(
         int(budget["max_docs"]),
     )
     resolved_doc_ids = [d["id"] for d in target_docs]
-    initial_project = await run_in_threadpool(
+    start_task = asyncio.create_task(run_in_threadpool(
         _upsert_project_start,
         proj_id,
         workspace_id,
@@ -507,165 +521,182 @@ async def stream_research_synthesis(
         resolved_doc_ids,
         use_web,
         norm_mode,
-    )
-    yield f"data: {json.dumps({'type': 'meta', 'project': initial_project}, ensure_ascii=False)}\n\n"
-    yield f"data: {json.dumps({'type': 'step', 'step': 1, 'label': 'Xác định câu hỏi', 'detail': clean_q[:120]}, ensure_ascii=False)}\n\n"
-
-    # Bước 2: Thu thập nguồn
-    yield f"data: {json.dumps({'type': 'step', 'step': 2, 'label': 'Thu thập nguồn', 'detail': f'{len(target_docs)} tài liệu nội bộ'}, ensure_ascii=False)}\n\n"
-
-    if is_disconnected and await is_disconnected():
-        return
-
-    # Bước 3: Truy xuất bằng chứng
-    yield f"data: {json.dumps({'type': 'step', 'step': 3, 'label': 'Truy xuất bằng chứng', 'detail': 'Đang đối chiếu Hybrid RAG & nguồn ngoài...'}, ensure_ascii=False)}\n\n"
-    local_chunks: List[Dict[str, Any]] = []
-    if use_local and target_docs:
-        local_chunks = await run_in_threadpool(
-            _collect_local_research_evidence,
-            workspace_id,
-            clean_q,
-            target_docs,
-            int(budget["per_doc_k"]),
-            int(budget["cross_k"]),
-        )
-
-    web_sources: List[Dict[str, Any]] = []
-    if use_web:
+    ))
+    try:
+        initial_project = await asyncio.shield(start_task)
+    except asyncio.CancelledError:
+        # The database write may still be running in the thread.
         try:
-            web_sources = await search_web(clean_q)
+            await start_task
         except Exception:
-            logger.debug("Research web search fallback failed", exc_info=True)
-            web_sources = []
+            logger.exception("Research project start failed during cancellation")
+        else:
+            _cancel_running_project(proj_id, workspace_id)
+        raise
+    completed = False
+    try:
+        yield f"data: {json.dumps({'type': 'meta', 'project': initial_project}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'step', 'step': 1, 'label': 'Xác định câu hỏi', 'detail': clean_q[:120]}, ensure_ascii=False)}\n\n"
 
-    evidence_context, citations = _build_research_context_and_citations(
-        local_chunks,
-        web_sources,
-        target_docs,
-        int(budget["context_char_budget"]),
-    )
-    yield f"data: {json.dumps({'type': 'citations', 'citations': citations}, ensure_ascii=False)}\n\n"
+        # Bước 2: Thu thập nguồn
+        yield f"data: {json.dumps({'type': 'step', 'step': 2, 'label': 'Thu thập nguồn', 'detail': f'{len(target_docs)} tài liệu nội bộ'}, ensure_ascii=False)}\n\n"
 
-    if is_disconnected and await is_disconnected():
-        return
+        if is_disconnected and await is_disconnected():
+            return
 
-    # Bước 4: Tổng hợp đa tài liệu qua LLM
-    yield f"data: {json.dumps({'type': 'step', 'step': 4, 'label': 'Tổng hợp', 'detail': 'Đang đối chiếu luận điểm, điểm đồng thuận & mâu thuẫn...'}, ensure_ascii=False)}\n\n"
-
-    ollama_status = await check_ollama_status()
-    chosen_model = (
-        resolve_available_chat_model(model or DEFAULT_LLM_MODEL, ollama_status.get("available_models") or [])
-        if ollama_status.get("running")
-        else None
-    )
-
-    report_md = ""
-    if ollama_status.get("running") and chosen_model and evidence_context.strip():
-        doc_overview = "\n".join(
-            f"- {d['file_name']} ({str(d['file_type']).upper()}, {d.get('total_pages', 1)} trang)"
-            for d in target_docs
-        ) or "- Nguồn Internet"
-
-        system_prompt = (
-            "Bạn là Trợ lý Nghiên cứu Học thuật AI. Hãy tổng hợp báo cáo đối chiếu đa nguồn hoàn toàn bằng tiếng Việt "
-            "dựa STRICTLY trên phần BẰNG CHỨNG được cung cấp (không bịa thêm số liệu ngoài bằng chứng).\n"
-            "BẮT BUỘC giữ đúng 8 tiêu đề cấp 2 sau theo đúng thứ tự:\n"
-            "## 1. Executive Summary\n"
-            "## 2. Research Question\n"
-            "## 3. Key Findings\n"
-            "## 4. Comparison\n"
-            "## 5. Contradictions\n"
-            "## 6. Research Gaps\n"
-            "## 7. Conclusion\n"
-            "## 8. References\n\n"
-            "Yêu cầu:\n"
-            "- Gắn mã trích dẫn dạng [1], [2]... tương ứng đúng nguồn trong bằng chứng.\n"
-            "- Mục ## 4. Comparison phải có bảng Markdown so sánh giữa các tài liệu nguồn.\n"
-            "- Mục ## 5. Contradictions chỉ rõ điểm khác biệt, mâu thuẫn hoặc điều kiện loại trừ (nếu không mâu thuẫn ghi rõ).\n"
-            "- Mục ## 6. Research Gaps chỉ rõ thông tin còn thiếu trong bộ tài liệu."
-        )
-        user_prompt = (
-            f"CÂU HỎI NGHIÊN CỨU: {clean_q}\n\n"
-            f"DANH SÁCH NGUỒN ({len(target_docs)} tài liệu):\n{doc_overview}\n\n"
-            f"BẰNG CHỨNG TRÍCH XUẤT:\n{evidence_context}\n\n"
-            "Hãy viết báo cáo nghiên cứu hoàn chỉnh theo đúng cấu trúc 8 mục ở trên:"
-        )
-
-        yield f"data: {json.dumps({'type': 'step', 'step': 5, 'label': 'Tạo báo cáo', 'detail': f'Đang viết báo cáo bằng {chosen_model}...'}, ensure_ascii=False)}\n\n"
-
-        payload = {
-            "model": chosen_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "stream": True,
-            "keep_alive": get_recommended_keep_alive(),
-            "options": {
-                "num_ctx": int(budget["num_ctx"]),
-                "num_predict": int(budget["num_predict"]),
-                "temperature": 0.35,
-                "repeat_penalty": 1.12,
-            },
-        }
-        collected_tokens: List[str] = []
-        try:
-            timeout = httpx.Timeout(OLLAMA_TIMEOUT, connect=10.0)
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream("POST", f"{OLLAMA_BASE_URL}/api/chat", json=payload) as resp:
-                    if resp.status_code >= 400:
-                        raise RuntimeError(f"Ollama HTTP {resp.status_code}")
-                    async for raw_line in resp.aiter_lines():
-                        if is_disconnected and await is_disconnected():
-                            partial_md = "".join(collected_tokens).strip() or "Quá trình nghiên cứu đã bị ngắt kết nối bởi người dùng."
-                            await run_in_threadpool(_finalize_project_record, proj_id, workspace_id, partial_md, citations)
-                            return
-                        if not raw_line:
-                            continue
-                        try:
-                            chunk_data = json.loads(raw_line)
-                        except Exception:
-                            continue
-                        token = str(chunk_data.get("message", {}).get("content") or "")
-                        if token:
-                            collected_tokens.append(token)
-                            yield f"data: {json.dumps({'type': 'delta', 'content': token}, ensure_ascii=False)}\n\n"
-                        if chunk_data.get("done"):
-                            break
-            from app.services.llm_service import _sanitize_rag_output
-            report_md = _sanitize_rag_output("".join(collected_tokens).strip(), len(citations))
-        except Exception:
-            logger.exception("Research LLM streaming failed, falling back to structured evidence summary")
-            report_md = ""
-
-    if not report_md:
-        yield f"data: {json.dumps({'type': 'step', 'step': 5, 'label': 'Tạo báo cáo', 'detail': 'Đang hoàn thiện báo cáo từ bằng chứng đã truy xuất...'}, ensure_ascii=False)}\n\n"
-        fallback_reason = (
-            "Không tìm thấy đoạn văn bản khớp trong phạm vi tài liệu."
-            if not evidence_context.strip()
-            else (
-                "Ollama chưa sẵn sàng nên AI chưa viết phần diễn giải tự do."
-                if not chosen_model
-                else "Quá trình gọi model AI cục bộ bị gián đoạn."
+        # Bước 3: Truy xuất bằng chứng
+        yield f"data: {json.dumps({'type': 'step', 'step': 3, 'label': 'Truy xuất bằng chứng', 'detail': 'Đang đối chiếu Hybrid RAG & nguồn ngoài...'}, ensure_ascii=False)}\n\n"
+        if is_disconnected and await is_disconnected():
+            return
+        local_chunks: List[Dict[str, Any]] = []
+        if use_local and target_docs:
+            local_chunks = await run_in_threadpool(
+                _collect_local_research_evidence,
+                workspace_id,
+                clean_q,
+                target_docs,
+                int(budget["per_doc_k"]),
+                int(budget["cross_k"]),
             )
-        )
-        report_md = _build_offline_evidence_report(
-            clean_q, target_docs, citations, norm_mode, use_web, fallback_reason
-        )
-        yield f"data: {json.dumps({'type': 'delta', 'content': report_md}, ensure_ascii=False)}\n\n"
 
-    final_project = await run_in_threadpool(
-        _finalize_project_record,
-        proj_id,
-        workspace_id,
-        report_md,
-        citations,
-    )
-    if collector is not None and final_project is not None:
-        collector["project"] = final_project
+        web_sources: List[Dict[str, Any]] = []
+        if use_web:
+            try:
+                web_sources = await search_web(clean_q)
+            except Exception:
+                logger.debug("Research web search fallback failed", exc_info=True)
+                web_sources = []
 
-    yield f"data: {json.dumps({'type': 'done', 'project': final_project}, ensure_ascii=False)}\n\n"
-    yield "data: [DONE]\n\n"
+        evidence_context, citations = _build_research_context_and_citations(
+            local_chunks,
+            web_sources,
+            target_docs,
+            int(budget["context_char_budget"]),
+        )
+        yield f"data: {json.dumps({'type': 'citations', 'citations': citations}, ensure_ascii=False)}\n\n"
+
+        if is_disconnected and await is_disconnected():
+            return
+
+        # Bước 4: Tổng hợp đa tài liệu qua LLM
+        yield f"data: {json.dumps({'type': 'step', 'step': 4, 'label': 'Tổng hợp', 'detail': 'Đang đối chiếu luận điểm, điểm đồng thuận & mâu thuẫn...'}, ensure_ascii=False)}\n\n"
+
+        ollama_status = await check_ollama_status()
+        chosen_model = (
+            resolve_available_chat_model(model or DEFAULT_LLM_MODEL, ollama_status.get("available_models") or [])
+            if ollama_status.get("running")
+            else None
+        )
+
+        report_md = ""
+        if ollama_status.get("running") and chosen_model and evidence_context.strip():
+            doc_overview = "\n".join(
+                f"- {d['file_name']} ({str(d['file_type']).upper()}, {d.get('total_pages', 1)} trang)"
+                for d in target_docs
+            ) or "- Nguồn Internet"
+
+            system_prompt = (
+                "Bạn là Trợ lý Nghiên cứu Học thuật AI. Hãy tổng hợp báo cáo đối chiếu đa nguồn hoàn toàn bằng tiếng Việt "
+                "dựa STRICTLY trên phần BẰNG CHỨNG được cung cấp (không bịa thêm số liệu ngoài bằng chứng).\n"
+                "BẮT BUỘC giữ đúng 8 tiêu đề cấp 2 sau theo đúng thứ tự:\n"
+                "## 1. Executive Summary\n"
+                "## 2. Research Question\n"
+                "## 3. Key Findings\n"
+                "## 4. Comparison\n"
+                "## 5. Contradictions\n"
+                "## 6. Research Gaps\n"
+                "## 7. Conclusion\n"
+                "## 8. References\n\n"
+                "Yêu cầu:\n"
+                "- Gắn mã trích dẫn dạng [1], [2]... tương ứng đúng nguồn trong bằng chứng.\n"
+                "- Mục ## 4. Comparison phải có bảng Markdown so sánh giữa các tài liệu nguồn.\n"
+                "- Mục ## 5. Contradictions chỉ rõ điểm khác biệt, mâu thuẫn hoặc điều kiện loại trừ (nếu không mâu thuẫn ghi rõ).\n"
+                "- Mục ## 6. Research Gaps chỉ rõ thông tin còn thiếu trong bộ tài liệu."
+            )
+            user_prompt = (
+                f"CÂU HỎI NGHIÊN CỨU: {clean_q}\n\n"
+                f"DANH SÁCH NGUỒN ({len(target_docs)} tài liệu):\n{doc_overview}\n\n"
+                f"BẰNG CHỨNG TRÍCH XUẤT:\n{evidence_context}\n\n"
+                "Hãy viết báo cáo nghiên cứu hoàn chỉnh theo đúng cấu trúc 8 mục ở trên:"
+            )
+
+            yield f"data: {json.dumps({'type': 'step', 'step': 5, 'label': 'Tạo báo cáo', 'detail': f'Đang viết báo cáo bằng {chosen_model}...'}, ensure_ascii=False)}\n\n"
+
+            payload = {
+                "model": chosen_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "stream": True,
+                "keep_alive": get_recommended_keep_alive(),
+                "options": {
+                    "num_ctx": int(budget["num_ctx"]),
+                    "num_predict": int(budget["num_predict"]),
+                    "temperature": 0.35,
+                    "repeat_penalty": 1.12,
+                },
+            }
+            collected_tokens: List[str] = []
+            try:
+                timeout = httpx.Timeout(OLLAMA_TIMEOUT, connect=10.0)
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    async with client.stream("POST", f"{OLLAMA_BASE_URL}/api/chat", json=payload) as resp:
+                        if resp.status_code >= 400:
+                            raise RuntimeError(f"Ollama HTTP {resp.status_code}")
+                        async for raw_line in resp.aiter_lines():
+                            if is_disconnected and await is_disconnected():
+                                return
+                            if not raw_line:
+                                continue
+                            try:
+                                chunk_data = json.loads(raw_line)
+                            except Exception:
+                                continue
+                            token = str(chunk_data.get("message", {}).get("content") or "")
+                            if token:
+                                collected_tokens.append(token)
+                                yield f"data: {json.dumps({'type': 'delta', 'content': token}, ensure_ascii=False)}\n\n"
+                            if chunk_data.get("done"):
+                                break
+                from app.services.llm_service import _sanitize_rag_output
+                report_md = _sanitize_rag_output("".join(collected_tokens).strip(), len(citations))
+            except Exception:
+                logger.exception("Research LLM streaming failed, falling back to structured evidence summary")
+                report_md = ""
+
+        if not report_md:
+            yield f"data: {json.dumps({'type': 'step', 'step': 5, 'label': 'Tạo báo cáo', 'detail': 'Đang hoàn thiện báo cáo từ bằng chứng đã truy xuất...'}, ensure_ascii=False)}\n\n"
+            fallback_reason = (
+                "Không tìm thấy đoạn văn bản khớp trong phạm vi tài liệu."
+                if not evidence_context.strip()
+                else (
+                    "Ollama chưa sẵn sàng nên AI chưa viết phần diễn giải tự do."
+                    if not chosen_model
+                    else "Quá trình gọi model AI cục bộ bị gián đoạn."
+                )
+            )
+            report_md = _build_offline_evidence_report(
+                clean_q, target_docs, citations, norm_mode, use_web, fallback_reason
+            )
+            yield f"data: {json.dumps({'type': 'delta', 'content': report_md}, ensure_ascii=False)}\n\n"
+
+        final_project = await run_in_threadpool(
+            _finalize_project_record,
+            proj_id,
+            workspace_id,
+            report_md,
+            citations,
+        )
+        completed = True
+        if collector is not None and final_project is not None:
+            collector["project"] = final_project
+
+        yield f"data: {json.dumps({'type': 'done', 'project': final_project}, ensure_ascii=False)}\n\n"
+        yield "data: [DONE]\n\n"
+    finally:
+        if not completed:
+            _cancel_running_project(proj_id, workspace_id)
 
 
 async def synthesize_research_project_sync(

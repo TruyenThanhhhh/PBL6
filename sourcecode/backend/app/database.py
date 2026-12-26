@@ -172,6 +172,7 @@ def init_db() -> None:
         page_number INTEGER DEFAULT 1,
         token_count INTEGER DEFAULT 0,
         content TEXT NOT NULL,
+        chunk_hash TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
     );
@@ -179,6 +180,7 @@ def init_db() -> None:
 
     _ensure_columns(cursor, "document_chunks", {
         "token_count": "INTEGER DEFAULT 0",
+        "chunk_hash": "TEXT NOT NULL DEFAULT ''",
     })
 
     # Bảng ảo FTS5 (Full-Text Search) cho tìm kiếm từ khóa siêu nhanh (BM25)
@@ -345,6 +347,7 @@ def init_db() -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_latest ON documents(workspace_id, is_latest);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON document_chunks(workspace_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace_hash ON document_chunks(workspace_id, chunk_hash);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON chat_sessions(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);")

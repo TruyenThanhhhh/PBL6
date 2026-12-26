@@ -2,7 +2,6 @@
 import logging
 import math
 import re
-import threading
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +15,7 @@ from app.database import get_db_connection
 from app.services.embedding_service import embed_texts, pack_vector, unpack_vector
 from app.services.hardware_profile_service import get_active_profile_config
 from app.services.llm_service import call_ollama_json
+from app.services.background_embeddings import embedding_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -353,12 +353,13 @@ def _is_mocked_embed() -> bool:
     )
 
 
-def schedule_workspace_embedding(workspace_id: str) -> None:
+def schedule_workspace_embedding(workspace_id: str) -> bool:
     """Cập nhật vector tìm kiếm của workspace (chạy nền khi vận hành thực tế, đồng bộ khi chạy unit test)."""
     if _is_mocked_embed():
-        upsert_workspace_embedding(workspace_id)
-        return
-    threading.Thread(target=upsert_workspace_embedding, args=(workspace_id,), daemon=True).start()
+        return upsert_workspace_embedding(workspace_id)
+    return embedding_jobs.submit(
+        ("workspace", workspace_id), upsert_workspace_embedding, workspace_id, rerun=True
+    )
 
 
 def upsert_workspace_embedding(workspace_id: str) -> bool:
@@ -379,31 +380,41 @@ def upsert_workspace_embedding(workspace_id: str) -> bool:
             and existing["source_text"] == profile_text
         ):
             return True
+    except Exception:
+        logger.exception("Failed to read workspace embedding profile for %s", workspace_id)
+        return False
+    finally:
+        conn.close()
 
+    try:
         vectors = embed_texts([profile_text])
         if not vectors:
             return False
         vec = vectors[0]
-        conn.execute(
-            """
-            INSERT INTO workspace_embeddings (workspace_id, model, dimensions, source_text, vector, updated_at)
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(workspace_id) DO UPDATE SET
-                model = excluded.model,
-                dimensions = excluded.dimensions,
-                source_text = excluded.source_text,
-                vector = excluded.vector,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            (workspace_id, EMBEDDING_MODEL, len(vec), profile_text, pack_vector(vec)),
-        )
-        conn.commit()
-        return True
+        conn = get_db_connection()
+        try:
+            if build_workspace_profile_text(conn, workspace_id) != profile_text:
+                return False
+            cursor = conn.execute(
+                """
+                INSERT INTO workspace_embeddings (workspace_id, model, dimensions, source_text, vector, updated_at)
+                SELECT id, ?, ?, ?, ?, CURRENT_TIMESTAMP FROM workspaces WHERE id = ?
+                ON CONFLICT(workspace_id) DO UPDATE SET
+                    model = excluded.model,
+                    dimensions = excluded.dimensions,
+                    source_text = excluded.source_text,
+                    vector = excluded.vector,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (EMBEDDING_MODEL, len(vec), profile_text, pack_vector(vec), workspace_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
     except Exception:
         logger.exception("Failed to upsert workspace embedding for %s", workspace_id)
         return False
-    finally:
-        conn.close()
 
 
 async def generate_and_apply_workspace_metadata(

@@ -19,7 +19,7 @@ from app.services.llm_service import (
     call_ollama_json,
     check_ollama_status,
 )
-from app.services.python_sandbox_service import evaluate_python_sandbox
+from app.services.python_sandbox_service import evaluate_python_sandbox_async
 from app.services.retrieval_service import (
     detect_section_intent,
     search_relevant_chunks,
@@ -783,13 +783,7 @@ async def stream_autonomous_reasoning(
 
     if expressions:
         yield f"data: {json.dumps({'stage': 'reasoning_tool', 'stage_label': 'Đang kiểm chứng phép tính & điều kiện logic qua Python Sandbox...'}, ensure_ascii=False)}\n\n"
-        try:
-            sandbox_res = await asyncio.wait_for(
-                run_in_threadpool(evaluate_python_sandbox, variables, expressions),
-                timeout=3.0,
-            )
-        except asyncio.TimeoutError:
-            sandbox_res = {"ok": False, "steps": [], "env": {}, "final_result": None, "error": "Quá thời gian thực thi Sandbox (3s)."}
+        sandbox_res = await evaluate_python_sandbox_async(variables, expressions)
         if not sandbox_res.get("ok") and ollama_status.get("running") and model_available:
             repaired = await _repair_sandbox_expressions(
                 query,
@@ -802,13 +796,7 @@ async def stream_autonomous_reasoning(
                 new_vars = repaired.get("variables") if isinstance(repaired.get("variables"), dict) else variables
                 new_exprs = [str(e).strip() for e in repaired.get("expressions", []) if str(e).strip()]
                 if new_exprs:
-                    try:
-                        sandbox_res = await asyncio.wait_for(
-                            run_in_threadpool(evaluate_python_sandbox, new_vars, new_exprs),
-                            timeout=3.0,
-                        )
-                    except asyncio.TimeoutError:
-                        sandbox_res = {"ok": False, "steps": [], "env": {}, "final_result": None, "error": "Quá thời gian thực thi Sandbox (3s)."}
+                    sandbox_res = await evaluate_python_sandbox_async(new_vars, new_exprs)
 
         if sandbox_res.get("ok"):
             s_detail = f"Đã kiểm chứng {len(sandbox_res.get('steps', []))} bước tính -> Kết quả: {sandbox_res.get('final_result')}"

@@ -1,8 +1,11 @@
 """Python AST Sandbox an toàn tuyệt đối để tính toán công thức, thống kê bảng và kiểm tra điều kiện logic."""
 import ast
+import asyncio
+import json
 import math
 import operator
 import re
+import sys
 from typing import Any, Dict, List, Optional
 
 _BIN_OPS = {
@@ -33,12 +36,23 @@ _CMP_OPS = {
 }
 
 def _safe_pow(base: Any, exp: Any, mod: Any = None) -> Any:
+    if not isinstance(base, (int, float)) or not isinstance(exp, (int, float)):
+        raise ValueError("Lũy thừa chỉ hỗ trợ số.")
     if isinstance(exp, (int, float)) and abs(exp) > _MAX_EXPONENT:
         raise ValueError("Số mũ quá lớn.")
+    if isinstance(base, int) and isinstance(exp, int) and exp > 0 and mod is None:
+        if abs(base) > 1 and base.bit_length() * exp > _MAX_BITS:
+            raise ValueError("Lũy thừa vượt giới hạn bit.")
     res = pow(base, exp) if mod is None else pow(base, exp, mod)
-    if isinstance(res, (int, float)) and not isinstance(res, bool) and abs(res) > _MAX_FACTORS ** 4:
-        raise ValueError("Giá trị lũy thừa vượt giới hạn an toàn.")
-    return res
+    return _bounded_value(res)
+
+
+def _safe_round(value: Any, digits: Optional[int] = None) -> Any:
+    if digits is None:
+        return round(value)
+    if not isinstance(digits, int) or abs(digits) > _MAX_BITS:
+        raise ValueError("Số chữ số làm tròn vượt giới hạn.")
+    return round(value, digits)
 
 
 def _safe_solve_quadratic(a: float, b: float, c: float) -> List[float]:
@@ -76,12 +90,49 @@ def _safe_solve_eq(expr_str: str, var_name: str = "x") -> List[float]:
     norm = re.sub(rf"(\d)\s*({re.escape(vname)})\b", r"\1*\2", norm)
     import sympy as sp
     sym = sp.Symbol(vname, real=True)
-    if "=" in norm:
-        lhs_s, rhs_s = norm.split("=", 1)
-        eq = sp.sympify(lhs_s, locals={vname: sym}) - sp.sympify(rhs_s, locals={vname: sym})
-    else:
-        eq = sp.sympify(norm, locals={vname: sym})
-    sols = sp.solve(eq, sym)
+
+    def checked(poly):
+        if poly.degree() > 4:
+            raise ValueError("Bậc đa thức vượt giới hạn.")
+        for coefficient in poly.all_coeffs():
+            if max(int(coefficient.p).bit_length(), int(coefficient.q).bit_length()) > _MAX_BITS:
+                raise ValueError("Hệ số vượt giới hạn bit.")
+        return poly
+
+    def polynomial(node, depth=0):
+        if depth > 20:
+            raise ValueError("Phương trình lồng quá sâu.")
+        if isinstance(node, ast.Name) and node.id == vname:
+            return sp.Poly(sym, sym, domain=sp.QQ)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            _bounded_value(node.value)
+            return checked(sp.Poly(sp.Rational(str(node.value)), sym, domain=sp.QQ))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = polynomial(node.operand, depth + 1)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.BinOp):
+            left = polynomial(node.left, depth + 1)
+            right = polynomial(node.right, depth + 1)
+            if isinstance(node.op, ast.Add):
+                return checked(left + right)
+            if isinstance(node.op, ast.Sub):
+                return checked(left - right)
+            if isinstance(node.op, ast.Mult) and left.degree() + right.degree() <= 4:
+                return checked(left * right)
+            if isinstance(node.op, ast.Div) and right.degree() == 0:
+                return checked(left.mul_ground(1 / right.TC()))
+            if isinstance(node.op, ast.Pow) and right.degree() == 0:
+                exponent = right.TC()
+                if exponent.q == 1 and 0 <= exponent <= 4 and left.degree() * exponent <= 4:
+                    return checked(left ** int(exponent))
+        raise ValueError("Chỉ hỗ trợ đa thức bậc tối đa 4.")
+
+    sides = norm.split("=")
+    if len(sides) > 2:
+        raise ValueError("Phương trình không hợp lệ.")
+    polys = [polynomial(ast.parse(side.strip(), mode="eval").body) for side in sides]
+    eq = checked(polys[0] - polys[1]) if len(polys) == 2 else polys[0]
+    sols = sp.solve(eq.as_expr(), sym)
     out: List[float] = []
     for s in sols[:8]:
         try:
@@ -95,7 +146,7 @@ def _safe_solve_eq(expr_str: str, var_name: str = "x") -> List[float]:
 
 _SAFE_FUNCTIONS: Dict[str, Any] = {
     "abs": abs,
-    "round": round,
+    "round": _safe_round,
     "min": min,
     "max": max,
     "sum": sum,
@@ -132,7 +183,60 @@ _SAFE_CONSTANTS: Dict[str, Any] = {
 
 _MAX_STATEMENTS = 25
 _MAX_EXPONENT = 1000
-_MAX_FACTORS = 10 ** 12
+_MAX_BITS = 160
+_MAX_VALUE_SIZE = 10_000
+
+
+def _bounded_value(value: Any) -> Any:
+    """Bound nested values as well as individual integers and sequences."""
+    remaining = _MAX_VALUE_SIZE
+
+    def visit(item, depth):
+        nonlocal remaining
+        if depth > 40:
+            raise ValueError("Giá trị lồng quá sâu.")
+        remaining -= 1
+        if isinstance(item, str):
+            remaining -= len(item)
+        elif isinstance(item, int):
+            if item.bit_length() > _MAX_BITS:
+                raise ValueError("Số nguyên vượt giới hạn bit.")
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("Giá trị không xác định.")
+        elif isinstance(item, (list, tuple)):
+            if len(item) > _MAX_VALUE_SIZE:
+                raise ValueError("Danh sách vượt giới hạn.")
+            for child in item:
+                visit(child, depth + 1)
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                visit(key, depth + 1)
+                visit(child, depth + 1)
+        elif item is not None:
+            raise ValueError("Kiểu giá trị không được phép.")
+        if remaining < 0:
+            raise ValueError("Giá trị vượt giới hạn kích thước.")
+
+    visit(value, 0)
+    return value
+
+
+def _safe_binop(op, left, right):
+    if isinstance(op, ast.Pow):
+        return _safe_pow(left, right)
+    sequences = (str, list, tuple)
+    if isinstance(op, ast.Mult):
+        for seq, count in ((left, right), (right, left)):
+            if isinstance(seq, sequences) and isinstance(count, int):
+                if len(seq) * max(0, count) > _MAX_VALUE_SIZE:
+                    raise ValueError("Phép nhân chuỗi/danh sách vượt giới hạn.")
+    if isinstance(op, ast.Add) and isinstance(left, sequences) and isinstance(right, sequences):
+        if len(left) + len(right) > _MAX_VALUE_SIZE:
+            raise ValueError("Phép nối vượt giới hạn.")
+    if isinstance(op, ast.Mod) and not isinstance(left, (int, float)):
+        raise ValueError("Modulo chỉ hỗ trợ số.")
+    return _bounded_value(_BIN_OPS[type(op)](left, right))
 
 
 def _raise_val(msg: str) -> Any:
@@ -148,7 +252,7 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
 
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float, bool, str)) or node.value is None:
-            return node.value
+            return _bounded_value(node.value)
         raise ValueError(f"Kiểu hằng số không được hỗ trợ: {type(node.value).__name__}")
 
     if isinstance(node, ast.Name):
@@ -161,21 +265,21 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
     if isinstance(node, ast.List):
         if len(node.elts) > 500:
             raise ValueError("Danh sách vượt quá 500 phần tử.")
-        return [_eval_node(elt, env, depth + 1) for elt in node.elts]
+        return _bounded_value([_eval_node(elt, env, depth + 1) for elt in node.elts])
 
     if isinstance(node, ast.Tuple):
         if len(node.elts) > 500:
             raise ValueError("Tuple vượt quá 500 phần tử.")
-        return tuple(_eval_node(elt, env, depth + 1) for elt in node.elts)
+        return _bounded_value(tuple(_eval_node(elt, env, depth + 1) for elt in node.elts))
 
     if isinstance(node, ast.Dict):
         if len(node.keys) > 200:
             raise ValueError("Dict vượt quá 200 khóa.")
-        return {
+        return _bounded_value({
             _eval_node(k, env, depth + 1): _eval_node(v, env, depth + 1)
             for k, v in zip(node.keys, node.values)
             if k is not None
-        }
+        })
 
     if isinstance(node, ast.Subscript):
         target = _eval_node(node.value, env, depth + 1)
@@ -186,7 +290,7 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
         op_fn = _UNARY_OPS.get(type(node.op))
         if not op_fn:
             raise ValueError(f"Toán tử một ngôi không được phép: {type(node.op).__name__}")
-        return op_fn(_eval_node(node.operand, env, depth + 1))
+        return _bounded_value(op_fn(_eval_node(node.operand, env, depth + 1)))
 
     if isinstance(node, ast.BinOp):
         op_fn = _BIN_OPS.get(type(node.op))
@@ -194,14 +298,7 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
             raise ValueError(f"Toán tử hai ngôi không được phép: {type(node.op).__name__}")
         left = _eval_node(node.left, env, depth + 1)
         right = _eval_node(node.right, env, depth + 1)
-        if isinstance(node.op, ast.Pow) and isinstance(right, (int, float)) and abs(right) > _MAX_EXPONENT:
-            raise ValueError("Số mũ quá lớn.")
-        if isinstance(node.op, ast.Mult):
-            if (isinstance(left, (list, tuple, str)) and isinstance(right, int) and right > 1000) or (
-                isinstance(right, (list, tuple, str)) and isinstance(left, int) and left > 1000
-            ):
-                raise ValueError("Phép nhân chuỗi/danh sách vượt giới hạn.")
-        return op_fn(left, right)
+        return _safe_binop(node.op, left, right)
 
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
@@ -244,9 +341,7 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
             raise ValueError("Không hỗ trợ truyền keyword args trong sandbox.")
         args = [_eval_node(a, env, depth + 1) for a in node.args]
         result = _SAFE_FUNCTIONS[node.func.id](*args)
-        if isinstance(result, (int, float)) and not isinstance(result, bool) and abs(result) > _MAX_FACTORS ** 4:
-            raise ValueError("Giá trị tính toán vượt giới hạn an toàn.")
-        return result
+        return _bounded_value(result)
 
     raise ValueError(f"Cú pháp Python bị từ chối trong Sandbox: {type(node).__name__}")
 
@@ -292,20 +387,27 @@ def evaluate_python_sandbox(
         return {"ok": False, "steps": [], "env": {}, "final_result": None, "error": f"Vượt quá {_MAX_STATEMENTS} bước tính."}
 
     env: Dict[str, Any] = {}
-    for k, v in (variables or {}).items():
-        if isinstance(k, str) and k.isidentifier() and not k.startswith("_"):
-            if isinstance(v, (int, float, bool, str, list, tuple)):
-                env[k] = v
-
     steps: List[Dict[str, Any]] = []
     last_val: Any = None
 
     try:
+        if variables and len(variables) > _MAX_STATEMENTS:
+            raise ValueError("Quá nhiều biến.")
+        for k, v in (variables or {}).items():
+            if isinstance(k, str) and k.isidentifier() and not k.startswith("_"):
+                if isinstance(v, (int, float, bool, str, list, tuple)):
+                    env[k] = _bounded_value(v)
+        statement_count = 0
         for raw_expr in expressions:
+            if not isinstance(raw_expr, str) or len(raw_expr) > 4000:
+                raise ValueError("Biểu thức vượt giới hạn.")
             code = _normalize_math_expression(raw_expr)
             if not code:
                 continue
             tree = ast.parse(code, mode="exec")
+            statement_count += len(tree.body)
+            if statement_count > _MAX_STATEMENTS or sum(1 for _ in ast.walk(tree)) > 2000:
+                raise ValueError("Vượt giới hạn câu lệnh hoặc kích thước biểu thức.")
             for stmt in tree.body:
                 if isinstance(stmt, ast.Assign):
                     if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
@@ -343,3 +445,44 @@ def evaluate_python_sandbox(
         return {"ok": False, "steps": steps, "env": env, "final_result": None, "error": "Lỗi chia cho 0."}
     except Exception as exc:
         return {"ok": False, "steps": steps, "env": env, "final_result": None, "error": str(exc)}
+
+
+async def evaluate_python_sandbox_async(variables, expressions, timeout=3.0):
+    """Run untrusted calculations in a process that can be terminated on timeout."""
+    failure = {"ok": False, "steps": [], "env": {}, "final_result": None}
+    try:
+        payload = json.dumps({"variables": variables, "expressions": expressions}, allow_nan=False).encode()
+        if len(payload) > 100_000:
+            return {**failure, "error": "Dữ liệu sandbox vượt giới hạn."}
+    except (ValueError, TypeError, RecursionError):
+        return {**failure, "error": "Dữ liệu sandbox không hợp lệ."}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, __file__,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError:
+        return {**failure, "error": "Không thể khởi động sandbox."}
+    try:
+        output, _ = await asyncio.wait_for(proc.communicate(payload), timeout)
+        if proc.returncode != 0 or len(output) > 2_000_000:
+            return {**failure, "error": "Sandbox không thể hoàn tất."}
+        return json.loads(output)
+    except asyncio.TimeoutError:
+        return {**failure, "error": f"Quá thời gian thực thi Sandbox ({timeout:g}s)."}
+    except (ValueError, UnicodeError):
+        return {**failure, "error": "Kết quả sandbox không hợp lệ."}
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+
+
+if __name__ == "__main__":
+    payload = json.loads(sys.stdin.buffer.read(100_001))
+    result = evaluate_python_sandbox(payload.get("variables"), payload.get("expressions"))
+    sys.stdout.write(json.dumps(result, allow_nan=False))

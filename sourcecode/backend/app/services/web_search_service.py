@@ -4,9 +4,11 @@ actual webpage articles), and SQLite caching.
 """
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import re
+import socket
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
@@ -354,25 +356,38 @@ class MainContentExtractor(HTMLParser):
         return _select_relevant_web_passages(self.paragraphs, query=query, max_chars=max_chars)
 
 
-def _is_safe_public_http_url(url: str) -> bool:
-    """Chặn SSRF vào địa chỉ localhost / private IP / link-local khi cào nội dung trang web."""
-    import ipaddress
+_MAX_WEBPAGE_BYTES = 1_500_000
+_MAX_WEBPAGE_REDIRECTS = 3
 
+
+def _resolve_public_url(url: str) -> Tuple[httpx.URL, str]:
+    """Resolve every address and return a validated URL and a pinned IP."""
+    if not isinstance(url, str) or len(url) > 8192 or any(ord(c) < 32 for c in url):
+        raise ValueError("Invalid URL")
+    target = httpx.URL(url)
+    host = target.host
+    if target.scheme not in ("http", "https") or not host or target.userinfo:
+        raise ValueError("Invalid URL")
+    if host.lower() == "localhost" or host.lower().endswith((".localhost", ".local")) or "%" in host:
+        raise ValueError("Non-public host")
+    port = target.port or (443 if target.scheme == "https" else 80)
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips = []
+    for address in addresses:
+        ip = ipaddress.ip_address(address[4][0])
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None):
+            raise ValueError("Non-public address")
+        ips.append(str(ip))
+    if not ips:
+        raise ValueError("No addresses")
+    return target, ips[0]
+
+
+def _is_safe_public_http_url(url: str) -> bool:
     try:
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = (parsed.hostname or "").strip().lower()
-        if not host or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local"):
-            return False
-        try:
-            ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
-        except ValueError:
-            pass
+        _resolve_public_url(url)
         return True
-    except Exception:
+    except (ValueError, OSError, httpx.InvalidURL):
         return False
 
 
@@ -381,23 +396,52 @@ async def _fetch_webpage_content(
     timeout: float = 3.5,
     query: str = "",
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích."""
-    if not url or not _is_safe_public_http_url(url):
+    try:
+        return await asyncio.wait_for(_fetch_public_webpage(url, timeout, query), timeout)
+    except asyncio.TimeoutError:
         return None, None
+
+
+async def _fetch_public_webpage(url: str, timeout: float, query: str) -> Tuple[Optional[str], Optional[str]]:
+    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích."""
     headers = {
         'User-Agent': 'KnowledgeRAGBot/1.0 (https://github.com/TruyenThanhhhh/PBL6; contact@example.com) Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding': 'identity',
+        'Connection': 'close',
     }
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
-            resp = await client.get(url)
-            if resp.status_code == 200 and 'text/html' in resp.headers.get('content-type', ''):
-                parser = MainContentExtractor()
-                parser.feed(resp.text)
-                content = parser.get_content(1800, query=query)
-                extracted_title = parser.page_title.strip() if parser.page_title else None
-                return (content if len(content) > 120 else None), extracted_title
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+            for hop in range(_MAX_WEBPAGE_REDIRECTS + 1):
+                target, ip = await asyncio.wait_for(asyncio.to_thread(_resolve_public_url, url), timeout)
+                # Connect to the validated address. Preserve the original HTTP host and TLS SNI.
+                pinned = target.copy_with(host=ip)
+                async with client.stream("GET", pinned, headers={"Host": target.netloc.decode("ascii")},
+                                         extensions={"sni_hostname": target.raw_host.decode("ascii")}) as resp:
+                    if resp.is_redirect:
+                        location = resp.headers.get("location")
+                        if not location or hop == _MAX_WEBPAGE_REDIRECTS:
+                            return None, None
+                        url = str(target.join(location))
+                        continue
+                    if resp.status_code != 200 or 'text/html' not in resp.headers.get('content-type', '').lower():
+                        return None, None
+                    if resp.headers.get("content-encoding", "identity").lower() != "identity":
+                        return None, None
+                    length = resp.headers.get("content-length")
+                    if length and int(length) > _MAX_WEBPAGE_BYTES:
+                        return None, None
+                    body = bytearray()
+                    async for chunk in resp.aiter_raw(chunk_size=65536):
+                        if len(body) + len(chunk) > _MAX_WEBPAGE_BYTES:
+                            return None, None
+                        body.extend(chunk)
+                    parser = MainContentExtractor()
+                    parser.feed(body.decode(resp.encoding or "utf-8", errors="replace"))
+                    content = parser.get_content(1800, query=query)
+                    extracted_title = parser.page_title.strip() if parser.page_title else None
+                    return (content if len(content) > 120 else None), extracted_title
     except Exception:
         pass
     return None, None
