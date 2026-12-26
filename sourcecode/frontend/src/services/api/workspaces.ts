@@ -200,6 +200,7 @@ export function uploadDocumentWithProgress(
   document?: Record<string, unknown>
   workspace?: Record<string, unknown> | null
   metadata_source?: string
+  warnings?: string[]
 }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()

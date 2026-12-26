@@ -365,6 +365,7 @@ async def upload_document(
         "document": result,
         "workspace": updated_workspace,
         "metadata_source": metadata_source,
+        "warnings": list(result.get("warnings") or []),
     }
 
 

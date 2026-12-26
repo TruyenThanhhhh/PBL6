@@ -10,7 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.auth import get_current_user, get_current_user_optional
+from app.api.auth import (
+    get_current_user,
+    get_current_user_optional,
+    is_local_only_request,
+    is_system_admin_user,
+    require_system_admin_or_local,
+)
 from app.config import (
     DEFAULT_LLM_MODEL,
     EMBEDDING_MODEL,
@@ -176,6 +182,7 @@ class HardwareProfileUpdateRequest(BaseModel):
 
 @router.get("/status")
 async def get_system_status(
+    request: Request,
     user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
 ):
     ollama_info = await check_ollama_status()
@@ -207,6 +214,9 @@ async def get_system_status(
         "hardware_profile": hardware_profile,
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+        "can_manage_system": bool(
+            user and (is_system_admin_user(user) or is_local_only_request(request))
+        ),
     }
 
 
@@ -247,9 +257,9 @@ async def update_cloud_byok_config_endpoint(
 @router.patch("/system/hardware-profile")
 async def update_hardware_profile(
     req: HardwareProfileUpdateRequest,
-    user: Dict[str, Any] = Depends(get_current_user),
+    user: Dict[str, Any] = Depends(require_system_admin_or_local),
 ):
-    """Chuyển đổi hồ sơ hiệu năng AI (Auto / Eco / Balanced / Performance)."""
+    """Chuyển đổi hồ sơ hiệu năng AI (Auto / Eco / Balanced / Performance) — chỉ admin hoặc chế độ local-only."""
     try:
         profile = set_selected_profile_mode(req.mode)
         return {"hardware_profile": profile, "message": f"Đã chuyển sang chế độ {profile['active_label']}"}
@@ -259,7 +269,7 @@ async def update_hardware_profile(
 
 @router.post("/system/free-memory")
 async def free_system_memory(
-    user: Dict[str, Any] = Depends(get_current_user),
+    user: Dict[str, Any] = Depends(require_system_admin_or_local),
 ):
     """Dỡ ngay các model Embedding, Reranker, Vector Cache và Ollama đang chiếm RAM/VRAM."""
     before_avail = get_memory_gb()[1]

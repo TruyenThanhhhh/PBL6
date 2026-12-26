@@ -206,9 +206,12 @@ def process_and_index_document(
 
     clean_effective_date = (effective_date or "").strip() or None
 
-    # 1. Trích xuất text sạch
+    # 1. Trích xuất text sạch (kèm báo cáo OCR nếu là PDF scan)
+    ocr_report: Dict[str, Any] = {}
     try:
-        pages = _resolve_doc_attr("extract_text_from_file", extract_text_from_file)(saved_path, ext)
+        pages = _resolve_doc_attr("extract_text_from_file", extract_text_from_file)(
+            saved_path, ext, ocr_report=ocr_report
+        )
     except Exception:
         saved_path.unlink(missing_ok=True)
         raise
@@ -368,6 +371,8 @@ def process_and_index_document(
         "version_number": version_number,
         "is_latest": 1,
         "effective_date": clean_effective_date,
+        "ocr_info": ocr_report if ocr_report.get("used_ocr") else None,
+        "warnings": list(ocr_report.get("warnings") or []),
     }
 
 

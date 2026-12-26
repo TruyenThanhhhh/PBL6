@@ -1,15 +1,20 @@
+from datetime import datetime, timezone
+import os
+from pathlib import Path
 import sqlite3
-from typing import Dict, Optional
+import tempfile
+from typing import Any, Dict, List, Optional, Union
 from app.config import DATABASE_PATH, DATA_DIR, UPLOAD_DIR
 
 
 def get_db_connection() -> sqlite3.Connection:
+    """Mở kết nối SQLite nhẹ cho mỗi request (không gọi PRAGMA journal_mode=WAL lặp lại để tránh khóa ghi)."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DATABASE_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
@@ -27,7 +32,19 @@ def _ensure_columns(cursor: sqlite3.Cursor, table_name: str, columns: Dict[str, 
 
 def init_db() -> None:
     conn = get_db_connection()
+    # Chỉ thiết lập chế độ WAL 1 lần duy nhất lúc khởi tạo DB (WAL được lưu bền vững trong file .db)
+    conn.execute("PRAGMA journal_mode = WAL")
     cursor = conn.cursor()
+
+    # =========================================================================
+    # 0. BẢNG THEO DÕI PHIÊN BẢN SCHEMA (SCHEMA MIGRATIONS - TƯƠNG THÍCH PR #56)
+    # =========================================================================
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
 
     # =========================================================================
     # 1. PHÂN HỆ NGƯỜI DÙNG & KHÔNG GIAN LÀM VIỆC (USERS, WORKSPACES, NOTEBOOKS)
@@ -45,6 +62,7 @@ def init_db() -> None:
         avatar_url TEXT DEFAULT '',
         password_hash TEXT,
         token_version INTEGER NOT NULL DEFAULT 0,
+        is_admin INTEGER NOT NULL DEFAULT 0,
         google_sub TEXT UNIQUE,
         last_login_at TIMESTAMP,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -62,6 +80,7 @@ def init_db() -> None:
         "last_login_at": "TIMESTAMP",
         "updated_at": "TIMESTAMP",
         "token_version": "INTEGER NOT NULL DEFAULT 0",
+        "is_admin": "INTEGER NOT NULL DEFAULT 0",
     })
     # Legacy Google links may have retained an unverified local password.
     # This migration is idempotent once the password has been removed.
@@ -352,8 +371,112 @@ def init_db() -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_research_workspace ON research_projects(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_activities_workspace ON user_activities(workspace_id);")
 
+    # =========================================================================
+    # 6. GHI NHẬN CÁC PHIÊN BẢN MIGRATION ĐÃ ÁP DỤNG
+    # =========================================================================
+    _record_schema_migrations(cursor)
+
     conn.commit()
     conn.close()
+
+
+SCHEMA_MIGRATIONS: List[str] = [
+    "2026.12.25_wal_composite_indexes_chunk_hash",
+]
+
+
+def _record_schema_migrations(cursor: sqlite3.Cursor) -> None:
+    """Đảm bảo các phiên bản schema hiện hành được ghi nhận idempotent trong `schema_migrations`."""
+    for version in SCHEMA_MIGRATIONS:
+        cursor.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+            (version,),
+        )
+
+
+def get_schema_version() -> Optional[str]:
+    """Trả về mã phiên bản schema mới nhất đã áp dụng trong `schema_migrations`."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT version FROM schema_migrations ORDER BY applied_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return str(row["version"]) if row and row["version"] is not None else None
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def list_applied_migrations() -> List[Dict[str, Any]]:
+    """Liệt kê toàn bộ lịch sử migration đã áp dụng trên cơ sở dữ liệu."""
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT version, applied_at FROM schema_migrations ORDER BY applied_at ASC, rowid ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def backup_database_safe(
+    dest_path: Optional[Union[str, Path]] = None,
+    pages_per_step: int = 250,
+) -> Path:
+    """
+    Sao lưu an toàn cơ sở dữ liệu `knowledge.db` bằng SQLite Online Backup API (`sqlite3.Connection.backup()`).
+    Hoạt động an toàn ngay cả khi DB đang bật chế độ WAL và có nhiều lệnh sao lưu đồng thời.
+    """
+    if dest_path is None:
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        target = DATA_DIR / "backups" / f"knowledge_backup_{timestamp}.db"
+    else:
+        target = Path(dest_path)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw_tmp = tempfile.mkstemp(
+        dir=str(target.parent),
+        prefix=f".{target.stem}_",
+        suffix=".tmp",
+    )
+    os.close(fd)
+    tmp_path = Path(raw_tmp)
+
+    src_conn: Optional[sqlite3.Connection] = None
+    dst_conn: Optional[sqlite3.Connection] = None
+    try:
+        src_conn = get_db_connection()
+        dst_conn = sqlite3.connect(tmp_path, timeout=30)
+        src_conn.backup(dst_conn, pages=max(1, int(pages_per_step)))
+        dst_conn.commit()
+    except Exception:
+        if dst_conn is not None:
+            dst_conn.close()
+            dst_conn = None
+        if src_conn is not None:
+            src_conn.close()
+            src_conn = None
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
+
+    os.replace(tmp_path, target)
+    return target
+
+
+def backup_database(
+    destination: Optional[Union[str, Path]] = None,
+    pages_per_step: int = 250,
+) -> Path:
+    """Alias tương thích gọi `backup_database_safe()`."""
+    return backup_database_safe(dest_path=destination, pages_per_step=pages_per_step)
 
 
 def get_app_setting(key: str, default: Optional[str] = None) -> Optional[str]:

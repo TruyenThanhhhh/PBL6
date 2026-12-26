@@ -170,6 +170,9 @@ VISION_MODEL_PREFIXES = (
     "qwen3-vl",
     "qwen2.5vl",
     "qwen2-vl",
+    "gemma3:4b",
+    "gemma3:12b",
+    "gemma3:27b",
     "llama3.2-vision",
     "minicpm-v",
     "llava",
@@ -195,7 +198,7 @@ def resolve_available_vision_model(
         return None
     if requested_model and is_vision_model_tag(requested_model) and requested_model in available_models:
         return requested_model
-    for candidate in (VISION_MODEL, VISION_MODEL_FALLBACK, "qwen2.5vl:3b", "llama3.2-vision:11b"):
+    for candidate in (VISION_MODEL, VISION_MODEL_FALLBACK, "gemma3:4b", "qwen2.5vl:3b", "llama3.2-vision:11b"):
         if candidate in available_models:
             return candidate
     for installed in available_models:

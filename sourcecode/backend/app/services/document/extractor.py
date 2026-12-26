@@ -21,7 +21,11 @@ logger = logging.getLogger(__name__)
 SUPPORTED_TYPES = {"pdf", "docx", "pptx", "txt", "md", "py", "json", "csv", "xlsx", "xls"}
 
 
-def extract_text_from_file(file_path: Path, file_type: str) -> List[Dict[str, Any]]:
+def extract_text_from_file(
+    file_path: Path,
+    file_type: str,
+    ocr_report: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
     """
     Trích xuất text sạch từ file (PDF, DOCX, PPTX, TXT, MD) và giữ metadata số trang/slide.
     """
@@ -34,7 +38,7 @@ def extract_text_from_file(file_path: Path, file_type: str) -> List[Dict[str, An
 
                 doc = pymupdf.open(str(file_path))
                 try:
-                    results.extend(_extract_pdf_pages_with_ocr_fallback(doc))
+                    results.extend(_extract_pdf_pages_with_ocr_fallback(doc, ocr_report=ocr_report))
                 finally:
                     doc.close()
             except ImportError:
