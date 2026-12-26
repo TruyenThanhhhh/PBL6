@@ -354,22 +354,56 @@ class MainContentExtractor(HTMLParser):
         return _select_relevant_web_passages(self.paragraphs, query=query, max_chars=max_chars)
 
 
+_MAX_WEBPAGE_BYTES = 1_500_000
+_MAX_WEBPAGE_REDIRECTS = 3
+
+
+def _is_forbidden_ip_address(ip_obj: Any) -> bool:
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
 def _is_safe_public_http_url(url: str) -> bool:
-    """Chặn SSRF vào địa chỉ localhost / private IP / link-local khi cào nội dung trang web."""
+    """Chặn SSRF vào địa chỉ localhost / private IP / link-local / DNS nội bộ khi cào nội dung trang web."""
     import ipaddress
+    import socket
 
     try:
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return False
+        if parsed.username or parsed.password:
             return False
         host = (parsed.hostname or "").strip().lower()
-        if not host or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local"):
+        if (
+            not host
+            or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+            or host.endswith((".local", ".internal", ".localhost"))
+        ):
             return False
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
+            return not _is_forbidden_ip_address(ip)
         except ValueError:
+            pass
+        if "." not in host:
+            return False
+        try:
+            for info in socket.getaddrinfo(host, None):
+                addr_str = info[4][0].split("%")[0]
+                try:
+                    resolved_ip = ipaddress.ip_address(addr_str)
+                except ValueError:
+                    continue
+                if _is_forbidden_ip_address(resolved_ip):
+                    return False
+        except socket.gaierror:
             pass
         return True
     except Exception:
@@ -381,7 +415,9 @@ async def _fetch_webpage_content(
     timeout: float = 3.5,
     query: str = "",
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích."""
+    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích (chống SSRF redirect & OOM)."""
+    from urllib.parse import urljoin
+
     if not url or not _is_safe_public_http_url(url):
         return None, None
     headers = {
@@ -389,15 +425,40 @@ async def _fetch_webpage_content(
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
     }
+    current_url = url
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
-            resp = await client.get(url)
-            if resp.status_code == 200 and 'text/html' in resp.headers.get('content-type', ''):
-                parser = MainContentExtractor()
-                parser.feed(resp.text)
-                content = parser.get_content(1800, query=query)
-                extracted_title = parser.page_title.strip() if parser.page_title else None
-                return (content if len(content) > 120 else None), extracted_title
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
+            for _ in range(_MAX_WEBPAGE_REDIRECTS + 1):
+                if not _is_safe_public_http_url(current_url):
+                    return None, None
+                async with client.stream("GET", current_url) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("location")
+                        if not location:
+                            return None, None
+                        next_url = urljoin(current_url, location.strip())
+                        if not _is_safe_public_http_url(next_url):
+                            return None, None
+                        current_url = next_url
+                        continue
+                    if resp.status_code != 200 or 'text/html' not in resp.headers.get('content-type', '').lower():
+                        return None, None
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        if not chunk:
+                            continue
+                        remaining = _MAX_WEBPAGE_BYTES - len(buf)
+                        if remaining <= 0:
+                            break
+                        buf.extend(chunk[:remaining])
+                        if len(buf) >= _MAX_WEBPAGE_BYTES:
+                            break
+                    html_text = buf.decode(resp.encoding or "utf-8", errors="ignore")
+                    parser = MainContentExtractor()
+                    parser.feed(html_text)
+                    content = parser.get_content(1800, query=query)
+                    extracted_title = parser.page_title.strip() if parser.page_title else None
+                    return (content if len(content) > 120 else None), extracted_title
     except Exception:
         pass
     return None, None
