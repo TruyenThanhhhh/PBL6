@@ -12,6 +12,7 @@ from app.config import (
     VISION_MODEL,
     VISION_MODEL_FALLBACK,
 )
+from app.observability import get_request_id
 from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.llm.common import _get_httpx, _resolve_llm_attr
 
@@ -85,7 +86,12 @@ async def check_ollama_status(force_refresh: bool = False) -> Dict[str, Any]:
                     _OLLAMA_STATUS_CACHE.update({"ts": now, "base_url": OLLAMA_BASE_URL, "data": result})
                 return result
     except Exception:
-        pass
+        logger.warning(
+            "Ollama status check failed request_id=%s base_url=%s",
+            get_request_id(),
+            OLLAMA_BASE_URL,
+            exc_info=True,
+        )
 
     # KHÔNG lưu cache trạng thái running=False để tránh kẹt 10s khi Ollama chỉ vừa bận nạp model
     return {
@@ -160,9 +166,19 @@ async def unload_ollama_models() -> List[str]:
                     if resp.status_code == 200:
                         unloaded.append(model_name)
                 except Exception:
-                    pass
+                    logger.warning(
+                        "Failed to unload Ollama model request_id=%s model=%s",
+                        get_request_id(),
+                        model_name,
+                        exc_info=True,
+                    )
     except Exception:
-        pass
+        logger.warning(
+            "Failed to list running Ollama models for unload request_id=%s base_url=%s",
+            get_request_id(),
+            OLLAMA_BASE_URL,
+            exc_info=True,
+        )
     return unloaded
 
 

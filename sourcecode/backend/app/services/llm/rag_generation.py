@@ -5,6 +5,7 @@ import re
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT, VISION_MODEL
+from app.observability import get_request_id
 from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.llm.cloud_byok import (
     _call_cloud_chat,
@@ -279,7 +280,13 @@ async def _stream_ollama_chat(
                     try:
                         err_body = (await resp.aread()).decode("utf-8", errors="ignore")[:400]
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Failed to read Ollama error response body request_id=%s model=%s status=%s",
+                            get_request_id(),
+                            model_name,
+                            resp.status_code,
+                            exc_info=True,
+                        )
                     if attempt == 0 and resp.status_code == 400 and "context length" in err_body.lower():
                         logger.warning("Ollama 400 context length exceeded for %s; retrying with expanded num_ctx=8192", model_name)
                         retry_opts = dict(active_payload.get("options") or {})

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL
+from app.observability import get_request_id
 from app.database import get_db_connection
 from app.services.document_diff_service import compute_document_diff, summarize_diff_with_llm
 from app.services.hardware_profile_service import get_active_profile_config, get_recommended_keep_alive
@@ -398,7 +399,13 @@ async def _run_compose_document(
                             full_doc = str(parsed.get("answer") or local_collector.get("full_answer") or "")
                             continue
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Failed to parse action composer SSE chunk request_id=%s workspace_id=%s model=%s",
+                            get_request_id(),
+                            workspace_id,
+                            chosen_model,
+                            exc_info=True,
+                        )
                 yield raw_evt
         except Exception:
             logger.exception("Document composer failed")
