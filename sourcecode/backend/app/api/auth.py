@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import os
 import re
 import secrets
 import uuid
@@ -22,6 +23,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from starlette.responses import RedirectResponse
 from urllib.parse import urlsplit, urlunsplit
 
+import app.config as app_config
 from app.config import (
     APP_SECRET_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI,
     SESSION_HTTPS_ONLY, FRONTEND_BASE_URL,
@@ -51,8 +53,53 @@ PHONE_PATTERN = re.compile(r"^[0-9+\-\s().]{7,20}$")
 
 USER_SELECT_COLUMNS = (
     "id, email, first_name, last_name, name, phone, organization, "
-    "role_title, avatar_url, created_at, last_login_at, token_version"
+    "role_title, avatar_url, created_at, last_login_at, token_version, is_admin"
 )
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def _get_configured_admin_emails() -> set[str]:
+    env_raw = os.getenv("SYSTEM_ADMIN_EMAILS")
+    if env_raw is not None:
+        return {e.strip().lower() for e in env_raw.split(",") if e.strip()}
+    return set(app_config.SYSTEM_ADMIN_EMAILS)
+
+
+def _is_local_only_mode_enabled() -> bool:
+    env_raw = os.getenv("SYSTEM_LOCAL_ONLY_MODE")
+    if env_raw is not None:
+        return env_raw.strip().lower() == "true"
+    return bool(app_config.SYSTEM_LOCAL_ONLY_MODE)
+
+
+def _should_grant_admin_on_signup(conn, email: str) -> int:
+    """
+    Cấp quyền admin khi tạo tài khoản:
+    - Nếu cấu hình SYSTEM_ADMIN_EMAILS: chỉ email trong danh sách được cấp admin.
+    - Nếu không cấu hình (môi trường cài đặt cá nhân mới): chỉ tài khoản đầu tiên trong DB là admin.
+    """
+    admin_emails = _get_configured_admin_emails()
+    if admin_emails:
+        return 1 if email.strip().lower() in admin_emails else 0
+    existing = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+    return 1 if existing is None else 0
+
+
+def is_system_admin_user(user: Optional[Dict[str, Any]]) -> bool:
+    if not user:
+        return False
+    if bool(user.get("is_admin")):
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    return bool(email and email in _get_configured_admin_emails())
+
+
+def is_local_only_request(request: Request) -> bool:
+    """Chỉ cho phép chế độ local-only khi bật cờ SYSTEM_LOCAL_ONLY_MODE và kết nối gốc đi từ loopback."""
+    if not _is_local_only_mode_enabled():
+        return False
+    client_host = (request.client.host if request.client and request.client.host else "").strip().lower()
+    return client_host in _LOOPBACK_HOSTS
 
 
 class RegisterRequest(BaseModel):
@@ -167,6 +214,7 @@ def _public_user(row) -> Dict[str, Any]:
         "role_title": (row["role_title"] if "role_title" in keys else "") or "",
         "avatar_url": (row["avatar_url"] if "avatar_url" in keys else "") or "",
         "created_at": (row["created_at"] if "created_at" in keys else "") or "",
+        "is_admin": bool(row["is_admin"]) if "is_admin" in keys else False,
     }
 
 
@@ -257,6 +305,19 @@ def get_current_user_optional(authorization: Optional[str] = Header(default=None
         return None
 
 
+def require_system_admin_or_local(
+    request: Request,
+    user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Chặn người dùng thường thay đổi cấu hình phần cứng toàn server hoặc ép giải phóng RAM/VRAM."""
+    if is_system_admin_user(user) or is_local_only_request(request):
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Chỉ quản trị viên hệ thống (hoặc chế độ local-only) mới có quyền thao tác cấu hình phần cứng và bộ nhớ AI.",
+    )
+
+
 @router.post("/register", status_code=201)
 def register(req: RegisterRequest):
     email = req.email.strip().lower()
@@ -275,12 +336,13 @@ def register(req: RegisterRequest):
     user_id = str(uuid.uuid4())
     conn = get_db_connection()
     try:
+        is_admin = _should_grant_admin_on_signup(conn, email)
         conn.execute(
             """
             INSERT INTO users (
                 id, email, first_name, last_name, name,
-                phone, organization, role_title, password_hash, last_login_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                phone, organization, role_title, password_hash, is_admin, last_login_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             """,
             (
                 user_id,
@@ -292,6 +354,7 @@ def register(req: RegisterRequest):
                 organization,
                 role_title,
                 _hash_password(req.password),
+                is_admin,
             ),
         )
         _ensure_workspace(conn, user_id)
@@ -531,13 +594,14 @@ async def google_callback(request: Request):
             user_id = row["id"]
         else:
             user_id = str(uuid.uuid4())
+            is_admin = _should_grant_admin_on_signup(conn, email)
             conn.execute(
                 """
                 INSERT INTO users (
-                    id, email, first_name, last_name, name, avatar_url, google_sub, last_login_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    id, email, first_name, last_name, name, avatar_url, google_sub, is_admin, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 """,
-                (user_id, email, first_name, last_name, full_name, picture, google_sub),
+                (user_id, email, first_name, last_name, full_name, picture, google_sub, is_admin),
             )
         _ensure_workspace(conn, user_id)
         conn.commit()
