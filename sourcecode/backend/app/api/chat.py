@@ -39,6 +39,7 @@ from app.services.llm_service import (
 )
 from app.services.reranker_service import unload_reranker_model
 from app.services.retrieval_service import invalidate_workspace_vector_cache
+from app.services.resource_scope import assert_workspace_references
 from app.services.web_search_service import search_web
 
 router = APIRouter(prefix="/api/v1", tags=["Chat, Streaming & Conversations"])
@@ -152,15 +153,22 @@ def _ensure_conversation_record(
     model_name: str,
     notebook_id: Optional[str] = None,
 ) -> None:
-    row = conn.execute("SELECT id FROM chat_sessions WHERE id = ?", (conversation_id,)).fetchone()
+    assert_workspace_references(conn, workspace_id, notebook_id=notebook_id)
+    row = conn.execute(
+        "SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?",
+        (conversation_id, workspace_id),
+    ).fetchone()
     if not row:
-        conn.execute(
+        inserted = conn.execute(
             """
             INSERT INTO chat_sessions (id, workspace_id, notebook_id, title, mode, model_name)
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
             """,
             (conversation_id, workspace_id, notebook_id, title[:200], mode, model_name or DEFAULT_LLM_MODEL),
         )
+        if inserted.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện trong workspace")
 
 
 class HardwareProfileUpdateRequest(BaseModel):
@@ -279,17 +287,17 @@ async def free_system_memory(
 # 1. CHAT STREAMING & SYNCHRONOUS QUERY
 # =============================================================================
 
-def _load_recent_history_from_db(conn, session_id: str, limit: int = 8) -> List[Dict[str, Any]]:
+def _load_recent_history_from_db(conn, session_id: str, workspace_id: str, limit: int = 8) -> List[Dict[str, Any]]:
     """Tải các lượt hội thoại gần nhất kèm chunk_refs trích dẫn từ SQLite để khóa ngữ cảnh câu hỏi nối tiếp."""
     rows = conn.execute(
         """
         SELECT sender, content, citations_json
-        FROM chat_messages
-        WHERE session_id = ? AND content IS NOT NULL AND TRIM(content) != ''
-        ORDER BY created_at DESC, rowid DESC
+        FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+        WHERE m.session_id = ? AND s.workspace_id = ? AND m.content IS NOT NULL AND TRIM(m.content) != ''
+        ORDER BY m.created_at DESC, m.rowid DESC
         LIMIT ?
         """,
-        (session_id, limit),
+        (session_id, workspace_id, limit),
     ).fetchall()
     turns: List[Dict[str, Any]] = []
     for r in reversed(rows):
@@ -325,6 +333,10 @@ async def stream_chat_knowledge_base(
     history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
+        assert_workspace_references(
+            conn, req.workspace_id, notebook_id=req.notebook_id,
+            document_ids=[*(req.document_ids or []), *([req.selected_document_id] if req.selected_document_id is not None else [])],
+        )
         conv_id = req.conversation_id or str(uuid.uuid4())
         _ensure_conversation_record(
             conn,
@@ -336,7 +348,7 @@ async def stream_chat_knowledge_base(
             req.notebook_id,
         )
         if not history_turns and req.conversation_id:
-            history_turns = _load_recent_history_from_db(conn, conv_id)
+            history_turns = _load_recent_history_from_db(conn, conv_id, req.workspace_id)
 
         user_msg_id = str(uuid.uuid4())
         conn.execute(
@@ -360,10 +372,14 @@ async def stream_chat_knowledge_base(
     started_at = time.perf_counter()
 
     async def sse_event_stream():
+        reservation = ollama_queue.reserve()
         try:
-            if ollama_queue.is_busy():
-                yield format_sse_queue_event(ollama_queue.next_queue_position(), stream_kind="chat")
-            async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            if reservation.queued:
+                yield format_sse_queue_event(reservation.position, stream_kind="chat")
+            async with ollama_queue.acquire(
+                is_disconnected=request.is_disconnected,
+                reservation=reservation,
+            ):
                 async for chunk in stream_query(
                     workspace_id=req.workspace_id,
                     query=req.query,
@@ -391,6 +407,7 @@ async def stream_chat_knowledge_base(
                         yield f"data: {json.dumps(tail_payload, ensure_ascii=False)}\n\n"
                     yield chunk
         finally:
+            ollama_queue.release_reservation(reservation)
             full_ans = collector.get("full_answer", "")
             citations = collector.get("citations", [])
             action_res = collector.get("action_result")
@@ -406,18 +423,19 @@ async def stream_chat_knowledge_base(
                     db.execute(
                         """
                         INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
-                        VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
+                        SELECT ?, ?, 'assistant', ?, ?, ?, ?, ?, ?
+                        WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
                         """,
-                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), action_json, req.mode or "auto", elapsed, asst_model),
+                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), action_json, req.mode or "auto", elapsed, asst_model, conv_id, req.workspace_id),
                     )
                     db.execute(
                         """
                         UPDATE chat_sessions
                         SET updated_at = CURRENT_TIMESTAMP,
                             title = CASE WHEN title = 'Cuộc trò chuyện mới' THEN ? ELSE title END
-                        WHERE id = ?
+                        WHERE id = ? AND workspace_id = ?
                         """,
-                        (req.query[:60], conv_id),
+                        (req.query[:60], conv_id, req.workspace_id),
                     )
                     db.commit()
                 except Exception:
@@ -439,6 +457,7 @@ async def stream_chat_knowledge_base(
 @router.post("/chat/query")
 async def query_knowledge_base(
     req: ChatQueryRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
@@ -448,6 +467,10 @@ async def query_knowledge_base(
     history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
+        assert_workspace_references(
+            conn, req.workspace_id,
+            document_ids=[*(req.document_ids or []), *([req.selected_document_id] if req.selected_document_id is not None else [])],
+        )
         conv_id = req.conversation_id
         if conv_id:
             _ensure_conversation_record(
@@ -459,7 +482,7 @@ async def query_knowledge_base(
                 req.model or DEFAULT_LLM_MODEL,
             )
             if not history_turns:
-                history_turns = _load_recent_history_from_db(conn, conv_id)
+                history_turns = _load_recent_history_from_db(conn, conv_id, req.workspace_id)
             user_msg_id = str(uuid.uuid4())
             conn.execute(
                 """
@@ -473,7 +496,7 @@ async def query_knowledge_base(
         conn.close()
 
     started_at = time.perf_counter()
-    async with ollama_queue.acquire():
+    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
         result = await answer_query(
             workspace_id=req.workspace_id,
             query=req.query,
@@ -500,7 +523,8 @@ async def query_knowledge_base(
             conn.execute(
                 """
                 INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
-                VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
+                SELECT ?, ?, 'assistant', ?, ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
                 """,
                 (
                     asst_msg_id,
@@ -511,6 +535,8 @@ async def query_knowledge_base(
                     req.mode or "auto",
                     elapsed,
                     result.get("model_used"),
+                    req.conversation_id,
+                    req.workspace_id,
                 ),
             )
             conn.execute(
@@ -518,9 +544,9 @@ async def query_knowledge_base(
                 UPDATE chat_sessions
                 SET updated_at = CURRENT_TIMESTAMP,
                     title = CASE WHEN title = 'Cuộc trò chuyện mới' THEN ? ELSE title END
-                WHERE id = ?
+                WHERE id = ? AND workspace_id = ?
                 """,
-                (req.query[:60], req.conversation_id),
+                (req.query[:60], req.conversation_id, req.workspace_id),
             )
             conn.commit()
         finally:
@@ -598,6 +624,7 @@ def create_conversation(
     conn = get_db_connection()
     try:
         _assert_workspace_ownership(conn, workspace_id, user["id"])
+        assert_workspace_references(conn, workspace_id, notebook_id=req.notebook_id)
         conv_id = str(uuid.uuid4())
         conn.execute(
             """
@@ -607,7 +634,7 @@ def create_conversation(
             (conv_id, workspace_id, req.notebook_id, req.title.strip(), req.mode, req.model_name or DEFAULT_LLM_MODEL),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (conv_id,)).fetchone()
+        row = conn.execute("SELECT * FROM chat_sessions WHERE id = ? AND workspace_id = ?", (conv_id, workspace_id)).fetchone()
         return {
             "conversation": {
                 "id": row["id"],
@@ -671,7 +698,7 @@ def get_conversation_messages(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -683,12 +710,13 @@ def get_conversation_messages(
 
         rows = conn.execute(
             """
-            SELECT id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used, created_at
-            FROM chat_messages
-            WHERE session_id = ?
-            ORDER BY created_at ASC
+            SELECT m.id, m.sender, m.content, m.citations_json, m.action_json, m.mode_used,
+                   m.latency_seconds, m.model_used, m.created_at
+            FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+            WHERE m.session_id = ? AND s.workspace_id = ?
+            ORDER BY m.created_at ASC
             """,
-            (conversation_id,),
+            (conversation_id, session["workspace_id"]),
         ).fetchall()
 
         messages = []
@@ -747,7 +775,7 @@ def add_conversation_message(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -762,13 +790,14 @@ def add_conversation_message(
         conn.execute(
             """
             INSERT INTO chat_messages (id, session_id, sender, content, citations_json, mode_used)
-            VALUES (?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
             """,
-            (msg_id, conversation_id, req.role, req.content, citations_json, req.mode_used),
+            (msg_id, conversation_id, req.role, req.content, citations_json, req.mode_used, conversation_id, session["workspace_id"]),
         )
         conn.execute(
-            "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (conversation_id,),
+            "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND workspace_id = ?",
+            (conversation_id, session["workspace_id"]),
         )
         conn.commit()
         return {"message_id": msg_id, "status": "saved"}
@@ -789,7 +818,7 @@ def update_conversation(
     try:
         session = conn.execute(
             """
-            SELECT s.id, s.title, s.mode
+            SELECT s.id, s.workspace_id, s.title, s.mode, s.notebook_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -799,15 +828,17 @@ def update_conversation(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
+        assert_workspace_references(conn, session["workspace_id"], notebook_id=req.notebook_id)
         new_title = req.title.strip() if req.title is not None else session["title"]
         new_mode = req.mode if req.mode is not None else session["mode"]
+        notebook_id = req.notebook_id if "notebook_id" in req.model_fields_set else session["notebook_id"]
         conn.execute(
             """
             UPDATE chat_sessions
-            SET title = ?, mode = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            SET title = ?, mode = ?, notebook_id = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND workspace_id = ?
             """,
-            (new_title, new_mode, conversation_id),
+            (new_title, new_mode, notebook_id, conversation_id, session["workspace_id"]),
         )
         conn.commit()
         return {"message": "Đã cập nhật cuộc trò chuyện", "title": new_title}
@@ -827,7 +858,7 @@ def delete_conversation(
     try:
         session = conn.execute(
             """
-            SELECT s.id, s.title
+            SELECT s.id, s.workspace_id, s.title
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -837,8 +868,11 @@ def delete_conversation(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
-        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (conversation_id,))
-        conn.execute("DELETE FROM chat_sessions WHERE id = ?", (conversation_id,))
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN (SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?)",
+            (conversation_id, session["workspace_id"]),
+        )
+        conn.execute("DELETE FROM chat_sessions WHERE id = ? AND workspace_id = ?", (conversation_id, session["workspace_id"]))
         conn.commit()
         return {"message": f"Đã xóa cuộc trò chuyện '{session['title']}'"}
     finally:
@@ -857,7 +891,7 @@ def clear_conversation_messages(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -867,7 +901,10 @@ def clear_conversation_messages(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
-        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (conversation_id,))
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN (SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?)",
+            (conversation_id, session["workspace_id"]),
+        )
         conn.commit()
         return {"message": "Đã xóa sạch lịch sử tin nhắn của cuộc trò chuyện"}
     finally:

@@ -17,6 +17,7 @@ import app.database as db_mod  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.concurrency_service import (  # noqa: E402
     OllamaConcurrencyManager,
+    QueueReservation,
     SlidingWindowRateLimiter,
     auth_rate_limiter,
     format_sse_queue_event,
@@ -104,6 +105,86 @@ class ConcurrencyQueueTestCase(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_reserve_assigns_unique_monotonic_positions_and_releases_on_abandon(self):
+        async def _run():
+            mgr = OllamaConcurrencyManager(max_concurrency=1)
+            holder_started = asyncio.Event()
+            release_holder = asyncio.Event()
+
+            async def holder():
+                async with mgr.acquire():
+                    holder_started.set()
+                    await release_holder.wait()
+
+            holder_task = asyncio.create_task(holder())
+            await holder_started.wait()
+
+            # 2 request gọi reserve() đồng bộ liên tiếp trước khi yield SSE -> nhận đúng #1 và #2
+            r1 = mgr.reserve()
+            r2 = mgr.reserve()
+            self.assertTrue(r1.queued)
+            self.assertTrue(r2.queued)
+            self.assertEqual(r1.position, 1)
+            self.assertEqual(r2.position, 2)
+            self.assertEqual(mgr.get_status()["waiting"], 2)
+
+            # Nếu request 2 bỏ cuộc trước khi vào acquire(), release_reservation() phải giảm waiting
+            mgr.release_reservation(r2)
+            self.assertEqual(mgr.get_status()["waiting"], 1)
+
+            async def waiter1():
+                async with mgr.acquire(reservation=r1) as was_queued:
+                    self.assertTrue(was_queued)
+
+            w1_task = asyncio.create_task(waiter1())
+            await asyncio.sleep(0.02)
+            release_holder.set()
+            await asyncio.gather(holder_task, w1_task)
+            self.assertEqual(mgr.get_status()["active"], 0)
+            self.assertEqual(mgr.get_status()["waiting"], 0)
+
+        asyncio.run(_run())
+
+    def test_cancel_race_when_acquire_task_completes_simultaneously_releases_permit(self):
+        async def _run():
+            mgr = OllamaConcurrencyManager(max_concurrency=1)
+            holder_started = asyncio.Event()
+            release_holder = asyncio.Event()
+
+            async def holder():
+                async with mgr.acquire():
+                    holder_started.set()
+                    await release_holder.wait()
+
+            holder_task = asyncio.create_task(holder())
+            await holder_started.wait()
+
+            async def never_disconnected():
+                return False
+
+            async def waiter():
+                async with mgr.acquire(is_disconnected=never_disconnected):
+                    await asyncio.sleep(1)
+
+            waiter_task = asyncio.create_task(waiter())
+            await asyncio.sleep(0.03)
+
+            # Giải phóng holder và hủy waiter cùng tick để mô phỏng race khi acquire_task vừa kịp nhận permit
+            release_holder.set()
+            waiter_task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter_task
+            await holder_task
+
+            # Permit duy nhất không được rò rỉ -> acquire mới phải vào ngay lập tức
+            self.assertFalse(mgr.is_busy())
+            async with mgr.acquire() as was_queued:
+                self.assertFalse(was_queued)
+            self.assertEqual(mgr.get_status()["active"], 0)
+            self.assertEqual(mgr.get_status()["waiting"], 0)
+
+        asyncio.run(_run())
+
     def test_sse_queue_event_formatting(self):
         chat_ev = format_sse_queue_event(2, stream_kind="chat")
         self.assertIn("Đang xếp hàng chờ AI...", chat_ev)
@@ -132,9 +213,11 @@ class AuthRateLimitAndSseQueueApiTestCase(unittest.TestCase):
         db_mod.DATABASE_PATH = db_mod.DATA_DIR / "test_rl.db"
         db_mod.init_db()
         auth_rate_limiter.configure(max_requests=10, window_seconds=60)
+        auth_rate_limiter.reset()
 
     def tearDown(self):
         auth_rate_limiter.configure(max_requests=10, window_seconds=60)
+        auth_rate_limiter.reset()
         db_mod.DATABASE_PATH = self.orig_db_path
         db_mod.DATA_DIR = self.orig_data_dir
         db_mod.UPLOAD_DIR = self.orig_db_upload
@@ -152,9 +235,29 @@ class AuthRateLimitAndSseQueueApiTestCase(unittest.TestCase):
         self.assertTrue(limiter.check("auth_login", "2.2.2.2")[0])
         self.assertTrue(limiter.check("auth_register", "1.1.1.1")[0])
 
+    def test_sliding_window_rate_limiter_prunes_expired_keys_and_enforces_max_keys_lru(self):
+        # 1. Giới hạn LRU max_keys chống botnet/IPv6 rotation phình bộ nhớ vô hạn
+        limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60, max_keys=20, prune_interval=100)
+        for idx in range(60):
+            allowed, _ = limiter.check("auth_login", f"10.0.0.{idx}")
+            self.assertTrue(allowed)
+        self.assertLessEqual(limiter.tracked_keys_count(), 20)
+
+        # 2. Dọn định kỳ các key đã hết hạn
+        with patch("app.services.concurrency_service.time.monotonic", return_value=1000.0):
+            short_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=10, max_keys=50, prune_interval=2)
+            short_limiter.check("auth_login", "1.2.3.4")
+            short_limiter.check("auth_login", "1.2.3.5")
+            self.assertEqual(short_limiter.tracked_keys_count(), 2)
+        with patch("app.services.concurrency_service.time.monotonic", return_value=1020.0):
+            short_limiter.check("auth_login", "9.9.9.9")
+            short_limiter.check("auth_login", "9.9.9.8")
+            # 2 IP cũ đã hết cửa sổ 10s phải bị xóa sạch, chỉ còn 2 IP mới
+            self.assertEqual(short_limiter.tracked_keys_count(), 2)
+
     def test_auth_login_and_register_enforce_10_req_per_minute_per_ip(self):
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
 
             # 10 request đăng nhập đầu tiên được phép (trả 401 do sai mật khẩu)
             for _ in range(10):
@@ -197,7 +300,7 @@ class AuthRateLimitAndSseQueueApiTestCase(unittest.TestCase):
 
     def test_chat_stream_emits_queued_sse_event_when_ollama_busy(self):
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg = client.post(
                 "/api/v1/auth/register",
                 json={"email": "queue@example.com", "password": "Password123!", "name": "Queue User"},
@@ -212,8 +315,12 @@ class AuthRateLimitAndSseQueueApiTestCase(unittest.TestCase):
                 yield 'data: {"delta": "Xong rồi!"}\n\n'
                 yield "data: [DONE]\n\n"
 
-            with patch.object(ollama_queue, "is_busy", return_value=True), \
-                 patch.object(ollama_queue, "next_queue_position", return_value=1), \
+            def fake_reserve():
+                state = ollama_queue._get_state()
+                state.waiting += 1
+                return QueueReservation(state=state, queued=True, position=1)
+
+            with patch.object(ollama_queue, "reserve", side_effect=fake_reserve), \
                  patch("app.api.chat.stream_query", side_effect=fake_stream):
                 resp = client.post(
                     "/api/v1/chat/stream",

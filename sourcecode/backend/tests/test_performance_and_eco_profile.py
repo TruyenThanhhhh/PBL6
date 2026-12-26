@@ -177,7 +177,7 @@ class PerformanceAndEcoProfileTestCase(unittest.TestCase):
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
             with patch("app.api.chat.check_ollama_status", new_callable=AsyncMock) as mock_ol:
                 mock_ol.return_value = {"running": True, "available_models": ["qwen2.5:3b"], "message": "ok"}
-                client = TestClient(app)
+                client = TestClient(app, base_url="http://localhost")
                 reg = client.post(
                     "/api/v1/auth/register",
                     json={"email": "perf@example.com", "password": "Password123!", "name": "Perf User"},

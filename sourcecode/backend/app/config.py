@@ -52,6 +52,19 @@ WEB_SEARCH_TIMEOUT = float(os.getenv("WEB_SEARCH_TIMEOUT", "5"))
 UPLOAD_MAX_BYTES = int(os.getenv("UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
 
 # Authentication and Google OpenID Connect
+from urllib.parse import urlsplit
+
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5174").rstrip("/")
+_frontend_url = urlsplit(FRONTEND_BASE_URL)
+if (
+    _frontend_url.scheme not in {"http", "https"} or not _frontend_url.hostname
+    or _frontend_url.username is not None or _frontend_url.password is not None
+    or _frontend_url.path or _frontend_url.query or _frontend_url.fragment
+):
+    raise ValueError("FRONTEND_BASE_URL must be an absolute HTTP(S) origin")
+TRUSTED_HOSTS = [
+    host.strip() for host in os.getenv("TRUSTED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()
+]
 APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "dev-only-change-this-secret-before-deploying")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")

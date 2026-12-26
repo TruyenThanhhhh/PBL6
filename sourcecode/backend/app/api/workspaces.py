@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, UploadFile, File, Form, HTTPException, Depends
+from fastapi import APIRouter, Body, UploadFile, File, Form, HTTPException, Depends, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -17,6 +17,7 @@ from app.services.document_service import (
     reindex_document_embeddings,
 )
 from app.services.llm_service import decode_symbol_pua_text
+from app.services.resource_scope import assert_workspace_references
 from app.services.workspace_ai_service import (
     generate_and_apply_workspace_metadata,
     generate_unique_default_workspace_name,
@@ -26,7 +27,7 @@ from app.services.workspace_ai_service import (
     upsert_workspace_embedding,
 )
 from app.config import DEFAULT_LLM_MODEL, UPLOAD_MAX_BYTES
-from app.api.auth import get_current_user, get_current_user_optional
+from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/api/v1", tags=["Workspaces & Documents"])
 logger = logging.getLogger(__name__)
@@ -259,7 +260,7 @@ async def create_notebook(
         (notebook_id, workspace_id, req.name.strip(), req.description.strip()),
     )
     conn.commit()
-    row = conn.execute("SELECT * FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+    row = conn.execute("SELECT * FROM notebooks WHERE id = ? AND workspace_id = ?", (notebook_id, workspace_id)).fetchone()
     conn.close()
     await run_in_threadpool(upsert_workspace_embedding, workspace_id)
     return {"notebook": dict(row)}
@@ -277,7 +278,7 @@ async def delete_notebook(notebook_id: str, user: Dict[str, Any] = Depends(get_c
         conn.close()
         raise HTTPException(status_code=404, detail="Không tìm thấy notebook")
     ws_id = owned["workspace_id"]
-    conn.execute("DELETE FROM notebooks WHERE id = ?", (notebook_id,))
+    conn.execute("DELETE FROM notebooks WHERE id = ? AND workspace_id = ?", (notebook_id, ws_id))
     conn.commit()
     conn.close()
     await run_in_threadpool(upsert_workspace_embedding, ws_id)
@@ -310,7 +311,14 @@ async def upload_document(
 ):
     conn = get_db_connection()
     _assert_workspace_owner(conn, workspace_id, user["id"])
-    conn.close()
+    try:
+        assert_workspace_references(
+            conn, workspace_id,
+            notebook_id=(notebook_id or "").strip() or None,
+            document_ids=[replace_document_id.strip()] if replace_document_id and replace_document_id.strip() else None,
+        )
+    finally:
+        conn.close()
 
     content = await file.read(UPLOAD_MAX_BYTES + 1)
     if len(content) > UPLOAD_MAX_BYTES:
@@ -330,6 +338,8 @@ async def upload_document(
             effective_date,
             auto_version,
         )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except Exception as exc:
@@ -378,14 +388,14 @@ async def delete_document(document_id: str, user: Dict[str, Any] = Depends(get_c
     vg_id = row["version_group_id"]
     was_latest = bool(row["is_latest"])
 
-    cursor.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document_id,))
+    cursor.execute("DELETE FROM chunks_fts WHERE document_id = ? AND workspace_id = ?", (document_id, ws_id))
     cursor.execute(
         "DELETE FROM chunk_embeddings WHERE chunk_id IN "
-        "(SELECT id FROM document_chunks WHERE document_id = ?)",
-        (document_id,),
+        "(SELECT id FROM document_chunks WHERE document_id = ? AND workspace_id = ?)",
+        (document_id, ws_id),
     )
-    cursor.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
-    cursor.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+    cursor.execute("DELETE FROM document_chunks WHERE document_id = ? AND workspace_id = ?", (document_id, ws_id))
+    cursor.execute("DELETE FROM documents WHERE id = ? AND workspace_id = ?", (document_id, ws_id))
 
     if was_latest and vg_id:
         prev_row = cursor.execute(
@@ -399,8 +409,8 @@ async def delete_document(document_id: str, user: Dict[str, Any] = Depends(get_c
         ).fetchone()
         if prev_row:
             cursor.execute(
-                "UPDATE documents SET is_latest = 1, superseded_by = NULL WHERE id = ?",
-                (prev_row["id"],),
+                "UPDATE documents SET is_latest = 1, superseded_by = NULL WHERE id = ? AND workspace_id = ?",
+                (prev_row["id"], ws_id),
             )
 
     conn.commit()
@@ -482,7 +492,7 @@ def get_document_chunk(
 @router.get("/documents/{document_id}")
 def get_document_detail(
     document_id: str,
-    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+    user: Dict[str, Any] = Depends(get_current_user),
 ):
     conn = get_db_connection()
     row = conn.execute(
@@ -490,14 +500,12 @@ def get_document_detail(
         SELECT d.*, w.name AS workspace_name, w.owner_user_id
         FROM documents d
         JOIN workspaces w ON w.id = d.workspace_id
-        WHERE d.id = ?
+        WHERE d.id = ? AND w.owner_user_id = ?
         """,
-        (document_id,),
+        (document_id, user["id"]),
     ).fetchone()
     conn.close()
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
-    if user and row["owner_user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
     doc = dict(row)
     doc.pop("owner_user_id", None)
@@ -507,10 +515,10 @@ def get_document_detail(
 @router.get("/documents/{document_id}/chunks")
 def get_document_chunks(
     document_id: str,
-    page: Optional[int] = None,
-    limit: Optional[int] = None,
-    offset: Optional[int] = None,
-    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: int = Query(default=200, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
 ):
     conn = get_db_connection()
     doc_row = conn.execute(
@@ -518,14 +526,11 @@ def get_document_chunks(
         SELECT d.*, w.name AS workspace_name, w.owner_user_id
         FROM documents d
         JOIN workspaces w ON w.id = d.workspace_id
-        WHERE d.id = ?
+        WHERE d.id = ? AND w.owner_user_id = ?
         """,
-        (document_id,),
+        (document_id, user["id"]),
     ).fetchone()
     if not doc_row:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
-    if user and doc_row["owner_user_id"] != user["id"]:
         conn.close()
         raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
 
@@ -541,12 +546,8 @@ def get_document_chunks(
 
     query += " ORDER BY chunk_index ASC"
 
-    if limit is not None and limit > 0:
-        query += " LIMIT ?"
-        params.append(limit)
-        if offset is not None and offset >= 0:
-            query += " OFFSET ?"
-            params.append(offset)
+    query += " LIMIT ? OFFSET ?"
+    params.extend((limit, offset))
 
     cursor = conn.cursor()
     cursor.execute(query, tuple(params))
@@ -617,20 +618,18 @@ async def rebuild_document(document_id: str, user: Dict[str, Any] = Depends(get_
 @router.get("/documents/{document_id}/guide")
 async def get_document_guide(
     document_id: str,
-    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+    user: Dict[str, Any] = Depends(get_current_user),
 ):
     """Trả về Source Guide kiểu NotebookLM: tóm tắt cấu trúc, danh sách chủ đề và câu hỏi gợi ý."""
     conn = get_db_connection()
     row = conn.execute(
         """SELECT d.id, w.owner_user_id FROM documents d
            JOIN workspaces w ON w.id = d.workspace_id
-           WHERE d.id = ?""",
-        (document_id,),
+           WHERE d.id = ? AND w.owner_user_id = ?""",
+        (document_id, user["id"]),
     ).fetchone()
     conn.close()
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
-    if user and row["owner_user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
     try:
         return await run_in_threadpool(build_document_guide, document_id)
@@ -663,6 +662,14 @@ async def create_note(
 ):
     conn = get_db_connection()
     _assert_workspace_owner(conn, workspace_id, user["id"])
+    try:
+        assert_workspace_references(
+            conn, workspace_id, notebook_id=req.notebook_id,
+            document_ids=[req.document_id] if req.document_id is not None else None,
+        )
+    except HTTPException:
+        conn.close()
+        raise
     note_id = str(uuid.uuid4())
     conn.execute(
         "INSERT INTO notes (id, workspace_id, notebook_id, document_id, title, content) VALUES (?, ?, ?, ?, ?, ?)",
@@ -755,13 +762,11 @@ def create_study_artifact(
     _assert_workspace_owner(conn, workspace_id, user["id"])
 
     doc_id = req.document_id
-    if doc_id:
-        doc_exists = conn.execute(
-            "SELECT 1 FROM documents WHERE id = ? AND workspace_id = ?",
-            (doc_id, workspace_id),
-        ).fetchone()
-        if not doc_exists:
-            doc_id = None
+    try:
+        assert_workspace_references(conn, workspace_id, document_ids=[doc_id] if doc_id is not None else None)
+    except HTTPException:
+        conn.close()
+        raise
 
     artifact_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

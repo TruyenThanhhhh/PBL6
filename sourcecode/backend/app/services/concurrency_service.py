@@ -7,7 +7,7 @@ import math
 import threading
 import time
 import weakref
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, Optional, Tuple
 
@@ -26,6 +26,17 @@ class _LoopSemaphoreState:
         self.semaphore = asyncio.Semaphore(self.limit)
         self.active = 0
         self.waiting = 0
+
+
+class QueueReservation:
+    """Phiếu đặt chỗ đồng bộ để loại bỏ TOCTOU race khi gửi SSE vị trí hàng đợi trước lúc acquire()."""
+
+    def __init__(self, state: _LoopSemaphoreState, queued: bool, position: int) -> None:
+        self.state = state
+        self.queued = queued
+        self.position = position
+        self.consumed = False
+        self.released = False
 
 
 class OllamaConcurrencyManager:
@@ -76,24 +87,58 @@ class OllamaConcurrencyManager:
 
     def is_busy(self) -> bool:
         state = self._get_state()
-        return state.semaphore.locked()
+        return state.semaphore.locked() or state.active >= state.limit or state.waiting > 0
 
     def next_queue_position(self) -> int:
         state = self._get_state()
         return state.waiting + 1
 
+    def reserve(self) -> QueueReservation:
+        """
+        Đặt chỗ đồng bộ (không await) trước khi yield SSE 'Đang xếp hàng chờ AI...'.
+        Đảm bảo các request đến gần nhau nhận vị trí #1, #2... chính xác không bị TOCTOU race.
+        """
+        state = self._get_state()
+        if state.semaphore.locked() or state.active >= state.limit or state.waiting > 0:
+            state.waiting += 1
+            return QueueReservation(state=state, queued=True, position=state.waiting)
+        return QueueReservation(state=state, queued=False, position=0)
+
+    def release_reservation(self, reservation: Optional[QueueReservation]) -> None:
+        """Giải phóng phiếu đặt chỗ nếu coroutine thoát trước khi kịp vào acquire()."""
+        if (
+            reservation is not None
+            and reservation.queued
+            and not reservation.consumed
+            and not reservation.released
+        ):
+            reservation.released = True
+            reservation.state.waiting = max(0, reservation.state.waiting - 1)
+
     @asynccontextmanager
     async def acquire(
         self,
         is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
+        reservation: Optional[QueueReservation] = None,
     ) -> AsyncIterator[bool]:
         """
         Xin slot thực thi Ollama. Trả về `was_queued=True` nếu phải xếp hàng chờ.
         Nếu `is_disconnected` được truyền vào và client ngắt kết nối khi đang chờ hàng đợi, hủy chờ ngay.
         """
         state = self._get_state()
-        was_queued = state.semaphore.locked()
-        state.waiting += 1
+        if (
+            reservation is not None
+            and reservation.state is state
+            and reservation.queued
+            and not reservation.consumed
+            and not reservation.released
+        ):
+            reservation.consumed = True
+            was_queued = True
+        else:
+            was_queued = state.semaphore.locked() or state.active >= state.limit
+            state.waiting += 1
+
         acquired = False
         try:
             if is_disconnected is None:
@@ -104,11 +149,6 @@ class OllamaConcurrencyManager:
                 try:
                     while not acquire_task.done():
                         if await is_disconnected():
-                            acquire_task.cancel()
-                            try:
-                                await acquire_task
-                            except asyncio.CancelledError:
-                                pass
                             raise asyncio.CancelledError("Client disconnected while waiting in AI queue")
                         done, _ = await asyncio.wait({acquire_task}, timeout=0.2)
                         if done:
@@ -122,8 +162,13 @@ class OllamaConcurrencyManager:
                             await acquire_task
                         except BaseException:
                             pass
-                    elif not acquired and not acquire_task.cancelled() and acquire_task.exception() is None:
-                        # Task acquired right as we were cancelled; release immediately
+                    if (
+                        not acquired
+                        and acquire_task.done()
+                        and not acquire_task.cancelled()
+                        and acquire_task.exception() is None
+                    ):
+                        # Task đã kịp nhận permit ngay lúc bị cancel -> trả permit lập tức để chống deadlock
                         state.semaphore.release()
                     raise
 
@@ -171,50 +216,85 @@ def format_sse_queue_event(queue_position: int, stream_kind: str = "chat") -> st
 
 
 class SlidingWindowRateLimiter:
-    """Rate limiter cửa sổ trượt (sliding window) theo (bucket, IP) trong bộ nhớ, an toàn đa luồng."""
+    """
+    Rate limiter cửa sổ trượt (sliding window) theo (bucket, IP) trong bộ nhớ, an toàn đa luồng.
+    Tự động dọn các key đã hết hạn định kỳ và giới hạn số key tối đa theo LRU để chống rò rỉ bộ nhớ.
+    """
 
     def __init__(
         self,
         max_requests: int = AUTH_RATE_LIMIT_MAX_REQUESTS,
         window_seconds: int = AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        max_keys: int = 10_000,
+        prune_interval: int = 256,
     ) -> None:
         self._max_requests = max(1, int(max_requests))
         self._window_seconds = max(1, int(window_seconds))
+        self._max_keys = max(16, int(max_keys))
+        self._prune_interval = max(1, int(prune_interval))
+        self._checks_since_prune = 0
         self._lock = threading.Lock()
-        self._hits: Dict[Tuple[str, str], Deque[float]] = {}
-        self._db_scope: Optional[str] = None
+        self._hits: "OrderedDict[Tuple[str, str], Deque[float]]" = OrderedDict()
 
-    def configure(self, max_requests: int, window_seconds: int) -> None:
+    def configure(
+        self,
+        max_requests: int,
+        window_seconds: int,
+        max_keys: Optional[int] = None,
+    ) -> None:
         with self._lock:
             self._max_requests = max(1, int(max_requests))
             self._window_seconds = max(1, int(window_seconds))
+            if max_keys is not None:
+                self._max_keys = max(16, int(max_keys))
+            self._checks_since_prune = 0
             self._hits.clear()
 
     def reset(self) -> None:
         with self._lock:
+            self._checks_since_prune = 0
             self._hits.clear()
 
-    def check(self, bucket: str, client_ip: str) -> Tuple[bool, int]:
-        from app import database as db_mod
+    def tracked_keys_count(self) -> int:
+        with self._lock:
+            return len(self._hits)
 
-        current_db = str(db_mod.DATABASE_PATH)
+    def _prune_expired_locked(self, cutoff: float) -> None:
+        stale_keys = []
+        for k, dq in self._hits.items():
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if not dq:
+                stale_keys.append(k)
+        for k in stale_keys:
+            del self._hits[k]
+
+    def check(self, bucket: str, client_ip: str) -> Tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - self._window_seconds
         key = (bucket, client_ip or "unknown")
         with self._lock:
-            if self._db_scope is not None and self._db_scope != current_db:
-                self._hits.clear()
-            self._db_scope = current_db
+            self._checks_since_prune += 1
+            if self._checks_since_prune >= self._prune_interval or len(self._hits) >= self._max_keys:
+                self._prune_expired_locked(cutoff)
+                self._checks_since_prune = 0
 
             dq = self._hits.get(key)
             if dq is None:
+                while len(self._hits) >= self._max_keys:
+                    self._hits.popitem(last=False)
                 dq = deque()
                 self._hits[key] = dq
+            else:
+                self._hits.move_to_end(key)
+
             while dq and dq[0] <= cutoff:
                 dq.popleft()
+
             if len(dq) >= self._max_requests:
                 retry_after = max(1, int(math.ceil(self._window_seconds - (now - dq[0]))))
                 return False, retry_after
+
             dq.append(now)
             return True, 0
 
