@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.auth import get_current_user
 from app.database import get_db_connection
+from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.resource_scope import assert_workspace_references
 from app.services.research_service import (
     assert_research_project_scope,
@@ -73,19 +74,29 @@ async def stream_workspace_research(
     _assert_workspace_owner(workspace_id, user["id"], req)
 
     async def event_gen():
-        async for chunk in stream_research_synthesis(
-            workspace_id=workspace_id,
-            question=req.question,
-            title=req.title,
-            project_id=req.project_id,
-            notebook_id=req.notebook_id,
-            document_ids=req.document_ids,
-            allow_web=req.allow_web,
-            mode=req.mode,
-            model=req.model,
-            is_disconnected=request.is_disconnected,
-        ):
-            yield chunk
+        reservation = ollama_queue.reserve()
+        try:
+            if reservation.queued:
+                yield format_sse_queue_event(reservation.position, stream_kind="research")
+            async with ollama_queue.acquire(
+                is_disconnected=request.is_disconnected,
+                reservation=reservation,
+            ):
+                async for chunk in stream_research_synthesis(
+                    workspace_id=workspace_id,
+                    question=req.question,
+                    title=req.title,
+                    project_id=req.project_id,
+                    notebook_id=req.notebook_id,
+                    document_ids=req.document_ids,
+                    allow_web=req.allow_web,
+                    mode=req.mode,
+                    model=req.model,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    yield chunk
+        finally:
+            ollama_queue.release_reservation(reservation)
 
     return StreamingResponse(
         event_gen(),
@@ -102,20 +113,22 @@ async def stream_workspace_research(
 async def synthesize_workspace_research(
     workspace_id: str,
     req: ResearchSynthesizeRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     _assert_workspace_owner(workspace_id, user["id"], req)
-    project = await synthesize_research_project_sync(
-        workspace_id=workspace_id,
-        question=req.question,
-        title=req.title,
-        project_id=req.project_id,
-        notebook_id=req.notebook_id,
-        document_ids=req.document_ids,
-        allow_web=req.allow_web,
-        mode=req.mode,
-        model=req.model,
-    )
+    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+        project = await synthesize_research_project_sync(
+            workspace_id=workspace_id,
+            question=req.question,
+            title=req.title,
+            project_id=req.project_id,
+            notebook_id=req.notebook_id,
+            document_ids=req.document_ids,
+            allow_web=req.allow_web,
+            mode=req.mode,
+            model=req.model,
+        )
     return {"project": project}
 
 
