@@ -35,6 +35,7 @@ import { deleteDocumentApi, fetchAllDocumentChunks } from "@/services/api"
 import { parseDocumentChunks, type ParsedDocumentChunk } from "@/services/source-service"
 import { useAppStore } from "@/store/app-store"
 import { fileKindFromName, formatBytes, formatDate } from "@/utils/format"
+import { toSafeHttpUrl } from "@/utils/url"
 import type { KnowledgeDocument } from "@/types"
 
 export function SourceViewerPage() {
@@ -249,6 +250,7 @@ export function SourceViewerPage() {
   // Trường hợp nguồn Web hoặc tài liệu đã bị xóa
   if (!doc) {
     if (citation && citation.sourceKind === "web") {
+      const safeCitationUrl = toSafeHttpUrl(citation.url)
       return (
         <div className="mx-auto max-w-3xl px-4 py-10 md:px-8">
           <div className="mb-4 flex items-center justify-between">
@@ -267,14 +269,14 @@ export function SourceViewerPage() {
               <h1 className="text-lg font-semibold text-[#172B29]">{citation.documentName}</h1>
               <Badge tone="neutral">Nguồn Web</Badge>
             </div>
-            {citation.url ? (
+            {safeCitationUrl ? (
               <a
-                href={citation.url}
+                href={safeCitationUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="mt-2 inline-flex items-center gap-1 text-xs text-[#087F73] underline"
               >
-                <span>{citation.url}</span>
+                <span>{safeCitationUrl}</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
