@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import { Badge, Button, EmptyState, Tooltip } from "@/components/ui"
 import { ExportFormatMenu } from "@/components/common/ExportFormatMenu"
+import { WindowedChunkFeed } from "@/components/common/VirtualChunkList"
 import { fetchDocumentChunks, type DocumentChunkRecord } from "@/services/api"
 import { buildSourceViewerHref, resolveCitationEvidence } from "@/services/source-service"
 import { useAppStore } from "@/store/app-store"
@@ -553,38 +554,54 @@ export function CitationPanel({
                   </div>
                 </div>
               ) : (
-                contextChunks.map((chunk) => {
-                  const isTarget =
-                    contextEvidence.citation.chunkIndex != null &&
-                    chunk.chunk_index === contextEvidence.citation.chunkIndex
-                  return (
-                    <div
-                      key={chunk.id}
-                      className={cn(
-                        "rounded-xl border p-3.5 transition-all",
-                        isTarget
-                          ? "border-[#087F73] bg-[#E8F4F2]/75 ring-2 ring-[#087F73]/25"
-                          : "border-[#DCE7E4] bg-white",
-                      )}
-                    >
-                      <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#647C79]">
-                        <span className="font-semibold text-[#172B29]">
-                          Đoạn #{chunk.chunk_index} · Trang {chunk.page_number}
-                        </span>
-                        {isTarget ? (
-                          <span className="rounded bg-[#087F73] px-2 py-0.5 text-[10px] font-semibold text-white">
-                            Trích dẫn đang xem
+                <WindowedChunkFeed
+                  items={contextChunks}
+                  itemKey={(chunk) => chunk.id}
+                  initialWindow={20}
+                  step={20}
+                  className="space-y-3"
+                  resetKey={`${contextEvidence.citation.documentId ?? ""}:${contextEvidence.citation.chunkIndex ?? ""}`}
+                  anchorIndex={
+                    contextEvidence.citation.chunkIndex != null
+                      ? contextChunks.findIndex(
+                          (chunk) => chunk.chunk_index === contextEvidence.citation.chunkIndex,
+                        )
+                      : null
+                  }
+                  renderItem={(chunk) => {
+                    const isTarget =
+                      contextEvidence.citation.chunkIndex != null &&
+                      chunk.chunk_index === contextEvidence.citation.chunkIndex
+                    return (
+                      <div
+                        className={cn(
+                          "rounded-xl border p-3.5 transition-all",
+                          isTarget
+                            ? "border-[#087F73] bg-[#E8F4F2]/75 ring-2 ring-[#087F73]/25"
+                            : "border-[#DCE7E4] bg-white",
+                        )}
+                      >
+                        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#647C79]">
+                          <span className="font-semibold text-[#172B29]">
+                            Đoạn #{chunk.chunk_index} · Trang {chunk.page_number}
                           </span>
-                        ) : null}
+                          {isTarget ? (
+                            <span className="rounded bg-[#087F73] px-2 py-0.5 text-[10px] font-semibold text-white">
+                              Trích dẫn đang xem
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="markdown-body text-[13.5px] leading-relaxed text-[#172B29]">
+                          {isTarget ? (
+                            renderHighlightedChunk(chunk.content, contextEvidence.snippet)
+                          ) : (
+                            <Markdown remarkPlugins={[remarkGfm]}>{chunk.content}</Markdown>
+                          )}
+                        </div>
                       </div>
-                      <div className="markdown-body text-[13.5px] leading-relaxed text-[#172B29]">
-                        {isTarget
-                          ? renderHighlightedChunk(chunk.content, contextEvidence.snippet)
-                          : <Markdown remarkPlugins={[remarkGfm]}>{chunk.content}</Markdown>}
-                      </div>
-                    </div>
-                  )
-                })
+                    )
+                  }}
+                />
               )}
             </div>
           </div>

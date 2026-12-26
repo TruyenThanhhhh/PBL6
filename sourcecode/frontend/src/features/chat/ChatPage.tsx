@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import {
   createConversationApi,
@@ -269,26 +269,32 @@ export function ChatPage() {
   const getPrecedingUserPrompt = (assistantMsgId: string) =>
     findPrecedingUserPrompt(conversation?.messages, assistantMsgId)
 
-  const handleCopyMessage = async (msg: ChatMessage) => {
-    if (!msg.content) return
-    const { mainContent } = parseMessageSuggestions(msg.content)
-    try {
-      await navigator.clipboard.writeText(mainContent || msg.content)
-      setCopiedMsgId(msg.id)
-      window.setTimeout(() => setCopiedMsgId(null), 1800)
-      toast({ title: "Đã sao chép câu trả lời", tone: "success" })
-    } catch {
-      toast({ title: "Không thể sao chép tự động", tone: "warning" })
-    }
-  }
+  const handleCopyMessage = useCallback(
+    async (msg: ChatMessage) => {
+      if (!msg.content) return
+      const { mainContent } = parseMessageSuggestions(msg.content)
+      try {
+        await navigator.clipboard.writeText(mainContent || msg.content)
+        setCopiedMsgId(msg.id)
+        window.setTimeout(() => setCopiedMsgId(null), 1800)
+        toast({ title: "Đã sao chép câu trả lời", tone: "success" })
+      } catch {
+        toast({ title: "Không thể sao chép tự động", tone: "warning" })
+      }
+    },
+    [toast],
+  )
 
-  const handleFeedback = (msgId: string, vote: "up" | "down") => {
-    setFeedbackMap((prev) => ({ ...prev, [msgId]: vote }))
-    toast({
-      title: vote === "up" ? "Cảm ơn phản hồi của bạn" : "Đã ghi nhận phản hồi",
-      tone: "info",
-    })
-  }
+  const handleFeedback = useCallback(
+    (msgId: string, vote: "up" | "down") => {
+      setFeedbackMap((prev) => ({ ...prev, [msgId]: vote }))
+      toast({
+        title: vote === "up" ? "Cảm ơn phản hồi của bạn" : "Đã ghi nhận phản hồi",
+        tone: "info",
+      })
+    },
+    [toast],
+  )
 
   const { handleCreateStudyFromMessage, handlePinAnswerToNote } = useChatStudyActions({
     currentWsId,
@@ -305,6 +311,81 @@ export function ChatPage() {
       setCitationOpen(true)
     },
   })
+
+  // Giữ tham chiếu ổn định cho toàn bộ callbacks truyền vào React.memo(ChatMessageItem)
+  // để các tin nhắn lịch sử có 0 lượt re-render trong suốt quá trình tin nhắn mới đang stream SSE.
+  const stableHandlersRef = useRef({
+    sendQuery,
+    getPrecedingUserPrompt,
+    handlePinAnswerToNote,
+    handleCreateStudyFromMessage,
+    saveNote,
+    toast,
+    currentWsId,
+    selectedNotebookId,
+    attachedDocIds,
+  })
+  useEffect(() => {
+    stableHandlersRef.current = {
+      sendQuery,
+      getPrecedingUserPrompt,
+      handlePinAnswerToNote,
+      handleCreateStudyFromMessage,
+      saveNote,
+      toast,
+      currentWsId,
+      selectedNotebookId,
+      attachedDocIds,
+    }
+  })
+
+  const handleRetryMessage = useCallback((msgId: string) => {
+    const prompt = stableHandlersRef.current.getPrecedingUserPrompt(msgId)
+    if (prompt) void stableHandlersRef.current.sendQuery(prompt, msgId)
+  }, [])
+
+  const handleAskSuggestion = useCallback((sug: string) => {
+    void stableHandlersRef.current.sendQuery(sug)
+  }, [])
+
+  const handlePinMessageToNote = useCallback((msg: ChatMessage) => {
+    void stableHandlersRef.current.handlePinAnswerToNote(msg)
+  }, [])
+
+  const handleCopyMessageStable = useCallback(
+    (msg: ChatMessage) => {
+      void handleCopyMessage(msg)
+    },
+    [handleCopyMessage],
+  )
+
+  const handleCreateStudyStable = useCallback(
+    (msg: ChatMessage, kind: Parameters<typeof handleCreateStudyFromMessage>[1]) => {
+      void stableHandlersRef.current.handleCreateStudyFromMessage(msg, kind)
+    },
+    [],
+  )
+
+  const handleOpenStudyTab = useCallback(
+    (tab: string) => {
+      navigate(`/study?tab=${tab}`)
+    },
+    [navigate],
+  )
+
+  const handleSaveComposedNote = useCallback((title: string, content: string) => {
+    const cur = stableHandlersRef.current
+    cur.saveNote({
+      id: uid("note"),
+      workspaceId: cur.currentWsId,
+      notebookId: cur.selectedNotebookId,
+      documentId: cur.attachedDocIds[0] ?? null,
+      title,
+      content,
+      updatedAt: nowIso(),
+    })
+    cur.toast({ title: "Đã lưu văn bản vào Ghi chú Học liệu", tone: "success" })
+  }, [])
 
   const toggleAttachDoc = (docId: string) => {
     setAttachedDocIds((prev) =>
@@ -398,32 +479,18 @@ export function ChatPage() {
                     documents={documents}
                     notebooks={notebooks}
                     busy={busy}
-                    copiedMsgId={copiedMsgId}
+                    isCopied={copiedMsgId === m.id}
                     isPinned={Boolean(pinnedMsgIds[m.id])}
                     vote={feedbackMap[m.id]}
                     onSelectCitation={setActiveCitation}
-                    onRetry={(msgId) => {
-                      const prompt = getPrecedingUserPrompt(msgId)
-                      if (prompt) void sendQuery(prompt, msgId)
-                    }}
-                    onAskSuggestion={(sug) => void sendQuery(sug)}
-                    onPinToNote={(msg) => void handlePinAnswerToNote(msg)}
-                    onCopy={(msg) => void handleCopyMessage(msg)}
+                    onRetry={handleRetryMessage}
+                    onAskSuggestion={handleAskSuggestion}
+                    onPinToNote={handlePinMessageToNote}
+                    onCopy={handleCopyMessageStable}
                     onFeedback={handleFeedback}
-                    onCreateStudy={(msg, kind) => void handleCreateStudyFromMessage(msg, kind)}
-                    onOpenStudyTab={(tab) => navigate(`/study?tab=${tab}`)}
-                    onSaveComposedNote={(title, content) => {
-                      saveNote({
-                        id: uid("note"),
-                        workspaceId: currentWsId,
-                        notebookId: selectedNotebookId,
-                        documentId: attachedDocIds[0] ?? null,
-                        title,
-                        content,
-                        updatedAt: nowIso(),
-                      })
-                      toast({ title: "Đã lưu văn bản vào Ghi chú Học liệu", tone: "success" })
-                    }}
+                    onCreateStudy={handleCreateStudyStable}
+                    onOpenStudyTab={handleOpenStudyTab}
+                    onSaveComposedNote={handleSaveComposedNote}
                   />
                 ))}
               </div>
