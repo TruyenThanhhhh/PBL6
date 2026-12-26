@@ -27,6 +27,7 @@ from app.config import (
 )
 from app.database import get_db_connection
 from app.services.ai_router import answer_query, stream_query
+from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.embedding_service import unload_embedding_model
 from app.services.hardware_profile_service import (
     get_hardware_profile_summary,
@@ -212,6 +213,7 @@ async def get_system_status(
             "fts_first_shortcut": hardware_profile["runtime"]["fts_first_shortcut"],
         },
         "hardware_profile": hardware_profile,
+        "ai_queue": ollama_queue.get_status(),
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
         "can_manage_system": bool(
@@ -380,34 +382,42 @@ async def stream_chat_knowledge_base(
     started_at = time.perf_counter()
 
     async def sse_event_stream():
+        reservation = ollama_queue.reserve()
         try:
-            async for chunk in stream_query(
-                workspace_id=req.workspace_id,
-                query=req.query,
-                model=req.model,
-                mode=req.mode or "auto",
-                include_web=(req.mode in ["web", "hybrid"]),
-                top_k=req.top_k,
-                history=history_turns,
-                image_base64=req.image_base64,
-                selected_document_id=req.selected_document_id,
-                document_ids=req.document_ids,
-                collector=collector,
+            if reservation.queued:
+                yield format_sse_queue_event(reservation.position, stream_kind="chat")
+            async with ollama_queue.acquire(
                 is_disconnected=request.is_disconnected,
-                reasoning_mode=req.reasoning_mode or "auto",
-                user_id=user["id"],
+                reservation=reservation,
             ):
-                if chunk.strip() == "data: [DONE]":
-                    elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
-                    collector["latency_seconds"] = elapsed
-                    tail_payload = {
-                        "latency_seconds": elapsed,
-                        "model_used": collector.get("model_used", req.model or DEFAULT_LLM_MODEL),
-                        "engine": collector.get("engine", "ollama_local"),
-                    }
-                    yield f"data: {json.dumps(tail_payload, ensure_ascii=False)}\n\n"
-                yield chunk
+                async for chunk in stream_query(
+                    workspace_id=req.workspace_id,
+                    query=req.query,
+                    model=req.model,
+                    mode=req.mode or "auto",
+                    include_web=(req.mode in ["web", "hybrid"]),
+                    top_k=req.top_k,
+                    history=history_turns,
+                    image_base64=req.image_base64,
+                    selected_document_id=req.selected_document_id,
+                    document_ids=req.document_ids,
+                    collector=collector,
+                    is_disconnected=request.is_disconnected,
+                    reasoning_mode=req.reasoning_mode or "auto",
+                    user_id=user["id"],
+                ):
+                    if chunk.strip() == "data: [DONE]":
+                        elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
+                        collector["latency_seconds"] = elapsed
+                        tail_payload = {
+                            "latency_seconds": elapsed,
+                            "model_used": collector.get("model_used", req.model or DEFAULT_LLM_MODEL),
+                            "engine": collector.get("engine", "ollama_local"),
+                        }
+                        yield f"data: {json.dumps(tail_payload, ensure_ascii=False)}\n\n"
+                    yield chunk
         finally:
+            ollama_queue.release_reservation(reservation)
             full_ans = collector.get("full_answer", "")
             citations = collector.get("citations", [])
             action_res = collector.get("action_result")
@@ -457,6 +467,7 @@ async def stream_chat_knowledge_base(
 @router.post("/chat/query")
 async def query_knowledge_base(
     req: ChatQueryRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
@@ -495,20 +506,21 @@ async def query_knowledge_base(
         conn.close()
 
     started_at = time.perf_counter()
-    result = await answer_query(
-        workspace_id=req.workspace_id,
-        query=req.query,
-        model=req.model,
-        include_web=(req.web_search or req.mode in ["web", "hybrid"]),
-        top_k=req.top_k,
-        history=history_turns,
-        image_base64=req.image_base64,
-        selected_document_id=req.selected_document_id,
-        document_ids=req.document_ids,
-        mode=req.mode or "auto",
-        reasoning_mode=req.reasoning_mode or "auto",
-        user_id=user["id"],
-    )
+    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+        result = await answer_query(
+            workspace_id=req.workspace_id,
+            query=req.query,
+            model=req.model,
+            include_web=(req.web_search or req.mode in ["web", "hybrid"]),
+            top_k=req.top_k,
+            history=history_turns,
+            image_base64=req.image_base64,
+            selected_document_id=req.selected_document_id,
+            document_ids=req.document_ids,
+            mode=req.mode or "auto",
+            reasoning_mode=req.reasoning_mode or "auto",
+            user_id=user["id"],
+        )
     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
     result["latency_seconds"] = elapsed
 

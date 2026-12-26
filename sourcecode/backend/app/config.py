@@ -19,8 +19,13 @@ DATABASE_PATH = DATA_DIR / "knowledge.db"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 DEFAULT_LLM_MODEL = os.getenv("DEFAULT_LLM_MODEL", "qwen2.5:7b")
 OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "300.0"))
+OLLAMA_MAX_CONCURRENCY = max(1, int(os.getenv("OLLAMA_MAX_CONCURRENCY", "1")))
 VISION_MODEL = os.getenv("VISION_MODEL", "qwen3-vl:2b-instruct")
 VISION_MODEL_FALLBACK = os.getenv("VISION_MODEL_FALLBACK", "qwen2.5vl:3b")
+
+# Rate Limiting cho Auth endpoints (chống brute-force)
+AUTH_RATE_LIMIT_MAX_REQUESTS = max(1, int(os.getenv("AUTH_RATE_LIMIT_MAX_REQUESTS", "10")))
+AUTH_RATE_LIMIT_WINDOW_SECONDS = max(1, int(os.getenv("AUTH_RATE_LIMIT_WINDOW_SECONDS", "60")))
 
 # Cấu hình RAG & Chunking
 CHUNK_SIZE = 1100      # ký tự mỗi chunk (tăng để giữ ngữ cảnh liên kết tốt hơn)

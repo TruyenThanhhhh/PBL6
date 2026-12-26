@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import DEFAULT_LLM_MODEL
 from app.database import get_db_connection
+from app.services.concurrency_service import ollama_queue
 from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.llm_service import check_ollama_status, resolve_available_chat_model
 from app.services.resource_scope import assert_workspace_references
@@ -280,24 +281,25 @@ async def summarize_diff_with_llm(diff_result: Dict[str, Any], model: str = DEFA
     )
     user_prompt = f"{deterministic_md}\n\nHãy tóm tắt các thay đổi quan trọng nhất theo bảng đối chiếu và gạch đầu dòng dễ hiểu:"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(OLLAMA_TIMEOUT, connect=10.0)) as client:
-            resp = await client.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
-                json={
-                    "model": chosen,
-                    "messages": [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "stream": False,
-                    "keep_alive": get_recommended_keep_alive(),
-                    "options": {"num_ctx": 3072, "num_predict": 1200, "temperature": 0.25},
-                },
-            )
-            if resp.status_code == 200:
-                txt = resp.json().get("message", {}).get("content", "").strip()
-                if txt:
-                    return txt
+        async with ollama_queue.acquire():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(OLLAMA_TIMEOUT, connect=10.0)) as client:
+                resp = await client.post(
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json={
+                        "model": chosen,
+                        "messages": [
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "stream": False,
+                        "keep_alive": get_recommended_keep_alive(),
+                        "options": {"num_ctx": 3072, "num_predict": 1200, "temperature": 0.25},
+                    },
+                )
+                if resp.status_code == 200:
+                    txt = resp.json().get("message", {}).get("content", "").strip()
+                    if txt:
+                        return txt
     except Exception:
         pass
     return deterministic_md
