@@ -143,6 +143,11 @@ interface AppState {
   updateDocument: (id: string, patch: Partial<KnowledgeDocument>) => void
   deleteDocument: (id: string) => void
   replaceDocumentsFromBackend: (docs: KnowledgeDocument[]) => void
+  mergeWorkspaceDocumentsFromBackend: (
+    workspaceId: string,
+    docs: KnowledgeDocument[],
+    replace?: boolean,
+  ) => void
   mergeWorkspacesFromBackend: (rows: Workspace[]) => void
   replaceWorkspacesFromBackend: (rows: Workspace[]) => void
 
@@ -157,6 +162,7 @@ interface AppState {
   deleteConversation: (id: string) => void
   replaceConversationsFromBackend: (convs: Conversation[]) => void
   setConversationMessages: (convId: string, messages: ChatMessage[]) => void
+  prependConversationMessages: (convId: string, olderMessages: ChatMessage[]) => void
   appendMessage: (conversationId: string, message: ChatMessage) => void
   updateMessage: (conversationId: string, messageId: string, patch: Partial<ChatMessage>) => void
 
@@ -357,6 +363,18 @@ export const useAppStore = create<AppState>()(
         get().log("Đã xóa một tài liệu", "document")
       },
       replaceDocumentsFromBackend: (docs) => set({ documents: docs }),
+      mergeWorkspaceDocumentsFromBackend: (workspaceId, docs, replace = false) => {
+        const current = get().documents
+        const otherWsDocs = current.filter((d) => d.workspaceId !== workspaceId)
+        if (replace) {
+          set({ documents: [...docs, ...otherWsDocs] })
+          return
+        }
+        const existingWsDocs = current.filter((d) => d.workspaceId === workspaceId)
+        const seen = new Set(existingWsDocs.map((d) => d.id))
+        const appended = docs.filter((d) => !seen.has(d.id))
+        set({ documents: [...existingWsDocs, ...appended, ...otherWsDocs] })
+      },
       mergeWorkspacesFromBackend: (rows) => {
         const local = get().workspaces
         const incomingById = new Map(rows.map((r) => [r.id, r]))
@@ -428,6 +446,15 @@ export const useAppStore = create<AppState>()(
           conversations: get().conversations.map((c) =>
             c.id === convId ? { ...c, messages } : c,
           ),
+        }),
+      prependConversationMessages: (convId, olderMessages) =>
+        set({
+          conversations: get().conversations.map((c) => {
+            if (c.id !== convId) return c
+            const existingIds = new Set(c.messages.map((m) => m.id))
+            const uniqueOlder = olderMessages.filter((m) => !existingIds.has(m.id))
+            return { ...c, messages: [...uniqueOlder, ...c.messages] }
+          }),
         }),
       appendMessage: (conversationId, message) =>
         set({

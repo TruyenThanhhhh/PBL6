@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   Download,
@@ -35,11 +35,18 @@ import {
   TableRow,
 } from "@/components/ui"
 import { useAppStore } from "@/store/app-store"
-import { deleteDocumentApi, diffWorkspaceDocumentsApi } from "@/services/api"
+import {
+  deleteDocumentApi,
+  diffWorkspaceDocumentsApi,
+  fetchDocumentsPage,
+} from "@/services/api"
+import { getAuthToken } from "@/services/auth-service"
 import { formatBytes, formatDate } from "@/utils/format"
 import type { KnowledgeDocument } from "@/types"
 import { DocumentUploadPanel } from "./DocumentUploadPanel"
 import { downloadExtractedText } from "./document-utils"
+
+const DOCUMENTS_PAGE_SIZE = 20
 
 export function DocumentsPage() {
   const navigate = useNavigate()
@@ -51,11 +58,69 @@ export function DocumentsPage() {
   const setCurrentWorkspace = useAppStore((s) => s.setCurrentWorkspace)
   const updateDocument = useAppStore((s) => s.updateDocument)
   const deleteDocument = useAppStore((s) => s.deleteDocument)
+  const mergeWorkspaceDocumentsFromBackend = useAppStore(
+    (s) => s.mergeWorkspaceDocumentsFromBackend,
+  )
   const toast = useAppStore((s) => s.toast)
   const status = useAppStore((s) => s.status)
 
   const activeWs = workspaces.find((w) => w.id === currentWorkspaceId) ?? workspaces[0]
   const activeWsId = activeWs?.id ?? "ws_default"
+
+  const [docPagination, setDocPagination] = useState<{
+    workspaceId: string
+    total: number
+    hasMore: boolean
+    offset: number
+  } | null>(null)
+  const [loadingMoreDocs, setLoadingMoreDocs] = useState(false)
+
+  useEffect(() => {
+    if (!activeWsId || !getAuthToken()) return
+    let active = true
+    fetchDocumentsPage(activeWsId, { limit: DOCUMENTS_PAGE_SIZE, offset: 0 })
+      .then((page) => {
+        if (!active) return
+        mergeWorkspaceDocumentsFromBackend(activeWsId, page.items, true)
+        setDocPagination({
+          workspaceId: activeWsId,
+          total: page.total,
+          hasMore: page.hasMore,
+          offset: page.items.length,
+        })
+      })
+      .catch(() => {
+        // Giữ nguyên dữ liệu cục bộ nếu backend tạm thời không phản hồi
+      })
+    return () => {
+      active = false
+    }
+  }, [activeWsId, mergeWorkspaceDocumentsFromBackend])
+
+  const activeDocPagination =
+    docPagination && docPagination.workspaceId === activeWsId ? docPagination : null
+
+  const handleLoadMoreDocuments = async () => {
+    if (!activeDocPagination || !activeDocPagination.hasMore || loadingMoreDocs) return
+    setLoadingMoreDocs(true)
+    try {
+      const page = await fetchDocumentsPage(activeWsId, {
+        limit: DOCUMENTS_PAGE_SIZE,
+        offset: activeDocPagination.offset,
+      })
+      mergeWorkspaceDocumentsFromBackend(activeWsId, page.items, false)
+      setDocPagination({
+        workspaceId: activeWsId,
+        total: page.total,
+        hasMore: page.hasMore,
+        offset: activeDocPagination.offset + page.items.length,
+      })
+    } catch {
+      toast({ title: "Không thể tải thêm tài liệu lúc này", tone: "error" })
+    } finally {
+      setLoadingMoreDocs(false)
+    }
+  }
 
   // Target notebook cho khu vực Upload
   const [uploadNotebookId, setUploadNotebookId] = useState<string>(
@@ -423,6 +488,27 @@ export function DocumentsPage() {
               })}
             </TableBody>
           </Table>
+          {activeDocPagination ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-bg-secondary/30 px-4 py-2.5 text-xs text-muted">
+              <span>
+                Đang hiển thị <strong className="text-ink">{wsDocuments.length}</strong> /{" "}
+                <strong className="text-ink">{Math.max(activeDocPagination.total, wsDocuments.length)}</strong>{" "}
+                tài liệu
+              </span>
+              {activeDocPagination.hasMore ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingMoreDocs}
+                  onClick={() => void handleLoadMoreDocuments()}
+                >
+                  {loadingMoreDocs
+                    ? "Đang tải thêm..."
+                    : `Tải thêm tài liệu (còn ${Math.max(0, activeDocPagination.total - wsDocuments.length)})`}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       )}
 

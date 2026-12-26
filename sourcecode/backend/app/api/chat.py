@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -582,25 +582,33 @@ async def web_search(req: WebSearchRequest, user: Dict[str, Any] = Depends(get_c
 @router.get("/workspaces/{workspace_id}/conversations")
 def list_conversations(
     workspace_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
-    Lấy danh sách tất cả các phiên hỏi đáp trong Workspace hiện tại.
+    Lấy danh sách các phiên hỏi đáp trong Workspace hiện tại (hỗ trợ phân trang limit/offset).
     """
     conn = get_db_connection()
     try:
         _assert_workspace_ownership(conn, workspace_id, user["id"])
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM chat_sessions WHERE workspace_id = ?",
+            (workspace_id,),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
         rows = conn.execute(
             """
             SELECT s.id, s.workspace_id, s.notebook_id, s.title, s.mode, s.model_name,
                    s.created_at, s.updated_at,
                    (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count,
-                   (SELECT m.content FROM chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+                   (SELECT m.content FROM chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_message
             FROM chat_sessions s
             WHERE s.workspace_id = ?
-            ORDER BY s.updated_at DESC
+            ORDER BY s.updated_at DESC, s.id ASC
+            LIMIT ? OFFSET ?
             """,
-            (workspace_id,),
+            (workspace_id, limit, offset),
         ).fetchall()
 
         conversations = []
@@ -617,7 +625,13 @@ def list_conversations(
                 "messageCount": r["message_count"] or 0,
                 "lastMessage": (r["last_message"] or "")[:100],
             })
-        return {"conversations": conversations}
+        return {
+            "conversations": conversations,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(conversations)) < total,
+        }
     finally:
         conn.close()
 
@@ -699,10 +713,15 @@ def get_conversation_details(
 @router.get("/conversations/{conversation_id}/messages")
 def get_conversation_messages(
     conversation_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    order: Literal["asc", "desc"] = Query(default="asc"),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
-    Lấy toàn bộ lịch sử tin nhắn và trích dẫn bằng chứng của một cuộc trò chuyện.
+    Lấy lịch sử tin nhắn và trích dẫn bằng chứng của một cuộc trò chuyện (hỗ trợ phân trang limit/offset).
+    - `order=asc` (mặc định): duyệt từ cũ đến mới.
+    - `order=desc`: lấy trang tin nhắn mới nhất tính từ cuối (offset=0 là N tin mới nhất) rồi đảo lại theo thứ tự thời gian ASC để hiển thị mượt trên UI chat.
     """
     conn = get_db_connection()
     try:
@@ -718,16 +737,44 @@ def get_conversation_messages(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
-        rows = conn.execute(
+        total_row = conn.execute(
             """
-            SELECT m.id, m.sender, m.content, m.citations_json, m.action_json, m.mode_used,
-                   m.latency_seconds, m.model_used, m.created_at
+            SELECT COUNT(*) AS cnt
             FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
             WHERE m.session_id = ? AND s.workspace_id = ?
-            ORDER BY m.created_at ASC
             """,
             (conversation_id, session["workspace_id"]),
-        ).fetchall()
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+
+        if order == "desc":
+            rows = list(
+                reversed(
+                    conn.execute(
+                        """
+                        SELECT m.id, m.sender, m.content, m.citations_json, m.action_json, m.mode_used,
+                               m.latency_seconds, m.model_used, m.created_at
+                        FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+                        WHERE m.session_id = ? AND s.workspace_id = ?
+                        ORDER BY m.created_at DESC, m.rowid DESC
+                        LIMIT ? OFFSET ?
+                        """,
+                        (conversation_id, session["workspace_id"], limit, offset),
+                    ).fetchall()
+                )
+            )
+        else:
+            rows = conn.execute(
+                """
+                SELECT m.id, m.sender, m.content, m.citations_json, m.action_json, m.mode_used,
+                       m.latency_seconds, m.model_used, m.created_at
+                FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.session_id = ? AND s.workspace_id = ?
+                ORDER BY m.created_at ASC, m.rowid ASC
+                LIMIT ? OFFSET ?
+                """,
+                (conversation_id, session["workspace_id"], limit, offset),
+            ).fetchall()
 
         messages = []
         for r in rows:
@@ -767,7 +814,13 @@ def get_conversation_messages(
                 "streaming": False,
             })
 
-        return {"messages": messages}
+        return {
+            "messages": messages,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(messages)) < total,
+        }
     finally:
         conn.close()
 

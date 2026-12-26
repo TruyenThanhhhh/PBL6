@@ -3,11 +3,12 @@ import { useNavigate, useParams } from "react-router-dom"
 import {
   createConversationApi,
   deleteConversationApi,
-  fetchConversationMessages,
+  fetchConversationMessagesPage,
   fetchSystemStatus,
   renameConversationApi,
   updateHardwareProfileApi,
 } from "@/services/api"
+import { Button } from "@/components/ui"
 import { getAuthToken } from "@/services/auth-service"
 import { getModeDescriptor } from "@/services/chat-service"
 import { useAppStore } from "@/store/app-store"
@@ -37,6 +38,8 @@ import {
 import { useChatStudyActions } from "./useChatStudyActions"
 import { useChatSendQuery } from "./useChatSendQuery"
 
+const MESSAGES_PAGE_SIZE = 30
+
 export function ChatPage() {
   const { conversationId } = useParams()
   const navigate = useNavigate()
@@ -50,6 +53,7 @@ export function ChatPage() {
   const renameConversation = useAppStore((s) => s.renameConversation)
   const deleteConversation = useAppStore((s) => s.deleteConversation)
   const setConversationMessages = useAppStore((s) => s.setConversationMessages)
+  const prependConversationMessages = useAppStore((s) => s.prependConversationMessages)
 
   const saveNote = useAppStore((s) => s.saveNote)
   const notes = useAppStore((s) => s.notes)
@@ -84,6 +88,10 @@ export function ChatPage() {
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
   const [loadingConvId, setLoadingConvId] = useState<string | null>(null)
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
+  const [messagePagination, setMessagePagination] = useState<
+    Record<string, { total: number; hasMore: boolean; offset: number }>
+  >({})
   const loadedConvIdsRef = useRef<Set<string>>(new Set())
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -127,24 +135,65 @@ export function ChatPage() {
     Promise.resolve().then(() => {
       if (active) setLoadingConvId(convId)
     })
-    fetchConversationMessages(convId)
-      .then((msgs) => {
+    fetchConversationMessagesPage(convId, {
+      limit: MESSAGES_PAGE_SIZE,
+      offset: 0,
+      order: "desc",
+    })
+      .then((page) => {
         if (active) {
           loadedConvIdsRef.current.add(convId)
-          setConversationMessages(convId, msgs)
+          setConversationMessages(convId, page.items)
+          setMessagePagination((prev) => ({
+            ...prev,
+            [convId]: {
+              total: page.total,
+              hasMore: page.hasMore,
+              offset: page.items.length,
+            },
+          }))
+          setLoadingConvId((cur) => (cur === convId ? null : cur))
         }
       })
       .catch((err) => {
         console.error("Failed to load conversation messages:", err)
-      })
-      .finally(() => {
         if (active) setLoadingConvId((cur) => (cur === convId ? null : cur))
       })
 
     return () => {
       active = false
+      setLoadingConvId((cur) => (cur === convId ? null : cur))
     }
   }, [conversation?.id, conversation?.messages.length, setConversationMessages])
+
+  const activeMsgPagination = conversation?.id ? messagePagination[conversation.id] : undefined
+
+  const handleLoadOlderMessages = async () => {
+    const convId = conversation?.id
+    if (!convId || !activeMsgPagination?.hasMore || loadingOlderMessages) return
+    const nextOffset = Math.max(activeMsgPagination.offset, conversation.messages.length)
+    setLoadingOlderMessages(true)
+    try {
+      const page = await fetchConversationMessagesPage(convId, {
+        limit: MESSAGES_PAGE_SIZE,
+        offset: nextOffset,
+        order: "desc",
+      })
+      prependConversationMessages(convId, page.items)
+      setMessagePagination((prev) => ({
+        ...prev,
+        [convId]: {
+          total: page.total,
+          hasMore: page.hasMore,
+          offset: nextOffset + page.items.length,
+        },
+      }))
+    } catch {
+      toast({ title: "Không thể tải thêm tin nhắn cũ hơn lúc này", tone: "error" })
+    } finally {
+      setLoadingOlderMessages(false)
+    }
+  }
 
   const loadingMessages = Boolean(conversation?.id && loadingConvId === conversation.id)
 
@@ -391,6 +440,20 @@ export function ChatPage() {
               />
             ) : (
               <div className="space-y-6 pb-4">
+                {activeMsgPagination?.hasMore ? (
+                  <div className="flex justify-center pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingOlderMessages}
+                      onClick={() => void handleLoadOlderMessages()}
+                    >
+                      {loadingOlderMessages
+                        ? "Đang tải thêm tin nhắn..."
+                        : `Tải thêm tin nhắn cũ hơn (còn ${Math.max(0, activeMsgPagination.total - conversation.messages.length)})`}
+                    </Button>
+                  </div>
+                ) : null}
                 {conversation.messages.map((m) => (
                   <ChatMessageItem
                     key={m.id}

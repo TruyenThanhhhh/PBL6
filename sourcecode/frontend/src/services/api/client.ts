@@ -7,6 +7,14 @@ import { authHeaders, clearSession } from "@/services/auth-service"
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ""
 
+export interface PaginatedResult<T> {
+  items: T[]
+  total: number
+  limit: number
+  offset: number
+  hasMore: boolean
+}
+
 export async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   Object.entries(authHeaders()).forEach(([key, value]) => headers.set(key, value))
