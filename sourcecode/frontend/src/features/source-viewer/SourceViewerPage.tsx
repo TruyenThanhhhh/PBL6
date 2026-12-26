@@ -31,7 +31,7 @@ import {
   StatusBadge,
 } from "@/components/ui"
 import { downloadExtractedText } from "@/features/documents/document-utils"
-import { deleteDocumentApi, fetchDocumentChunks } from "@/services/api"
+import { deleteDocumentApi, fetchAllDocumentChunks } from "@/services/api"
 import { parseDocumentChunks, type ParsedDocumentChunk } from "@/services/source-service"
 import { useAppStore } from "@/store/app-store"
 import { fileKindFromName, formatBytes, formatDate } from "@/utils/format"
@@ -74,9 +74,12 @@ export function SourceViewerPage() {
   useEffect(() => {
     if (!documentId) return
     let active = true
+    const controller = new AbortController()
     setLoadingChunks(true)
+    setServerDoc(null)
+    setServerChunks([])
 
-    fetchDocumentChunks(documentId)
+    fetchAllDocumentChunks(documentId, controller.signal)
       .then((res) => {
         if (!active) return
         const d = res.document
@@ -126,6 +129,7 @@ export function SourceViewerPage() {
 
     return () => {
       active = false
+      controller.abort()
     }
   }, [documentId, chunkParam, pageParam])
 

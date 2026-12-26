@@ -442,9 +442,10 @@ export function WorkspaceHubPage() {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     icon={<LogOut className="h-3.5 w-3.5" />}
-                    onClick={() => {
-                      logout()
+                    onClick={async () => {
+                      const revoked = await logout()
                       navigate("/login")
+                      if (!revoked) toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
                     }}
                   >
                     Đăng xuất

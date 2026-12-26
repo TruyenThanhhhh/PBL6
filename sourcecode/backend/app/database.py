@@ -44,6 +44,7 @@ def init_db() -> None:
         role_title TEXT DEFAULT '',
         avatar_url TEXT DEFAULT '',
         password_hash TEXT,
+        token_version INTEGER NOT NULL DEFAULT 0,
         google_sub TEXT UNIQUE,
         last_login_at TIMESTAMP,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -60,7 +61,15 @@ def init_db() -> None:
         "avatar_url": "TEXT DEFAULT ''",
         "last_login_at": "TIMESTAMP",
         "updated_at": "TIMESTAMP",
+        "token_version": "INTEGER NOT NULL DEFAULT 0",
     })
+    # Legacy Google links may have retained an unverified local password.
+    # This migration is idempotent once the password has been removed.
+    cursor.execute("""
+        UPDATE users SET password_hash = NULL, token_version = token_version + 1,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE google_sub IS NOT NULL AND google_sub != '' AND password_hash IS NOT NULL
+    """)
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS workspaces (

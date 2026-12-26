@@ -302,6 +302,24 @@ export async function fetchDocumentChunks(
   return request<DocumentChunksApiResponse>(url)
 }
 
+export async function fetchAllDocumentChunks(
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<DocumentChunksApiResponse> {
+  const base = `/api/v1/documents/${documentId}/chunks`
+  const first = await request<DocumentChunksApiResponse>(`${base}?limit=200&offset=0`, { signal })
+  const chunks = [...first.chunks]
+  while (chunks.length < first.total_chunks) {
+    const next = await request<DocumentChunksApiResponse>(
+      `${base}?limit=200&offset=${chunks.length}`,
+      { signal },
+    )
+    if (next.chunks.length === 0) break
+    chunks.push(...next.chunks)
+  }
+  return { ...first, chunks, total: chunks.length }
+}
+
 export async function fetchDocumentDetail(
   documentId: string,
 ): Promise<{ document: DocumentChunksApiResponse["document"] }> {

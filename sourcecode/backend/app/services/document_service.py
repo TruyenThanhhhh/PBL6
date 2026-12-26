@@ -22,6 +22,7 @@ from app.config import (
 from app.database import get_db_connection
 from app.services.embedding_service import embed_texts, pack_vector
 from app.services.llm_service import resolve_available_vision_model
+from app.services.resource_scope import assert_workspace_references
 
 logger = logging.getLogger(__name__)
 SUPPORTED_TYPES = {"pdf", "docx", "pptx", "txt", "md", "py", "json", "csv", "xlsx", "xls"}
@@ -1113,12 +1114,15 @@ def process_and_index_document(
     """
     # Chuẩn hóa notebook_id để tránh vi phạm FOREIGN KEY constraint
     notebook_id = notebook_id.strip() if notebook_id and notebook_id.strip() else None
-    if notebook_id:
-        conn_chk = get_db_connection()
-        nb_exists = conn_chk.execute("SELECT 1 FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+    replace_document_id = (replace_document_id or "").strip() or None
+    conn_chk = get_db_connection()
+    try:
+        assert_workspace_references(
+            conn_chk, workspace_id, notebook_id=notebook_id,
+            document_ids=[replace_document_id] if replace_document_id else None,
+        )
+    finally:
         conn_chk.close()
-        if not nb_exists:
-            notebook_id = None
     doc_id = str(uuid.uuid4())
     safe_name = Path(file_name or "upload.txt").name
     ext = Path(safe_name).suffix.lower().lstrip(".") or "txt"
