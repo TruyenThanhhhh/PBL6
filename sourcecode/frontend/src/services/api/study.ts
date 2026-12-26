@@ -282,11 +282,26 @@ export interface StudyArtifactRecord {
 export async function fetchStudyArtifactsApi(
   workspaceId: string,
   artifactType?: string,
-): Promise<{ artifacts: StudyArtifactRecord[] }> {
-  const qs = artifactType ? `?artifact_type=${encodeURIComponent(artifactType)}` : ""
-  return request<{ artifacts: StudyArtifactRecord[] }>(
-    `/api/v1/workspaces/${workspaceId}/study-artifacts${qs}`,
-  )
+  options?: { limit?: number; offset?: number },
+): Promise<{
+  artifacts: StudyArtifactRecord[]
+  total?: number
+  limit?: number
+  offset?: number
+  has_more?: boolean
+}> {
+  const params = new URLSearchParams()
+  if (artifactType) params.set("artifact_type", artifactType)
+  if (options?.limit != null) params.set("limit", String(options.limit))
+  if (options?.offset != null) params.set("offset", String(options.offset))
+  const qs = params.toString() ? `?${params.toString()}` : ""
+  return request<{
+    artifacts: StudyArtifactRecord[]
+    total?: number
+    limit?: number
+    offset?: number
+    has_more?: boolean
+  }>(`/api/v1/workspaces/${workspaceId}/study-artifacts${qs}`)
 }
 
 export async function saveStudyArtifactApi(

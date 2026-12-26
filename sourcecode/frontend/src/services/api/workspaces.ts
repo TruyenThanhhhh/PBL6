@@ -1,7 +1,7 @@
 import type { KnowledgeDocument, SearchHit, Workspace } from "@/types"
 import { authHeaders, clearSession } from "@/services/auth-service"
 import { fileKindFromName, nowIso } from "@/utils/format"
-import { API_BASE, request } from "./client"
+import { API_BASE, request, type PaginatedResult } from "./client"
 
 export function mapBackendWorkspace(w: Record<string, unknown>): Workspace {
   const createdAt = String(w.created_at ?? nowIso())
@@ -115,40 +115,71 @@ export async function searchGlobalSemanticApi(
   }
 }
 
+function mapBackendDocument(
+  d: Record<string, unknown>,
+  workspaceId: string,
+): KnowledgeDocument {
+  const name = String(d.file_name ?? "document")
+  const fileType = fileKindFromName(name)
+  const statusRaw = String(d.status ?? "ready")
+  const status =
+    statusRaw === "ready" || statusRaw === "indexed" || statusRaw === "completed"
+      ? "ready"
+      : statusRaw === "failed" || statusRaw === "error"
+        ? "failed"
+        : "uploaded"
+  return {
+    id: String(d.id),
+    workspaceId: String(d.workspace_id ?? workspaceId),
+    notebookId: d.notebook_id ? String(d.notebook_id) : null,
+    fileName: name,
+    fileType,
+    fileSize: Number(d.file_size ?? 0),
+    status,
+    createdAt: String(d.created_at ?? nowIso()),
+    totalChunks: Number(d.total_chunks ?? 0),
+    pageCount:
+      Number(d.total_pages ?? 0) > 0
+        ? Number(d.total_pages)
+        : Number(d.total_chunks ?? 0) > 0
+          ? Math.max(1, Math.ceil(Number(d.total_chunks) / 4))
+          : 0,
+    extractedText: "",
+    versionGroupId: d.version_group_id ? String(d.version_group_id) : undefined,
+    versionNumber: d.version_number != null ? Number(d.version_number) : 1,
+    isLatest: d.is_latest != null ? Boolean(d.is_latest) : true,
+    supersededBy: d.superseded_by ? String(d.superseded_by) : null,
+    effectiveDate: d.effective_date ? String(d.effective_date) : null,
+    mock: false,
+  } satisfies KnowledgeDocument
+}
+
+export async function fetchDocumentsPage(
+  workspaceId: string,
+  options?: { limit?: number; offset?: number },
+): Promise<PaginatedResult<KnowledgeDocument>> {
+  const params = new URLSearchParams()
+  if (options?.limit != null) params.set("limit", String(options.limit))
+  if (options?.offset != null) params.set("offset", String(options.offset))
+  const qs = params.toString() ? `?${params.toString()}` : ""
+  const data = await request<{
+    documents: Array<Record<string, unknown>>
+    total?: number
+    limit?: number
+    offset?: number
+    has_more?: boolean
+  }>(`/api/v1/workspaces/${workspaceId}/documents${qs}`)
+  const items = (data.documents ?? []).map((d) => mapBackendDocument(d, workspaceId))
+  const offset = Number(data.offset ?? options?.offset ?? 0)
+  const total = Number(data.total ?? offset + items.length)
+  const limit = Number(data.limit ?? options?.limit ?? Math.max(items.length, 50))
+  const hasMore = data.has_more != null ? Boolean(data.has_more) : offset + items.length < total
+  return { items, total, limit, offset, hasMore }
+}
+
 export async function fetchDocuments(workspaceId: string): Promise<KnowledgeDocument[]> {
-  const data = await request<{ documents: Array<Record<string, unknown>> }>(
-    `/api/v1/workspaces/${workspaceId}/documents`,
-  )
-  return (data.documents ?? []).map((d) => {
-    const name = String(d.file_name ?? "document")
-    const fileType = fileKindFromName(name)
-    const statusRaw = String(d.status ?? "ready")
-    const status =
-      statusRaw === "ready" || statusRaw === "indexed" || statusRaw === "completed"
-        ? "ready"
-        : statusRaw === "failed" || statusRaw === "error"
-          ? "failed"
-          : "uploaded"
-    return {
-      id: String(d.id),
-      workspaceId: String(d.workspace_id ?? workspaceId),
-      notebookId: null,
-      fileName: name,
-      fileType,
-      fileSize: Number(d.file_size ?? 0),
-      status,
-      createdAt: String(d.created_at ?? nowIso()),
-      totalChunks: Number(d.total_chunks ?? 0),
-      pageCount: Number(d.total_chunks ?? 0) > 0 ? Math.max(1, Math.ceil(Number(d.total_chunks) / 4)) : 0,
-      extractedText: "",
-      versionGroupId: d.version_group_id ? String(d.version_group_id) : undefined,
-      versionNumber: d.version_number != null ? Number(d.version_number) : 1,
-      isLatest: d.is_latest != null ? Boolean(d.is_latest) : true,
-      supersededBy: d.superseded_by ? String(d.superseded_by) : null,
-      effectiveDate: d.effective_date ? String(d.effective_date) : null,
-      mock: false,
-    } satisfies KnowledgeDocument
-  })
+  const page = await fetchDocumentsPage(workspaceId, { limit: 100, offset: 0 })
+  return page.items
 }
 
 export async function diffWorkspaceDocumentsApi(

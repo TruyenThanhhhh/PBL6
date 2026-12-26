@@ -149,9 +149,18 @@ async def update_workspace(
 
 
 @router.get("/workspaces")
-def list_workspaces(user: Dict[str, Any] = Depends(get_current_user)):
+def list_workspaces(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
     conn = get_db_connection()
     try:
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM workspaces WHERE owner_user_id = ?",
+            (user["id"],),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
         rows = [
             dict(row)
             for row in conn.execute(
@@ -161,12 +170,19 @@ def list_workspaces(user: Dict[str, Any] = Depends(get_current_user)):
                        (SELECT COUNT(*) FROM chat_sessions s WHERE s.workspace_id = w.id) AS conversation_count
                 FROM workspaces w
                 WHERE w.owner_user_id = ?
-                ORDER BY COALESCE(w.updated_at, w.created_at) DESC
+                ORDER BY COALESCE(w.updated_at, w.created_at) DESC, w.id ASC
+                LIMIT ? OFFSET ?
                 """,
-                (user["id"],),
+                (user["id"], limit, offset),
             ).fetchall()
         ]
-        return {"workspaces": rows}
+        return {
+            "workspaces": rows,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+        }
     finally:
         conn.close()
 
@@ -289,14 +305,35 @@ async def delete_notebook(notebook_id: str, user: Dict[str, Any] = Depends(get_c
 # --- Document Endpoints ---
 
 @router.get("/workspaces/{workspace_id}/documents")
-def list_documents(workspace_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+def list_documents(
+    workspace_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
     conn = get_db_connection()
-    _assert_workspace_owner(conn, workspace_id, user["id"])
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM documents WHERE workspace_id = ? ORDER BY created_at DESC", (workspace_id,))
-    rows = [dict(row) for row in cursor.fetchall()]
-    conn.close()
-    return {"documents": rows}
+    try:
+        _assert_workspace_owner(conn, workspace_id, user["id"])
+        cursor = conn.cursor()
+        total_row = cursor.execute(
+            "SELECT COUNT(*) AS cnt FROM documents WHERE workspace_id = ?",
+            (workspace_id,),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        cursor.execute(
+            "SELECT * FROM documents WHERE workspace_id = ? ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?",
+            (workspace_id, limit, offset),
+        )
+        rows = [dict(row) for row in cursor.fetchall()]
+        return {
+            "documents": rows,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+        }
+    finally:
+        conn.close()
 
 
 @router.post("/workspaces/{workspace_id}/documents/upload")
@@ -643,18 +680,36 @@ async def get_document_guide(
 # --- Notes & Study Artifacts & Activities Endpoints ---
 
 @router.get("/workspaces/{workspace_id}/notes")
-def list_notes(workspace_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+def list_notes(
+    workspace_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
     conn = get_db_connection()
-    _assert_workspace_owner(conn, workspace_id, user["id"])
-    rows = [
-        dict(row)
-        for row in conn.execute(
-            "SELECT * FROM notes WHERE workspace_id = ? ORDER BY updated_at DESC",
+    try:
+        _assert_workspace_owner(conn, workspace_id, user["id"])
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM notes WHERE workspace_id = ?",
             (workspace_id,),
-        ).fetchall()
-    ]
-    conn.close()
-    return {"notes": rows}
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM notes WHERE workspace_id = ? ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?",
+                (workspace_id, limit, offset),
+            ).fetchall()
+        ]
+        return {
+            "notes": rows,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+        }
+    finally:
+        conn.close()
 
 
 @router.post("/workspaces/{workspace_id}/notes", status_code=201)
@@ -720,34 +775,57 @@ def _normalize_utc_timestamp(value: Optional[str]) -> str:
 def list_study_artifacts(
     workspace_id: str,
     artifact_type: Optional[str] = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     conn = get_db_connection()
-    _assert_workspace_owner(conn, workspace_id, user["id"])
-    rows = []
-    clean_type = (artifact_type or "").strip()
-    if clean_type:
-        cursor = conn.execute(
-            """SELECT * FROM study_artifacts
-               WHERE workspace_id = ? AND artifact_type = ?
-               ORDER BY created_at DESC""",
-            (workspace_id, clean_type),
-        )
-    else:
-        cursor = conn.execute(
-            "SELECT * FROM study_artifacts WHERE workspace_id = ? ORDER BY created_at DESC",
-            (workspace_id,),
-        )
-    for row in cursor.fetchall():
-        item = dict(row)
-        item["created_at"] = _normalize_utc_timestamp(item.get("created_at"))
-        try:
-            item["data"] = json.loads(item.pop("data_json", "{}"))
-        except Exception:
-            item["data"] = {}
-        rows.append(item)
-    conn.close()
-    return {"artifacts": rows}
+    try:
+        _assert_workspace_owner(conn, workspace_id, user["id"])
+        rows = []
+        clean_type = (artifact_type or "").strip()
+        if clean_type:
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM study_artifacts WHERE workspace_id = ? AND artifact_type = ?",
+                (workspace_id, clean_type),
+            ).fetchone()
+            cursor = conn.execute(
+                """SELECT * FROM study_artifacts
+                   WHERE workspace_id = ? AND artifact_type = ?
+                   ORDER BY created_at DESC, id ASC
+                   LIMIT ? OFFSET ?""",
+                (workspace_id, clean_type, limit, offset),
+            )
+        else:
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM study_artifacts WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()
+            cursor = conn.execute(
+                """SELECT * FROM study_artifacts
+                   WHERE workspace_id = ?
+                   ORDER BY created_at DESC, id ASC
+                   LIMIT ? OFFSET ?""",
+                (workspace_id, limit, offset),
+            )
+        total = int(total_row["cnt"]) if total_row else 0
+        for row in cursor.fetchall():
+            item = dict(row)
+            item["created_at"] = _normalize_utc_timestamp(item.get("created_at"))
+            try:
+                item["data"] = json.loads(item.pop("data_json", "{}"))
+            except Exception:
+                item["data"] = {}
+            rows.append(item)
+        return {
+            "artifacts": rows,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+        }
+    finally:
+        conn.close()
 
 
 @router.post("/workspaces/{workspace_id}/study-artifacts", status_code=201)
@@ -867,15 +945,33 @@ def delete_study_artifact(
 
 
 @router.get("/workspaces/{workspace_id}/activities")
-def list_activities(workspace_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+def list_activities(
+    workspace_id: str,
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
     conn = get_db_connection()
-    _assert_workspace_owner(conn, workspace_id, user["id"])
-    rows = [
-        dict(row)
-        for row in conn.execute(
-            "SELECT * FROM user_activities WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 30",
+    try:
+        _assert_workspace_owner(conn, workspace_id, user["id"])
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM user_activities WHERE workspace_id = ?",
             (workspace_id,),
-        ).fetchall()
-    ]
-    conn.close()
-    return {"activities": rows}
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM user_activities WHERE workspace_id = ? ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?",
+                (workspace_id, limit, offset),
+            ).fetchall()
+        ]
+        return {
+            "activities": rows,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+        }
+    finally:
+        conn.close()
