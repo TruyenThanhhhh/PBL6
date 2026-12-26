@@ -7,6 +7,7 @@ from app.config import DEFAULT_LLM_MODEL
 from app.database import get_db_connection
 from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.llm_service import check_ollama_status, resolve_available_chat_model
+from app.services.resource_scope import assert_workspace_references
 
 _SECTION_HEADING_RE = re.compile(
     r"^(?:Điều|Khoản|Mục|Chương|Phần|Article|Section|Chapter)\s+\d+[^\n]*",
@@ -33,22 +34,22 @@ def _split_meaningful_units(text: str) -> List[str]:
     return units
 
 
-def _load_document_full_text(conn: Any, doc_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
+def _load_document_full_text(conn: Any, workspace_id: str, doc_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
     doc_row = conn.execute(
         """
         SELECT id, workspace_id, file_name, version_group_id,
                COALESCE(version_number, 1) AS version_number,
                COALESCE(is_latest, 1) AS is_latest,
                effective_date, created_at
-        FROM documents WHERE id = ?
+        FROM documents WHERE id = ? AND workspace_id = ?
         """,
-        (doc_id,),
+        (doc_id, workspace_id),
     ).fetchone()
     if not doc_row:
         return None, ""
     chunks = conn.execute(
-        "SELECT content FROM document_chunks WHERE document_id = ? ORDER BY chunk_index ASC",
-        (doc_id,),
+        "SELECT content FROM document_chunks WHERE document_id = ? AND workspace_id = ? ORDER BY chunk_index ASC",
+        (doc_id, workspace_id),
     ).fetchall()
     return dict(doc_row), "\n".join(str(r["content"]) for r in chunks)
 
@@ -62,9 +63,13 @@ def resolve_version_pair(
     """Xác định cặp (bản cũ, bản mới) để so sánh trong Workspace."""
     conn = get_db_connection()
     try:
+        assert_workspace_references(
+            conn, workspace_id,
+            document_ids=[*(document_ids or []), *(d for d in (old_document_id, new_document_id) if d is not None)],
+        )
         if old_document_id and new_document_id:
-            old_doc, _ = _load_document_full_text(conn, old_document_id)
-            new_doc, _ = _load_document_full_text(conn, new_document_id)
+            old_doc, _ = _load_document_full_text(conn, workspace_id, old_document_id)
+            new_doc, _ = _load_document_full_text(conn, workspace_id, new_document_id)
             if old_doc and new_doc:
                 return old_doc, new_doc
             return None
@@ -181,8 +186,8 @@ def compute_document_diff(
     old_meta, new_meta = pair
     conn = get_db_connection()
     try:
-        _, old_text = _load_document_full_text(conn, old_meta["id"])
-        _, new_text = _load_document_full_text(conn, new_meta["id"])
+        _, old_text = _load_document_full_text(conn, workspace_id, old_meta["id"])
+        _, new_text = _load_document_full_text(conn, workspace_id, new_meta["id"])
     finally:
         conn.close()
 

@@ -176,7 +176,7 @@ class Group1FixesAndSyncTestCase(unittest.TestCase):
     ):
         mock_ollama.return_value = {"ok": False, "error": "offline", "data": None}
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg = client.post(
                 "/api/v1/auth/register",
                 json={"email": "searchv2@example.com", "password": "Password123!", "name": "Search User"},
@@ -286,7 +286,7 @@ class Group1FixesAndSyncTestCase(unittest.TestCase):
     ):
         mock_ws_llm.return_value = {"ok": False, "error": "offline", "data": None}
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg = client.post(
                 "/api/v1/auth/register",
                 json={"email": "syncchat@example.com", "password": "Password123!", "name": "Sync User"},
