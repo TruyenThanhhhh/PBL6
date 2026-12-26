@@ -98,19 +98,25 @@ export async function streamResearchProjectApi(
     }
   }
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
-    for (const line of lines) {
-      processLine(line)
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split("\n")
+      buffer = lines.pop() ?? ""
+      for (const line of lines) {
+        processLine(line)
+      }
     }
-  }
-  buffer += decoder.decode()
-  if (buffer.trim()) {
-    processLine(buffer)
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      for (const tailLine of buffer.split("\n")) {
+        processLine(tailLine)
+      }
+    }
+  } finally {
+    reader.releaseLock()
   }
   return finalProject
 }
