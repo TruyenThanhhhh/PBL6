@@ -1,9 +1,11 @@
 """
 Service sinh tóm tắt học tập AI (đồng bộ và streaming SSE).
 """
+import asyncio
 import json
 import logging
-from typing import Any, AsyncIterator, Dict, List, Optional
+from contextlib import suppress
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
 from app.services.hardware_profile_service import get_recommended_keep_alive
@@ -21,6 +23,31 @@ from app.services.study.context import (
 from app.services.study.vocab_parser import _extract_vocab_entries
 
 logger = logging.getLogger(__name__)
+
+
+async def _lines_until_disconnect(lines, is_disconnected):
+    if not is_disconnected:
+        async for line in lines:
+            yield line
+        return
+    iterator = lines.__aiter__()
+    pending = None
+    try:
+        while True:
+            pending = asyncio.create_task(iterator.__anext__())
+            while not pending.done():
+                await asyncio.wait({pending}, timeout=0.25)
+                if await is_disconnected():
+                    return
+            try:
+                yield pending.result()
+            except StopAsyncIteration:
+                return
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            with suppress(asyncio.CancelledError):
+                await pending
 
 
 def _prepare_summary_prompts(
@@ -138,10 +165,13 @@ async def stream_ai_summary(
     document_ids: Optional[List[str]] = None,
     focus_prompt: Optional[str] = None,
     model: str = DEFAULT_LLM_MODEL,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[str]:
     """
     Stream bản tóm tắt học tập theo thời gian thực (SSE) để hiển thị tức thì từng câu ngay khi AI đang viết.
     """
+    if is_disconnected and await is_disconnected():
+        return
     system_prompt, user_prompt, summary_title = _prepare_summary_prompts(
         workspace_id, document_id, document_ids, focus_prompt
     )
@@ -151,6 +181,8 @@ async def stream_ai_summary(
 
     ensure_fn = _resolve_facade_attr("_ensure_ollama_chat_model", _ensure_ollama_chat_model)
     chosen_model, model_error = await ensure_fn(model)
+    if is_disconnected and await is_disconnected():
+        return
     if model_error or not chosen_model:
         yield f"data: {json.dumps({'type': 'error', 'title': 'Tóm tắt tài liệu', 'error': model_error or 'Dịch vụ AI Ollama chưa chạy.', 'is_mock': True}, ensure_ascii=False)}\n\n"
         return
@@ -185,7 +217,9 @@ async def stream_ai_summary(
                     detail = body_bytes.decode("utf-8", errors="ignore").strip()[:300]
                     raise RuntimeError(f"Ollama trả về lỗi {resp.status_code}: {detail or resp.reason_phrase}")
 
-                async for line in resp.aiter_lines():
+                async for line in _lines_until_disconnect(resp.aiter_lines(), is_disconnected):
+                    if is_disconnected and await is_disconnected():
+                        return
                     if not line:
                         continue
                     try:

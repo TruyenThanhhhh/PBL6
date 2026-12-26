@@ -27,6 +27,7 @@ from app.services.hardware_profile_service import (
 from app.services.llm_service import warmup_ollama_model
 from app.services.reranker_service import maybe_evict_idle_reranker_model
 from app.services.retrieval_service import invalidate_workspace_vector_cache
+from app.services.background_embeddings import embedding_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ async def _memory_watchdog_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    embedding_jobs.start()
     watchdog_task = None
     if os.getenv("DISABLE_MODEL_WARMUP") != "1":
         loop = asyncio.get_event_loop()
@@ -94,6 +96,7 @@ async def lifespan(app: FastAPI):
                 await watchdog_task
             except asyncio.CancelledError:
                 pass
+        await asyncio.to_thread(embedding_jobs.shutdown)
 
 app = FastAPI(
     title="Personal AI Knowledge Platform API",

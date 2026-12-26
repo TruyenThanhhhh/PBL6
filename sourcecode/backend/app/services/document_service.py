@@ -6,8 +6,12 @@ import uuid
 import re
 import logging
 import threading
+import zipfile
+import struct
+from contextlib import suppress
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
+from xml.parsers import expat
 
 import httpx
 
@@ -23,9 +27,89 @@ from app.database import get_db_connection
 from app.services.embedding_service import embed_texts, pack_vector
 from app.services.llm_service import resolve_available_vision_model
 from app.services.resource_scope import assert_workspace_references
+from app.services.background_embeddings import embedding_jobs
 
 logger = logging.getLogger(__name__)
 SUPPORTED_TYPES = {"pdf", "docx", "pptx", "txt", "md", "py", "json", "csv", "xlsx", "xls"}
+MAX_OFFICE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_OFFICE_ENTRIES = 10_000
+
+
+def _sanitize_upload_name(name: Optional[str]) -> str:
+    """Keep a portable basename, including on Windows."""
+    basename = (name or "upload.txt").replace("\\", "/").rsplit("/", 1)[-1]
+    basename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", basename).strip(" .")
+    if not basename:
+        return "upload.txt"
+    stem, suffix = Path(basename).stem, Path(basename).suffix
+    if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem.split(".")[0]):
+        stem = "_" + stem
+    # Leave room for the UUID prefix and avoid filesystem component limits.
+    if len(suffix.encode("utf-8")) > 20:
+        raise ValueError("Tên tệp có phần mở rộng không hợp lệ.")
+    while len((stem + suffix).encode("utf-8")) > 180:
+        stem = stem[:-1]
+    return (stem or "upload") + suffix
+
+
+def _validate_office_archive(file_path: Path) -> None:
+    """Validate ZIP expansion and reject XML DTDs before Office parsers open it."""
+    def reject_declaration(*args):
+        raise ValueError("Tệp Office chứa khai báo XML không được phép.")
+
+    def xml_parser():
+        parser = expat.ParserCreate()
+        parser.StartDoctypeDeclHandler = reject_declaration
+        parser.EntityDeclHandler = reject_declaration
+        parser.ExternalEntityRefHandler = reject_declaration
+        return parser
+
+    try:
+        # Check the central directory before ZipFile allocates an object per entry.
+        with file_path.open("rb") as raw:
+            raw.seek(0, 2)
+            raw.seek(max(0, raw.tell() - 65557))
+            trailer = raw.read()
+        end = trailer.rfind(b"PK\x05\x06")
+        if end < 0 or len(trailer) - end < 22:
+            raise ValueError("Tệp Office ZIP không hợp lệ.")
+        _, disk, directory_disk, disk_entries, count, directory_size, _, comment_size = struct.unpack_from(
+            "<4s4H2LH", trailer, end
+        )
+        if (disk or directory_disk or disk_entries != count or count > MAX_OFFICE_ENTRIES
+                or directory_size > 16 * 1024 * 1024 or len(trailer) - end != 22 + comment_size):
+            raise ValueError("Tệp Office vượt giới hạn ZIP hoặc không được hỗ trợ.")
+        with zipfile.ZipFile(file_path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_OFFICE_ENTRIES or sum(e.file_size for e in entries) > MAX_OFFICE_UNCOMPRESSED_BYTES:
+                raise ValueError("Tệp Office vượt giới hạn giải nén hoặc số mục.")
+            total = 0
+            for entry in entries:
+                if entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ValueError("Tệp Office sử dụng kiểu nén không được hỗ trợ.")
+                if entry.is_dir():
+                    continue
+                is_xml = entry.filename.lower().endswith((".xml", ".rels", ".vml"))
+                parser = xml_parser() if is_xml else None
+                sniff = not is_xml
+                with archive.open(entry) as stream:
+                    while chunk := stream.read(65536):
+                        total += len(chunk)
+                        if total > MAX_OFFICE_UNCOMPRESSED_BYTES:
+                            raise ValueError("Tệp Office vượt giới hạn giải nén.")
+                        # Relationships can point to XML with arbitrary extensions.
+                        if sniff:
+                            probe = chunk.replace(b"\x00", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n")
+                            if probe:
+                                sniff = False
+                                if probe.startswith(b"<"):
+                                    parser = xml_parser()
+                        if parser is not None:
+                            parser.Parse(chunk, False)
+                    if parser is not None:
+                        parser.Parse(b"", True)
+    except (zipfile.BadZipFile, expat.ExpatError, OSError, RuntimeError) as exc:
+        raise ValueError("Tệp Office ZIP/XML không hợp lệ.") from exc
 
 
 def _extract_docx_table_lines(table: Any) -> List[str]:
@@ -1096,6 +1180,8 @@ def extract_text_from_file(
     """
     Trích xuất text sạch từ file (PDF, DOCX, PPTX, TXT, MD) và giữ metadata số trang/slide.
     """
+    if file_type in {"docx", "pptx", "xlsx"}:
+        _validate_office_archive(file_path)
     results = []
 
     if file_type == "pdf":
@@ -1421,6 +1507,10 @@ def recursive_chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int =
 _BG_EMBED_LOCK = threading.Lock()
 
 
+def _chunk_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
 def _is_mocked_callable(fn: Any) -> bool:
     return bool(
         hasattr(fn, "_mock_name")
@@ -1455,25 +1545,37 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
     with _BG_EMBED_LOCK:
         for start in range(0, len(chunks), batch_size):
             batch = chunks[start : start + batch_size]
+            check = get_db_connection()
+            try:
+                placeholders = ",".join("?" for _ in batch)
+                live_ids = {r["id"] for r in check.execute(
+                    f"SELECT id FROM document_chunks WHERE id IN ({placeholders})",
+                    [c["id"] for c in batch],
+                )}
+            finally:
+                check.close()
+            batch = [c for c in batch if c["id"] in live_ids]
+            if not batch:
+                continue
             vectors = embed_texts([c["content"] for c in batch], allow_unload=False)
             if not vectors:
                 break
-            rows_to_insert = [
-                (c["id"], EMBEDDING_MODEL, len(vec), pack_vector(vec))
-                for c, vec in zip(batch, vectors)
-            ]
             conn = get_db_connection()
             try:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model, dimensions, vector)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    rows_to_insert,
-                )
+                count = 0
+                for chunk, vec in zip(batch, vectors):
+                    # The chunk may have been deleted while the model was running.
+                    count += conn.execute(
+                        """INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model, dimensions, vector)
+                           SELECT id, ?, ?, ? FROM document_chunks
+                           WHERE id = ? AND document_id = ? AND workspace_id = ?""",
+                        (EMBEDDING_MODEL, len(vec), pack_vector(vec), chunk["id"],
+                         chunk["document_id"], chunk["workspace_id"]),
+                    ).rowcount
                 conn.commit()
-                indexed_count += len(rows_to_insert)
+                indexed_count += count
             except Exception:
+                conn.rollback()
                 logger.exception("Lỗi khi lưu lô vector embedding chạy nền")
             finally:
                 conn.close()
@@ -1484,21 +1586,19 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
     return indexed_count
 
 
-def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> None:
+def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> bool:
     if not chunks:
-        return
+        return False
     batch_size = 24
     try:
         from app.services.hardware_profile_service import get_active_profile_config
         batch_size = int(get_active_profile_config().get("embed_batch_size") or 24)
     except Exception:
         pass
-    worker = threading.Thread(
-        target=_index_chunk_vectors_in_batches,
-        args=(list(chunks), max(4, batch_size)),
-        daemon=True,
+    return embedding_jobs.submit(
+        ("document", chunks[0]["document_id"]),
+        _index_chunk_vectors_in_batches, list(chunks), max(4, min(batch_size, 200)), rerun=True,
     )
-    worker.start()
 
 
 def process_and_index_document(
@@ -1526,7 +1626,7 @@ def process_and_index_document(
     finally:
         conn_chk.close()
     doc_id = str(uuid.uuid4())
-    safe_name = Path(file_name or "upload.txt").name
+    safe_name = _sanitize_upload_name(file_name)
     ext = Path(safe_name).suffix.lower().lstrip(".") or "txt"
     if ext not in SUPPORTED_TYPES:
         raise ValueError(f"Định dạng không hỗ trợ: {ext}")
@@ -1659,6 +1759,7 @@ def process_and_index_document(
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    indexed = False
 
     try:
         if prev_doc:
@@ -1693,14 +1794,14 @@ def process_and_index_document(
             cursor.executemany(
                 """
                 INSERT INTO document_chunks (
-                    id, document_id, workspace_id, chunk_index, page_number, token_count, content
+                    id, document_id, workspace_id, chunk_index, page_number, token_count, content, chunk_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"],
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
                     )
                     for c in all_chunks
                 ],
@@ -1736,20 +1837,23 @@ def process_and_index_document(
         )
 
         conn.commit()
+        indexed = True
     except Exception:
-        saved_path.unlink(missing_ok=True)
-        conn = get_db_connection()
         try:
-            conn.execute("UPDATE documents SET status = ? WHERE id = ?", ("failed", doc_id))
-            conn.commit()
-        finally:
-            conn.close()
+            conn.rollback()
+        except Exception:
+            logger.exception("Không thể rollback khi lập chỉ mục tài liệu")
         raise
-    conn.close()
+    finally:
+        conn.close()
+        if not indexed:
+            with suppress(OSError):
+                saved_path.unlink(missing_ok=True)
     _invalidate_vector_cache_safe(workspace_id)
 
+    vector_pending = False
     if not run_sync_embed and all_chunks:
-        _schedule_background_chunk_embeddings(all_chunks)
+        vector_pending = _schedule_background_chunk_embeddings(all_chunks)
 
     return {
         "document_id": doc_id,
@@ -1758,7 +1862,7 @@ def process_and_index_document(
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
         "dense_indexed": bool(vectors),
-        "vector_pending": not run_sync_embed and bool(all_chunks),
+        "vector_pending": vector_pending,
         "status": "indexed",
         "version_group_id": version_group_id,
         "version_number": version_number,
@@ -1878,14 +1982,14 @@ def rebuild_document_from_source(
             cur.executemany(
                 """
                 INSERT INTO document_chunks (
-                    id, document_id, workspace_id, chunk_index, page_number, token_count, content
+                    id, document_id, workspace_id, chunk_index, page_number, token_count, content, chunk_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"],
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
                     )
                     for c in all_chunks
                 ],
@@ -1910,18 +2014,20 @@ def rebuild_document_from_source(
 
     _invalidate_vector_cache_safe(workspace_id)
     indexed_vectors = 0
+    vector_pending = False
     if all_chunks:
         if sync_vectors or _is_mocked_callable(embed_texts):
             indexed_vectors = _index_chunk_vectors_in_batches(all_chunks, batch_size=24)
         elif schedule_background:
-            _schedule_background_chunk_embeddings(all_chunks)
+            vector_pending = _schedule_background_chunk_embeddings(all_chunks)
 
     return {
         "document_id": document_id,
         "file_name": file_name,
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
-        "dense_indexed": indexed_vectors if sync_vectors else len(all_chunks),
+        "dense_indexed": indexed_vectors,
+        "vector_pending": vector_pending,
         "rebuilt": True,
     }
 

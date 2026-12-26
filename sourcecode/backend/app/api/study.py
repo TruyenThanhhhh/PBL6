@@ -134,6 +134,8 @@ async def _run_until_disconnect(
         return await task
     except asyncio.CancelledError:
         task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
         raise
 
 
@@ -162,6 +164,7 @@ async def create_study_summary(
 @router.post("/summary/stream")
 async def create_study_summary_stream(
     req: StudySummaryRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
@@ -175,6 +178,7 @@ async def create_study_summary_stream(
             document_ids=req.document_ids,
             focus_prompt=req.focus_prompt,
             model=req.model or DEFAULT_LLM_MODEL,
+            is_disconnected=request.is_disconnected,
         ),
         media_type="text/event-stream",
     )
@@ -183,13 +187,14 @@ async def create_study_summary_stream(
 @router.post("/quiz")
 async def create_study_quiz(
     req: StudyQuizRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Sinh bài trắc nghiệm trắc nghiệm nhiều lựa chọn (Multiple Choice) bằng AI kèm lời giải thích.
     """
     _assert_study_access(req, user)
-    return await generate_ai_quiz(
+    return await _run_until_disconnect(request, generate_ai_quiz(
         workspace_id=req.workspace_id,
         document_id=req.document_id,
         document_ids=req.document_ids,
@@ -197,7 +202,7 @@ async def create_study_quiz(
         question_count=req.question_count,
         focus_prompt=req.focus_prompt,
         model=req.model or DEFAULT_LLM_MODEL,
-    )
+    ))
 
 
 @router.post("/flashcards")
@@ -227,50 +232,53 @@ async def create_study_flashcards(
 @router.post("/mindmap")
 async def create_study_mindmap(
     req: StudyMindmapRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Sinh sơ đồ tư duy (Mindmap) phân cấp bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    return await generate_ai_mindmap(
+    return await _run_until_disconnect(request, generate_ai_mindmap(
         workspace_id=req.workspace_id,
         document_id=req.document_id,
         document_ids=req.document_ids,
         focus_prompt=req.focus_prompt,
         max_depth=req.max_depth,
         model=req.model or DEFAULT_LLM_MODEL,
-    )
+    ))
 
 
 @router.post("/notes")
 async def create_study_notes(
     req: StudyNotesRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Sinh ghi chú học tập có cấu trúc Markdown bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    return await generate_ai_notes(
+    return await _run_until_disconnect(request, generate_ai_notes(
         workspace_id=req.workspace_id,
         document_id=req.document_id,
         document_ids=req.document_ids,
         focus_prompt=req.focus_prompt,
         model=req.model or DEFAULT_LLM_MODEL,
-    )
+    ))
 
 
 @router.post("/plan")
 async def create_study_plan(
     req: StudyPlanRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Sinh lộ trình học tập (danh sách nhiệm vụ kèm hạn) bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    return await generate_ai_plan(
+    return await _run_until_disconnect(request, generate_ai_plan(
         workspace_id=req.workspace_id,
         document_id=req.document_id,
         document_ids=req.document_ids,
@@ -278,7 +286,7 @@ async def create_study_plan(
         day_span=req.day_span,
         focus_prompt=req.focus_prompt,
         model=req.model or DEFAULT_LLM_MODEL,
-    )
+    ))
 
 
 @router.post("/export")
