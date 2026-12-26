@@ -12,7 +12,7 @@ from app.config import (
     VISION_MODEL,
     VISION_MODEL_FALLBACK,
 )
-from app.services.hardware_profile_service import get_recommended_keep_alive
+from app.services.hardware_profile_service import get_recommended_keep_alive, memory_coordinator
 from app.services.llm.common import _get_httpx, _resolve_llm_attr
 
 logger = logging.getLogger(__name__)
@@ -367,6 +367,7 @@ async def call_ollama_json(
     if not chosen_model:
         return {"ok": False, "error": "model_unavailable", "data": None, "model_used": None}
 
+    memory_coordinator.prepare_for_ollama_inference(reason="ollama_json")
     payload: Dict[str, Any] = {
         "model": chosen_model,
         "messages": [

@@ -5,7 +5,7 @@ import re
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT, VISION_MODEL
-from app.services.hardware_profile_service import get_recommended_keep_alive
+from app.services.hardware_profile_service import get_recommended_keep_alive, memory_coordinator
 from app.services.llm.cloud_byok import (
     _call_cloud_chat,
     _stream_cloud_chat,
@@ -82,6 +82,7 @@ async def generate_rag_answer(
                 logger.warning("BYOK Cloud chitchat thất bại, tự động fallback về Ollama cục bộ", exc_info=True)
         if ollama_status["running"] and model_available:
             try:
+                memory_coordinator.prepare_for_ollama_inference(reason="chitchat_sync")
                 timeout = _get_httpx().Timeout(connect=15.0, read=OLLAMA_TIMEOUT, write=60.0, pool=60.0)
                 async with _get_httpx().AsyncClient(timeout=timeout) as client:
                     resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json={
@@ -189,6 +190,7 @@ async def generate_rag_answer(
 
     if ollama_status["running"] and model_available:
         try:
+            memory_coordinator.prepare_for_ollama_inference(reason="rag_sync")
             timeout = _get_httpx().Timeout(180.0 if image_base64 else OLLAMA_TIMEOUT, connect=10.0)
             async with _get_httpx().AsyncClient(timeout=timeout) as client:
                 user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
@@ -429,6 +431,7 @@ async def stream_rag_answer(
             }
             yield f"data: {json.dumps(meta, ensure_ascii=False)}\n\n"
             try:
+                memory_coordinator.prepare_for_ollama_inference(reason="chitchat_stream")
                 async for sse_line in _stream_ollama_chat(
                     payload={
                         "model": model_name,
@@ -588,6 +591,7 @@ async def stream_rag_answer(
 
     if ollama_status["running"] and model_available:
         try:
+            memory_coordinator.prepare_for_ollama_inference(reason="rag_stream")
             user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
             if image_base64:
                 user_message["images"] = [image_base64]

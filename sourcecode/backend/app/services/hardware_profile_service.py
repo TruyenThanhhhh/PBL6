@@ -5,7 +5,9 @@ import logging
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from functools import lru_cache
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import get_app_setting, set_app_setting
@@ -14,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 VALID_PROFILE_MODES = ("auto", "eco", "balanced", "performance")
 HARDWARE_PROFILE_SETTING_KEY = "hardware_profile_mode"
+LOW_RAM_EVICT_THRESHOLD_GB = 4.5
+ABUNDANT_RAM_THRESHOLD_GB = 7.5
 
 PROFILE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "eco": {
@@ -233,12 +237,16 @@ def get_recommended_keep_alive(profile: Optional[Dict[str, Any]] = None) -> str:
     """Thời gian giữ model Ollama trong RAM/VRAM theo cấu hình và lượng RAM trống thực tế."""
     cfg = profile or get_active_profile_config()
     active_id = str(cfg.get("id") or "balanced").lower()
-    avail_ram = float((cfg.get("specs") or {}).get("available_ram_gb") or 8.0)
-    if active_id == "eco" or avail_ram < 3.5:
+    specs = cfg.get("specs") or {}
+    if "available_ram_gb" in specs and specs["available_ram_gb"] is not None:
+        avail_ram = float(specs["available_ram_gb"])
+    else:
+        avail_ram = get_memory_gb()[1]
+    if active_id == "eco" or avail_ram < LOW_RAM_EVICT_THRESHOLD_GB:
         return "2m"
-    if active_id == "balanced" or avail_ram < 6.5:
-        return "5m"
-    return "15m"
+    if avail_ram >= ABUNDANT_RAM_THRESHOLD_GB:
+        return "15m"
+    return "5m"
 
 
 def should_warmup_on_startup(profile: Optional[Dict[str, Any]] = None) -> Tuple[bool, bool, bool]:
@@ -271,6 +279,172 @@ def trim_process_memory() -> None:
             pass
 
 
+class MemoryCoordinator:
+    """Điều phối vòng đời VRAM/RAM nhẹ giữa BGE-M3 Embedding, Reranker và Ollama trên máy 4GB VRAM / 16GB RAM."""
+
+    def __init__(
+        self,
+        low_ram_threshold_gb: float = LOW_RAM_EVICT_THRESHOLD_GB,
+        abundant_ram_threshold_gb: float = ABUNDANT_RAM_THRESHOLD_GB,
+    ) -> None:
+        self.low_ram_threshold_gb = float(low_ram_threshold_gb)
+        self.abundant_ram_threshold_gb = float(abundant_ram_threshold_gb)
+        self._lock = threading.Lock()
+        self._auto_evict_count = 0
+        self._last_eviction_reason: Optional[str] = None
+        self._last_eviction_at: Optional[str] = None
+
+    def get_ram_pressure(self, available_ram_gb: Optional[float] = None) -> str:
+        avail = float(available_ram_gb) if available_ram_gb is not None else get_memory_gb()[1]
+        if avail < self.low_ram_threshold_gb:
+            return "low"
+        if avail >= self.abundant_ram_threshold_gb:
+            return "abundant"
+        return "moderate"
+
+    def is_low_ram(self, available_ram_gb: Optional[float] = None) -> bool:
+        avail = float(available_ram_gb) if available_ram_gb is not None else get_memory_gb()[1]
+        return avail < self.low_ram_threshold_gb
+
+    def _record_eviction(self, reason: str) -> None:
+        with self._lock:
+            self._auto_evict_count += 1
+            self._last_eviction_reason = reason
+            self._last_eviction_at = datetime.now(timezone.utc).isoformat()
+
+    def reset_stats(self) -> None:
+        with self._lock:
+            self._auto_evict_count = 0
+            self._last_eviction_reason = None
+            self._last_eviction_at = None
+
+    def _probe_loaded_models(self) -> Tuple[bool, bool]:
+        embedding_loaded = False
+        reranker_loaded = False
+        try:
+            from app.services.embedding_service import is_embedding_model_loaded
+            embedding_loaded = bool(is_embedding_model_loaded())
+        except Exception:
+            pass
+        try:
+            from app.services.reranker_service import is_reranker_loaded
+            reranker_loaded = bool(is_reranker_loaded())
+        except Exception:
+            pass
+        return embedding_loaded, reranker_loaded
+
+    def after_embedding_batch(self, reason: str = "post_upload_indexing") -> Dict[str, Any]:
+        """Chủ động giải phóng BGE-M3 ngay sau khi lập chỉ mục lô xong nếu RAM trống < 4.5 GB."""
+        total_ram, avail_ram = get_memory_gb()
+        pressure = self.get_ram_pressure(avail_ram)
+        evicted_embedding = False
+
+        if avail_ram < self.low_ram_threshold_gb:
+            try:
+                from app.services.embedding_service import unload_embedding_model
+                evicted_embedding = bool(unload_embedding_model(trim_os=True))
+            except Exception:
+                logger.debug("MemoryCoordinator failed to unload embedding model", exc_info=True)
+            if evicted_embedding:
+                self._record_eviction(reason)
+                logger.info(
+                    "🧹 [MemoryCoordinator] RAM trống %.2f GB < %.1f GB sau %s -> giải phóng BGE-M3 để nhường RAM cho Ollama.",
+                    avail_ram,
+                    self.low_ram_threshold_gb,
+                    reason,
+                )
+
+        return {
+            "evicted_embedding": evicted_embedding,
+            "available_ram_gb": avail_ram,
+            "total_ram_gb": total_ram,
+            "threshold_gb": self.low_ram_threshold_gb,
+            "pressure": pressure,
+            "reason": reason if evicted_embedding else "sufficient_ram",
+        }
+
+    def prepare_for_ollama_inference(self, reason: str = "pre_ollama_inference") -> Dict[str, Any]:
+        """Trước khi gọi Ollama sinh câu trả lời, giải phóng BGE-M3/Reranker nếu RAM trống < 4.5 GB."""
+        total_ram, avail_ram = get_memory_gb()
+        pressure = self.get_ram_pressure(avail_ram)
+        evicted_embedding = False
+        evicted_reranker = False
+
+        if avail_ram < self.low_ram_threshold_gb:
+            try:
+                from app.services.embedding_service import unload_embedding_model
+                evicted_embedding = bool(unload_embedding_model(trim_os=False))
+            except Exception:
+                logger.debug("MemoryCoordinator failed to unload embedding model pre-Ollama", exc_info=True)
+            try:
+                from app.services.reranker_service import unload_reranker_model
+                evicted_reranker = bool(unload_reranker_model(trim_os=False))
+            except Exception:
+                logger.debug("MemoryCoordinator failed to unload reranker model pre-Ollama", exc_info=True)
+
+            if evicted_embedding or evicted_reranker:
+                trim_process_memory()
+                self._record_eviction(reason)
+                logger.info(
+                    "🧹 [MemoryCoordinator] RAM trống %.2f GB < %.1f GB trước suy luận Ollama (%s) -> giải phóng embed=%s, rerank=%s.",
+                    avail_ram,
+                    self.low_ram_threshold_gb,
+                    reason,
+                    evicted_embedding,
+                    evicted_reranker,
+                )
+
+        return {
+            "evicted_embedding": evicted_embedding,
+            "evicted_reranker": evicted_reranker,
+            "available_ram_gb": avail_ram,
+            "total_ram_gb": total_ram,
+            "threshold_gb": self.low_ram_threshold_gb,
+            "pressure": pressure,
+            "recommended_keep_alive": get_recommended_keep_alive(),
+            "reason": reason if (evicted_embedding or evicted_reranker) else "sufficient_ram",
+        }
+
+    def get_memory_status(self, profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Ảnh chụp trạng thái RAM/VRAM & điều phối model AI phục vụ /api/v1/status và UI Settings."""
+        cfg = profile or get_active_profile_config()
+        specs = cfg.get("specs") or {}
+        if "total_ram_gb" in specs and "available_ram_gb" in specs:
+            total_ram = float(specs["total_ram_gb"])
+            avail_ram = float(specs["available_ram_gb"])
+        else:
+            total_ram, avail_ram = get_memory_gb()
+
+        used_ram = round(max(0.0, total_ram - avail_ram), 2)
+        used_percent = round((used_ram / total_ram) * 100.0, 1) if total_ram > 0 else 0.0
+        embedding_loaded, reranker_loaded = self._probe_loaded_models()
+        with self._lock:
+            auto_evict_count = self._auto_evict_count
+            last_eviction_reason = self._last_eviction_reason
+            last_eviction_at = self._last_eviction_at
+
+        return {
+            "total_ram_gb": total_ram,
+            "available_ram_gb": avail_ram,
+            "used_ram_gb": used_ram,
+            "used_percent": used_percent,
+            "low_ram_threshold_gb": self.low_ram_threshold_gb,
+            "abundant_ram_threshold_gb": self.abundant_ram_threshold_gb,
+            "pressure": self.get_ram_pressure(avail_ram),
+            "embedding_loaded": embedding_loaded,
+            "reranker_loaded": reranker_loaded,
+            "recommended_keep_alive": get_recommended_keep_alive(cfg),
+            "gpu_name": specs.get("gpu_name"),
+            "gpu_vram_mb": int(specs.get("gpu_vram_mb") or 0),
+            "auto_evict_count": auto_evict_count,
+            "last_eviction_reason": last_eviction_reason,
+            "last_eviction_at": last_eviction_at,
+        }
+
+
+memory_coordinator = MemoryCoordinator()
+
+
 def get_hardware_profile_summary() -> Dict[str, Any]:
     """Dữ liệu tóm tắt trả về qua /api/v1/status và API cấu hình hiệu năng."""
     active = get_active_profile_config()
@@ -294,6 +468,7 @@ def get_hardware_profile_summary() -> Dict[str, Any]:
         "selected_mode": active["selected_mode"],
         "recommended_id": active["recommended_id"],
         "specs": active["specs"],
+        "memory_status": memory_coordinator.get_memory_status(active),
         "runtime": {
             "top_k": active["top_k"],
             "num_ctx": active["num_ctx"],

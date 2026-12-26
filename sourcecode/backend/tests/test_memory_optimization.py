@@ -19,8 +19,11 @@ import app.services.embedding_service as emb_mod  # noqa: E402
 import app.services.reranker_service as rerank_mod  # noqa: E402
 import app.services.retrieval_service as ret_mod  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.document.indexing import _index_chunk_vectors_in_batches  # noqa: E402
 from app.services.hardware_profile_service import (  # noqa: E402
+    LOW_RAM_EVICT_THRESHOLD_GB,
     get_recommended_keep_alive,
+    memory_coordinator,
     should_warmup_on_startup,
 )
 
@@ -41,11 +44,13 @@ class MemoryOptimizationTestCase(unittest.TestCase):
 
         db_mod.init_db()
         ret_mod.invalidate_workspace_vector_cache()
+        memory_coordinator.reset_stats()
 
     def tearDown(self):
         emb_mod.unload_embedding_model(trim_os=False)
         rerank_mod.unload_reranker_model(trim_os=False)
         ret_mod.invalidate_workspace_vector_cache()
+        memory_coordinator.reset_stats()
         db_mod.DATABASE_PATH = self.orig_db_path
         db_mod.DATA_DIR = self.orig_data_dir
         db_mod.UPLOAD_DIR = self.orig_db_upload
@@ -165,6 +170,144 @@ class MemoryOptimizationTestCase(unittest.TestCase):
             self.assertLessEqual(len(ret_mod._VECTOR_CACHE), 3)
         finally:
             conn.close()
+
+    def test_dynamic_keep_alive_low_moderate_abundant_ram_thresholds(self):
+        # RAM trống < 4.5 GB -> luôn hạ keep_alive xuống 2m (kể cả trên balanced/performance)
+        self.assertEqual(
+            get_recommended_keep_alive({"id": "balanced", "specs": {"available_ram_gb": 4.2}}),
+            "2m",
+        )
+        self.assertEqual(
+            get_recommended_keep_alive({"id": "performance", "specs": {"available_ram_gb": 3.9}}),
+            "2m",
+        )
+        # RAM trung bình [4.5, 7.5) GB -> giữ 5m
+        self.assertEqual(
+            get_recommended_keep_alive({"id": "balanced", "specs": {"available_ram_gb": 6.0}}),
+            "5m",
+        )
+        # RAM dư dả >= 7.5 GB (không phải eco) -> tăng lên 15m
+        self.assertEqual(
+            get_recommended_keep_alive({"id": "balanced", "specs": {"available_ram_gb": 8.2}}),
+            "15m",
+        )
+
+    def test_memory_coordinator_after_embedding_batch_low_and_sufficient_ram(self):
+        # RAM trống < 4.5 GB -> chủ động giải phóng BGE-M3 ngay sau khi lập chỉ mục lô
+        emb_mod._ST_MODEL = MagicMock()
+        self.assertTrue(emb_mod.is_embedding_model_loaded())
+        with patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 3.2)), \
+             patch("app.services.embedding_service.trim_process_memory") as mock_trim:
+            result = memory_coordinator.after_embedding_batch(reason="background_indexing")
+        self.assertTrue(result["evicted_embedding"])
+        self.assertEqual(result["pressure"], "low")
+        self.assertEqual(result["threshold_gb"], LOW_RAM_EVICT_THRESHOLD_GB)
+        self.assertFalse(emb_mod.is_embedding_model_loaded())
+        mock_trim.assert_called_once()
+        self.assertEqual(memory_coordinator.get_memory_status()["auto_evict_count"], 1)
+
+        # RAM trống >= 4.5 GB -> giữ nguyên BGE-M3 để tăng tốc truy vấn kế tiếp
+        emb_mod._ST_MODEL = MagicMock()
+        with patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 5.4)), \
+             patch("app.services.embedding_service.trim_process_memory") as mock_trim_ok:
+            result_ok = memory_coordinator.after_embedding_batch(reason="background_indexing")
+        self.assertFalse(result_ok["evicted_embedding"])
+        self.assertEqual(result_ok["pressure"], "moderate")
+        self.assertEqual(result_ok["reason"], "sufficient_ram")
+        self.assertTrue(emb_mod.is_embedding_model_loaded())
+        mock_trim_ok.assert_not_called()
+
+    def test_memory_coordinator_prepare_for_ollama_inference_threshold(self):
+        # RAM thấp (< 4.5 GB): giải phóng cả BGE-M3 lẫn Reranker trước khi gọi Ollama
+        emb_mod._ST_MODEL = MagicMock()
+        rerank_mod._RERANK_MODEL = MagicMock()
+        with patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 3.8)), \
+             patch("app.services.hardware_profile_service.trim_process_memory") as mock_trim:
+            res = memory_coordinator.prepare_for_ollama_inference(reason="rag_stream")
+        self.assertTrue(res["evicted_embedding"])
+        self.assertTrue(res["evicted_reranker"])
+        self.assertEqual(res["pressure"], "low")
+        self.assertEqual(res["recommended_keep_alive"], "2m")
+        self.assertFalse(emb_mod.is_embedding_model_loaded())
+        self.assertFalse(rerank_mod.is_reranker_loaded())
+        mock_trim.assert_called_once()
+
+        # RAM dư dả (>= 7.5 GB): giữ nguyên cả hai model và dùng keep_alive = 15m
+        emb_mod._ST_MODEL = MagicMock()
+        rerank_mod._RERANK_MODEL = MagicMock()
+        with patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 8.6)), \
+             patch("app.services.hardware_profile_service.trim_process_memory") as mock_trim_high:
+            res_high = memory_coordinator.prepare_for_ollama_inference(reason="rag_stream")
+        self.assertFalse(res_high["evicted_embedding"])
+        self.assertFalse(res_high["evicted_reranker"])
+        self.assertEqual(res_high["pressure"], "abundant")
+        self.assertEqual(res_high["recommended_keep_alive"], "15m")
+        self.assertTrue(emb_mod.is_embedding_model_loaded())
+        self.assertTrue(rerank_mod.is_reranker_loaded())
+        mock_trim_high.assert_not_called()
+
+    def test_index_chunk_vectors_in_batches_evicts_embedding_when_low_ram(self):
+        conn = db_mod.get_db_connection()
+        try:
+            conn.execute("INSERT INTO workspaces (id, name) VALUES (?, ?)", ("ws_mem_1", "Mem WS"))
+            conn.execute(
+                """
+                INSERT INTO documents (id, workspace_id, file_name, file_type, file_size, file_path, total_pages, total_chunks, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("doc_mem_1", "ws_mem_1", "notes.txt", "txt", 120, "/tmp/notes.txt", 1, 1, "indexed"),
+            )
+            conn.execute(
+                """
+                INSERT INTO document_chunks (id, document_id, workspace_id, chunk_index, page_number, token_count, content)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("chunk_mem_1", "doc_mem_1", "ws_mem_1", 0, 1, 6, "Nội dung tài liệu kiểm thử bộ nhớ"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        emb_mod._ST_MODEL = MagicMock()
+        fake_embed = MagicMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
+        with patch("app.services.document.indexing._get_embed_texts", return_value=fake_embed), \
+             patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 3.4)), \
+             patch("app.services.embedding_service.trim_process_memory") as mock_trim:
+            indexed = _index_chunk_vectors_in_batches(
+                [{"id": "chunk_mem_1", "workspace_id": "ws_mem_1", "content": "Nội dung tài liệu kiểm thử bộ nhớ"}],
+                batch_size=8,
+            )
+
+        self.assertEqual(indexed, 1)
+        self.assertFalse(emb_mod.is_embedding_model_loaded())
+        mock_trim.assert_called_once()
+
+    def test_status_endpoint_exposes_visual_memory_status(self):
+        emb_mod._ST_MODEL = MagicMock()
+        rerank_mod.unload_reranker_model(trim_os=False)
+        with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}), \
+             patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 3.6)), \
+             patch("app.api.chat.check_ollama_status", new_callable=AsyncMock) as mock_ol_status:
+            mock_ol_status.return_value = {
+                "running": True,
+                "available_models": ["qwen2.5:3b"],
+                "message": "Ollama running",
+            }
+            client = TestClient(app, base_url="http://localhost")
+            res = client.get("/api/v1/status")
+
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertIn("memory_status", body)
+        ms = body["memory_status"]
+        self.assertEqual(ms, body["hardware_profile"]["memory_status"])
+        self.assertEqual(ms["total_ram_gb"], 16.0)
+        self.assertEqual(ms["available_ram_gb"], 3.6)
+        self.assertEqual(ms["low_ram_threshold_gb"], LOW_RAM_EVICT_THRESHOLD_GB)
+        self.assertEqual(ms["pressure"], "low")
+        self.assertTrue(ms["embedding_loaded"])
+        self.assertFalse(ms["reranker_loaded"])
+        self.assertEqual(ms["recommended_keep_alive"], "2m")
 
 
 if __name__ == "__main__":
