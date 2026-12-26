@@ -1,0 +1,155 @@
+import type {
+  HardwareProfileMode,
+  HardwareProfileSummary,
+  SystemStatus,
+} from "@/types"
+import { authHeaders, clearSession } from "@/services/auth-service"
+
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ""
+
+export async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers)
+  Object.entries(authHeaders()).forEach(([key, value]) => headers.set(key, value))
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers })
+  if (!res.ok) {
+    if (res.status === 401) clearSession()
+    const text = await res.text()
+    throw new Error(text || `HTTP ${res.status}`)
+  }
+  return res
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await authorizedFetch(path, init)
+  return res.json() as Promise<T>
+}
+
+function mapHardwareProfile(raw: Record<string, unknown> | undefined): HardwareProfileSummary | undefined {
+  if (!raw) return undefined
+  const specsRaw = (raw.specs ?? {}) as Record<string, unknown>
+  const profilesRaw = Array.isArray(raw.profiles) ? (raw.profiles as Array<Record<string, unknown>>) : []
+  return {
+    activeId: (String(raw.active_id ?? "balanced") as HardwareProfileSummary["activeId"]),
+    activeLabel: String(raw.active_label ?? "Cân bằng"),
+    selectedMode: (String(raw.selected_mode ?? "auto") as HardwareProfileMode),
+    recommendedId: (String(raw.recommended_id ?? "balanced") as HardwareProfileSummary["recommendedId"]),
+    specs: {
+      cpuCount: Number(specsRaw.cpu_count ?? 4),
+      totalRamGb: Number(specsRaw.total_ram_gb ?? 8),
+      availableRamGb: Number(specsRaw.available_ram_gb ?? 4),
+      gpuName: specsRaw.gpu_name ? String(specsRaw.gpu_name) : null,
+      gpuVramMb: Number(specsRaw.gpu_vram_mb ?? 0),
+      hasDedicatedGpu: Boolean(specsRaw.has_dedicated_gpu),
+    },
+    profiles: profilesRaw.map((p) => ({
+      id: String(p.id ?? "balanced") as HardwareProfileSummary["activeId"],
+      label: String(p.label ?? ""),
+      description: String(p.description ?? ""),
+      topK: Number(p.top_k ?? 4),
+      numCtx: Number(p.num_ctx ?? 4096),
+      rerankEnabled: Boolean(p.rerank_enabled),
+      ftsFirstShortcut: Boolean(p.fts_first_shortcut),
+      maxReasoningSteps: Number(p.max_reasoning_steps ?? 3),
+      preferredModels: Array.isArray(p.preferred_models) ? p.preferred_models.map(String) : [],
+    })),
+  }
+}
+
+export async function fetchSystemStatus(): Promise<SystemStatus> {
+  const data = await request<{
+    status: string
+    ollama?: {
+      running?: boolean
+      available_models?: string[]
+      vision_available?: boolean
+      message?: string
+    }
+    hardware_profile?: Record<string, unknown>
+  }>("/api/v1/status")
+  return {
+    backendOnline: true,
+    ollamaRunning: Boolean(data.ollama?.running),
+    ollamaModels: data.ollama?.available_models ?? [],
+    visionAvailable: Boolean(data.ollama?.vision_available),
+    internetOnline: navigator.onLine,
+    usingMock: false,
+    message: data.ollama?.message ?? "Backend đang phản hồi.",
+    hardwareProfile: mapHardwareProfile(data.hardware_profile),
+  }
+}
+
+export async function updateHardwareProfileApi(mode: HardwareProfileMode): Promise<{
+  hardwareProfile?: HardwareProfileSummary
+  message: string
+}> {
+  const data = await request<{
+    hardware_profile?: Record<string, unknown>
+    message?: string
+  }>("/api/v1/system/hardware-profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  })
+  return {
+    hardwareProfile: mapHardwareProfile(data.hardware_profile),
+    message: String(data.message ?? "Đã cập nhật hồ sơ hiệu năng."),
+  }
+}
+
+export async function freeSystemMemoryApi(): Promise<{
+  hardwareProfile?: HardwareProfileSummary
+  unloadedOllamaModels: string[]
+  message: string
+}> {
+  const data = await request<{
+    hardware_profile?: Record<string, unknown>
+    unloaded_ollama_models?: string[]
+    message?: string
+  }>("/api/v1/system/free-memory", {
+    method: "POST",
+  })
+  return {
+    hardwareProfile: mapHardwareProfile(data.hardware_profile),
+    unloadedOllamaModels: Array.isArray(data.unloaded_ollama_models)
+      ? data.unloaded_ollama_models.map(String)
+      : [],
+    message: String(data.message ?? "Đã giải phóng bộ nhớ các model AI."),
+  }
+}
+
+// ==========================================
+// BYOK Cloud API Configuration
+// ==========================================
+
+export type CloudByokProvider = "gemini" | "openai"
+
+export interface CloudByokConfig {
+  provider: CloudByokProvider
+  model: string
+  base_url: string
+  enabled: boolean
+  has_api_key: boolean
+  masked_api_key: string
+}
+
+export interface CloudByokConfigUpdate {
+  provider: CloudByokProvider
+  model: string
+  api_key?: string | null
+  base_url?: string | null
+  enabled: boolean
+}
+
+export async function fetchCloudConfigApi(): Promise<CloudByokConfig> {
+  return request<CloudByokConfig>("/api/v1/system/cloud-config")
+}
+
+export async function updateCloudConfigApi(
+  payload: CloudByokConfigUpdate,
+): Promise<CloudByokConfig> {
+  return request<CloudByokConfig>("/api/v1/system/cloud-config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}

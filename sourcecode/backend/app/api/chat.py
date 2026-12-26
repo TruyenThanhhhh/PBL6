@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, get_current_user_optional
 from app.config import (
     DEFAULT_LLM_MODEL,
     EMBEDDING_MODEL,
@@ -28,9 +28,17 @@ from app.services.hardware_profile_service import (
     set_selected_profile_mode,
     trim_process_memory,
 )
-from app.services.llm_service import check_ollama_status, is_vision_model_tag, unload_ollama_models
+from app.services.llm_service import (
+    check_ollama_status,
+    get_cloud_byok_config,
+    is_vision_model_tag,
+    mask_api_key,
+    save_cloud_byok_config,
+    unload_ollama_models,
+)
 from app.services.reranker_service import unload_reranker_model
 from app.services.retrieval_service import invalidate_workspace_vector_cache
+from app.services.resource_scope import assert_workspace_references
 from app.services.web_search_service import search_web
 
 router = APIRouter(prefix="/api/v1", tags=["Chat, Streaming & Conversations"])
@@ -118,6 +126,14 @@ class MessageCreateRequest(BaseModel):
     mode_used: Optional[str] = None
 
 
+class CloudConfigUpdateRequest(BaseModel):
+    provider: Literal["gemini", "openai"] = "gemini"
+    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
+    api_key: Optional[str] = Field(default=None, max_length=300)
+    base_url: Optional[str] = Field(default=None, max_length=300)
+    enabled: bool = False
+
+
 def _assert_workspace_ownership(conn, workspace_id: str, user_id: str) -> None:
     owned = conn.execute(
         "SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?",
@@ -136,15 +152,22 @@ def _ensure_conversation_record(
     model_name: str,
     notebook_id: Optional[str] = None,
 ) -> None:
-    row = conn.execute("SELECT id FROM chat_sessions WHERE id = ?", (conversation_id,)).fetchone()
+    assert_workspace_references(conn, workspace_id, notebook_id=notebook_id)
+    row = conn.execute(
+        "SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?",
+        (conversation_id, workspace_id),
+    ).fetchone()
     if not row:
-        conn.execute(
+        inserted = conn.execute(
             """
             INSERT INTO chat_sessions (id, workspace_id, notebook_id, title, mode, model_name)
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
             """,
             (conversation_id, workspace_id, notebook_id, title[:200], mode, model_name or DEFAULT_LLM_MODEL),
         )
+        if inserted.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện trong workspace")
 
 
 class HardwareProfileUpdateRequest(BaseModel):
@@ -152,8 +175,15 @@ class HardwareProfileUpdateRequest(BaseModel):
 
 
 @router.get("/status")
-async def get_system_status():
+async def get_system_status(
+    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+):
     ollama_info = await check_ollama_status()
+    cloud_cfg = (
+        get_cloud_byok_config(user_id=user["id"])
+        if user and user.get("id")
+        else {"enabled": False, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": ""}
+    )
     hardware_profile = get_hardware_profile_summary()
     available_models = ollama_info.get("available_models") or []
     return {
@@ -162,6 +192,11 @@ async def get_system_status():
         "ollama": {
             **ollama_info,
             "vision_available": any(is_vision_model_tag(str(m)) for m in available_models),
+        },
+        "cloud_byok": {
+            "enabled": bool(cloud_cfg.get("enabled") and cloud_cfg.get("api_key")),
+            "provider": cloud_cfg.get("provider", "gemini"),
+            "model": cloud_cfg.get("model", "gemini-2.5-flash"),
         },
         "dense_retrieval": {
             "enabled": ENABLE_DENSE_RETRIEVAL,
@@ -173,6 +208,40 @@ async def get_system_status():
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
     }
+
+
+@router.get("/system/cloud-config")
+async def get_cloud_byok_config_endpoint(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lấy cấu hình BYOK Cloud API theo user hiện tại (ẩn khóa API khi trả về client)."""
+    cfg = get_cloud_byok_config(user_id=user["id"])
+    raw_key = str(cfg.get("api_key") or "")
+    return {
+        "provider": cfg.get("provider", "gemini"),
+        "model": cfg.get("model", "gemini-2.5-flash"),
+        "base_url": cfg.get("base_url", ""),
+        "enabled": bool(cfg.get("enabled") and raw_key),
+        "has_api_key": bool(raw_key),
+        "masked_api_key": mask_api_key(raw_key),
+    }
+
+
+@router.put("/system/cloud-config")
+async def update_cloud_byok_config_endpoint(
+    req: CloudConfigUpdateRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Cập nhật cấu hình BYOK Cloud API cô lập theo user (mặc định Local-First nếu tắt hoặc chưa nhập key)."""
+    try:
+        return save_cloud_byok_config(
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            enabled=req.enabled,
+            user_id=user["id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/system/hardware-profile")
@@ -212,23 +281,21 @@ async def free_system_memory(
             f"Đã giải phóng bộ nhớ AI (RAM trống: {before_avail:.2f} GB → {after_avail:.2f} GB)."
         ),
     }
-
-
 # =============================================================================
 # 1. CHAT STREAMING & SYNCHRONOUS QUERY
 # =============================================================================
 
-def _load_recent_history_from_db(conn, session_id: str, limit: int = 8) -> List[Dict[str, Any]]:
+def _load_recent_history_from_db(conn, session_id: str, workspace_id: str, limit: int = 8) -> List[Dict[str, Any]]:
     """Tải các lượt hội thoại gần nhất kèm chunk_refs trích dẫn từ SQLite để khóa ngữ cảnh câu hỏi nối tiếp."""
     rows = conn.execute(
         """
         SELECT sender, content, citations_json
-        FROM chat_messages
-        WHERE session_id = ? AND content IS NOT NULL AND TRIM(content) != ''
-        ORDER BY created_at DESC, rowid DESC
+        FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+        WHERE m.session_id = ? AND s.workspace_id = ? AND m.content IS NOT NULL AND TRIM(m.content) != ''
+        ORDER BY m.created_at DESC, m.rowid DESC
         LIMIT ?
         """,
-        (session_id, limit),
+        (session_id, workspace_id, limit),
     ).fetchall()
     turns: List[Dict[str, Any]] = []
     for r in reversed(rows):
@@ -250,76 +317,6 @@ def _load_recent_history_from_db(conn, session_id: str, limit: int = 8) -> List[
     return turns
 
 
-class CloudConfigUpdateRequest(BaseModel):
-    provider: Literal["gemini", "openai"] = "gemini"
-    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
-    api_key: Optional[str] = Field(default=None, max_length=300)
-    enabled: bool = True
-
-
-def _get_cloud_config_raw() -> Dict[str, Any]:
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT value FROM app_settings WHERE key = 'cloud_byok_config'").fetchone()
-        if row and row["value"]:
-            return json.loads(row["value"])
-    except Exception:
-        pass
-    finally:
-        conn.close()
-    return {"provider": "gemini", "model": "gemini-2.5-flash", "api_key": "", "enabled": False}
-
-
-@router.get("/system/cloud-config")
-async def get_cloud_byok_config(user: Dict[str, Any] = Depends(get_current_user)):
-    cfg = _get_cloud_config_raw()
-    raw_key = str(cfg.get("api_key") or "")
-    masked = f"{raw_key[:4]}...{raw_key[-4:]}" if len(raw_key) >= 10 else ("***" if raw_key else "")
-    return {
-        "provider": cfg.get("provider", "gemini"),
-        "model": cfg.get("model", "gemini-2.5-flash"),
-        "enabled": bool(cfg.get("enabled") and raw_key),
-        "has_api_key": bool(raw_key),
-        "masked_api_key": masked,
-    }
-
-
-@router.put("/system/cloud-config")
-async def update_cloud_byok_config(
-    req: CloudConfigUpdateRequest,
-    user: Dict[str, Any] = Depends(get_current_user),
-):
-    current = _get_cloud_config_raw()
-    final_key = current.get("api_key", "") if req.api_key is None else req.api_key.strip()
-    new_cfg = {
-        "provider": req.provider,
-        "model": req.model.strip(),
-        "api_key": final_key,
-        "enabled": bool(req.enabled and final_key),
-    }
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            """
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES ('cloud_byok_config', ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-            """,
-            (json.dumps(new_cfg, ensure_ascii=False),),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-    masked = f"{final_key[:4]}...{final_key[-4:]}" if len(final_key) >= 10 else ("***" if final_key else "")
-    return {
-        "provider": new_cfg["provider"],
-        "model": new_cfg["model"],
-        "enabled": new_cfg["enabled"],
-        "has_api_key": bool(final_key),
-        "masked_api_key": masked,
-    }
-
-
 @router.post("/chat/stream")
 async def stream_chat_knowledge_base(
     req: ChatStreamRequest,
@@ -334,6 +331,10 @@ async def stream_chat_knowledge_base(
     history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
+        assert_workspace_references(
+            conn, req.workspace_id, notebook_id=req.notebook_id,
+            document_ids=[*(req.document_ids or []), *([req.selected_document_id] if req.selected_document_id is not None else [])],
+        )
         conv_id = req.conversation_id or str(uuid.uuid4())
         _ensure_conversation_record(
             conn,
@@ -345,7 +346,7 @@ async def stream_chat_knowledge_base(
             req.notebook_id,
         )
         if not history_turns and req.conversation_id:
-            history_turns = _load_recent_history_from_db(conn, conv_id)
+            history_turns = _load_recent_history_from_db(conn, conv_id, req.workspace_id)
 
         user_msg_id = str(uuid.uuid4())
         conn.execute(
@@ -384,6 +385,7 @@ async def stream_chat_knowledge_base(
                 collector=collector,
                 is_disconnected=request.is_disconnected,
                 reasoning_mode=req.reasoning_mode or "auto",
+                user_id=user["id"],
             ):
                 if chunk.strip() == "data: [DONE]":
                     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
@@ -411,18 +413,19 @@ async def stream_chat_knowledge_base(
                     db.execute(
                         """
                         INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
-                        VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
+                        SELECT ?, ?, 'assistant', ?, ?, ?, ?, ?, ?
+                        WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
                         """,
-                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), action_json, req.mode or "auto", elapsed, asst_model),
+                        (asst_msg_id, conv_id, full_ans, json.dumps(citations, ensure_ascii=False), action_json, req.mode or "auto", elapsed, asst_model, conv_id, req.workspace_id),
                     )
                     db.execute(
                         """
                         UPDATE chat_sessions
                         SET updated_at = CURRENT_TIMESTAMP,
                             title = CASE WHEN title = 'Cuộc trò chuyện mới' THEN ? ELSE title END
-                        WHERE id = ?
+                        WHERE id = ? AND workspace_id = ?
                         """,
-                        (req.query[:60], conv_id),
+                        (req.query[:60], conv_id, req.workspace_id),
                     )
                     db.commit()
                 except Exception:
@@ -453,6 +456,10 @@ async def query_knowledge_base(
     history_turns: List[Dict[str, str]] = [turn.model_dump() for turn in req.history]
     try:
         _assert_workspace_ownership(conn, req.workspace_id, user["id"])
+        assert_workspace_references(
+            conn, req.workspace_id,
+            document_ids=[*(req.document_ids or []), *([req.selected_document_id] if req.selected_document_id is not None else [])],
+        )
         conv_id = req.conversation_id
         if conv_id:
             _ensure_conversation_record(
@@ -464,7 +471,7 @@ async def query_knowledge_base(
                 req.model or DEFAULT_LLM_MODEL,
             )
             if not history_turns:
-                history_turns = _load_recent_history_from_db(conn, conv_id)
+                history_turns = _load_recent_history_from_db(conn, conv_id, req.workspace_id)
             user_msg_id = str(uuid.uuid4())
             conn.execute(
                 """
@@ -490,6 +497,7 @@ async def query_knowledge_base(
         document_ids=req.document_ids,
         mode=req.mode or "auto",
         reasoning_mode=req.reasoning_mode or "auto",
+        user_id=user["id"],
     )
     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
     result["latency_seconds"] = elapsed
@@ -503,7 +511,8 @@ async def query_knowledge_base(
             conn.execute(
                 """
                 INSERT INTO chat_messages (id, session_id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used)
-                VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
+                SELECT ?, ?, 'assistant', ?, ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
                 """,
                 (
                     asst_msg_id,
@@ -514,6 +523,8 @@ async def query_knowledge_base(
                     req.mode or "auto",
                     elapsed,
                     result.get("model_used"),
+                    req.conversation_id,
+                    req.workspace_id,
                 ),
             )
             conn.execute(
@@ -521,9 +532,9 @@ async def query_knowledge_base(
                 UPDATE chat_sessions
                 SET updated_at = CURRENT_TIMESTAMP,
                     title = CASE WHEN title = 'Cuộc trò chuyện mới' THEN ? ELSE title END
-                WHERE id = ?
+                WHERE id = ? AND workspace_id = ?
                 """,
-                (req.query[:60], req.conversation_id),
+                (req.query[:60], req.conversation_id, req.workspace_id),
             )
             conn.commit()
         finally:
@@ -601,6 +612,7 @@ def create_conversation(
     conn = get_db_connection()
     try:
         _assert_workspace_ownership(conn, workspace_id, user["id"])
+        assert_workspace_references(conn, workspace_id, notebook_id=req.notebook_id)
         conv_id = str(uuid.uuid4())
         conn.execute(
             """
@@ -610,7 +622,7 @@ def create_conversation(
             (conv_id, workspace_id, req.notebook_id, req.title.strip(), req.mode, req.model_name or DEFAULT_LLM_MODEL),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (conv_id,)).fetchone()
+        row = conn.execute("SELECT * FROM chat_sessions WHERE id = ? AND workspace_id = ?", (conv_id, workspace_id)).fetchone()
         return {
             "conversation": {
                 "id": row["id"],
@@ -674,7 +686,7 @@ def get_conversation_messages(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -686,12 +698,13 @@ def get_conversation_messages(
 
         rows = conn.execute(
             """
-            SELECT id, sender, content, citations_json, action_json, mode_used, latency_seconds, model_used, created_at
-            FROM chat_messages
-            WHERE session_id = ?
-            ORDER BY created_at ASC
+            SELECT m.id, m.sender, m.content, m.citations_json, m.action_json, m.mode_used,
+                   m.latency_seconds, m.model_used, m.created_at
+            FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+            WHERE m.session_id = ? AND s.workspace_id = ?
+            ORDER BY m.created_at ASC
             """,
-            (conversation_id,),
+            (conversation_id, session["workspace_id"]),
         ).fetchall()
 
         messages = []
@@ -750,7 +763,7 @@ def add_conversation_message(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -765,13 +778,14 @@ def add_conversation_message(
         conn.execute(
             """
             INSERT INTO chat_messages (id, session_id, sender, content, citations_json, mode_used)
-            VALUES (?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND workspace_id = ?)
             """,
-            (msg_id, conversation_id, req.role, req.content, citations_json, req.mode_used),
+            (msg_id, conversation_id, req.role, req.content, citations_json, req.mode_used, conversation_id, session["workspace_id"]),
         )
         conn.execute(
-            "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (conversation_id,),
+            "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND workspace_id = ?",
+            (conversation_id, session["workspace_id"]),
         )
         conn.commit()
         return {"message_id": msg_id, "status": "saved"}
@@ -792,7 +806,7 @@ def update_conversation(
     try:
         session = conn.execute(
             """
-            SELECT s.id, s.title, s.mode
+            SELECT s.id, s.workspace_id, s.title, s.mode, s.notebook_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -802,15 +816,17 @@ def update_conversation(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
+        assert_workspace_references(conn, session["workspace_id"], notebook_id=req.notebook_id)
         new_title = req.title.strip() if req.title is not None else session["title"]
         new_mode = req.mode if req.mode is not None else session["mode"]
+        notebook_id = req.notebook_id if "notebook_id" in req.model_fields_set else session["notebook_id"]
         conn.execute(
             """
             UPDATE chat_sessions
-            SET title = ?, mode = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            SET title = ?, mode = ?, notebook_id = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND workspace_id = ?
             """,
-            (new_title, new_mode, conversation_id),
+            (new_title, new_mode, notebook_id, conversation_id, session["workspace_id"]),
         )
         conn.commit()
         return {"message": "Đã cập nhật cuộc trò chuyện", "title": new_title}
@@ -830,7 +846,7 @@ def delete_conversation(
     try:
         session = conn.execute(
             """
-            SELECT s.id, s.title
+            SELECT s.id, s.workspace_id, s.title
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -840,8 +856,11 @@ def delete_conversation(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
-        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (conversation_id,))
-        conn.execute("DELETE FROM chat_sessions WHERE id = ?", (conversation_id,))
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN (SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?)",
+            (conversation_id, session["workspace_id"]),
+        )
+        conn.execute("DELETE FROM chat_sessions WHERE id = ? AND workspace_id = ?", (conversation_id, session["workspace_id"]))
         conn.commit()
         return {"message": f"Đã xóa cuộc trò chuyện '{session['title']}'"}
     finally:
@@ -860,7 +879,7 @@ def clear_conversation_messages(
     try:
         session = conn.execute(
             """
-            SELECT s.id
+            SELECT s.id, s.workspace_id
             FROM chat_sessions s
             JOIN workspaces w ON w.id = s.workspace_id
             WHERE s.id = ? AND w.owner_user_id = ?
@@ -870,7 +889,10 @@ def clear_conversation_messages(
         if not session:
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
-        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (conversation_id,))
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN (SELECT id FROM chat_sessions WHERE id = ? AND workspace_id = ?)",
+            (conversation_id, session["workspace_id"]),
+        )
         conn.commit()
         return {"message": "Đã xóa sạch lịch sử tin nhắn của cuộc trò chuyện"}
     finally:

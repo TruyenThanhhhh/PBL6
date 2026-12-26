@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
@@ -15,7 +16,7 @@ from app.api.chat import router as chat_router
 from app.api.auth import router as auth_router
 from app.api.study import router as study_router
 from app.api.research import router as research_router
-from app.config import APP_SECRET_KEY, SESSION_HTTPS_ONLY
+from app.config import APP_SECRET_KEY, SESSION_HTTPS_ONLY, TRUSTED_HOSTS
 from app.services.embedding_service import maybe_evict_idle_embedding_model
 from app.services.hardware_profile_service import (
     get_active_profile_config,
@@ -111,6 +112,7 @@ app.add_middleware(
 )
 app.add_middleware(SessionMiddleware, secret_key=APP_SECRET_KEY, same_site="lax",
                     https_only=SESSION_HTTPS_ONLY, session_cookie="pbl6_oauth_state")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=TRUSTED_HOSTS)
 
 # Đăng ký API Routers
 app.include_router(workspaces_router)

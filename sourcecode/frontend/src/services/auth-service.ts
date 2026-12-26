@@ -263,8 +263,19 @@ export async function isGoogleAuthEnabled(): Promise<boolean> {
   }
 }
 
-export function logout() {
-  clearSession()
+export async function logout(): Promise<boolean> {
+  const headers = authHeaders()
+  try {
+    if (!headers.Authorization) return true
+    const response = await fetch(`${API_BASE}/api/v1/auth/logout`, {
+      method: "POST", headers, keepalive: true,
+    })
+    return response.ok || response.status === 401
+  } catch {
+    return false
+  } finally {
+    clearSession()
+  }
 }
 
 /**
