@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import sqlite3
-from typing import Any, Dict, List, Optional
+import tempfile
+from typing import Any, Dict, List, Optional, Union
 from app.config import DATABASE_PATH, DATA_DIR, UPLOAD_DIR
 
 
@@ -13,6 +15,7 @@ def get_db_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 
@@ -31,16 +34,14 @@ def init_db() -> None:
     conn = get_db_connection()
     # Chỉ thiết lập chế độ WAL 1 lần duy nhất lúc khởi tạo DB (WAL được lưu bền vững trong file .db)
     conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
     cursor = conn.cursor()
 
     # =========================================================================
-    # 0. BẢNG THEO DÕI PHIÊN BẢN SCHEMA (SCHEMA MIGRATIONS)
+    # 0. BẢNG THEO DÕI PHIÊN BẢN SCHEMA (SCHEMA MIGRATIONS - TƯƠNG THÍCH PR #56)
     # =========================================================================
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
+        version TEXT PRIMARY KEY,
         applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     """)
@@ -377,35 +378,30 @@ def init_db() -> None:
     conn.close()
 
 
-SCHEMA_MIGRATIONS: List[tuple[int, str]] = [
-    (1, "001_initial_core_schema"),
-    (2, "002_document_versioning_and_chat_metadata"),
-    (3, "003_sqlite_wal_lifecycle_and_migrations"),
+SCHEMA_MIGRATIONS: List[str] = [
+    "2026.12.25_wal_composite_indexes_chunk_hash",
 ]
 
 
 def _record_schema_migrations(cursor: sqlite3.Cursor) -> None:
     """Đảm bảo các phiên bản schema hiện hành được ghi nhận idempotent trong `schema_migrations`."""
-    applied = {
-        int(row["version"])
-        for row in cursor.execute("SELECT version FROM schema_migrations").fetchall()
-    }
-    for version, name in SCHEMA_MIGRATIONS:
-        if version not in applied:
-            cursor.execute(
-                "INSERT INTO schema_migrations (version, name) VALUES (?, ?)",
-                (version, name),
-            )
+    for version in SCHEMA_MIGRATIONS:
+        cursor.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+            (version,),
+        )
 
 
-def get_schema_version() -> int:
-    """Trả về số phiên bản schema mới nhất đã áp dụng trong `schema_migrations`."""
+def get_schema_version() -> Optional[str]:
+    """Trả về mã phiên bản schema mới nhất đã áp dụng trong `schema_migrations`."""
     conn = get_db_connection()
     try:
-        row = conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
-        return int(row["v"]) if row and row["v"] is not None else 0
+        row = conn.execute(
+            "SELECT version FROM schema_migrations ORDER BY applied_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return str(row["version"]) if row and row["version"] is not None else None
     except sqlite3.Error:
-        return 0
+        return None
     finally:
         conn.close()
 
@@ -415,7 +411,7 @@ def list_applied_migrations() -> List[Dict[str, Any]]:
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            "SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC"
+            "SELECT version, applied_at FROM schema_migrations ORDER BY applied_at ASC, rowid ASC"
         ).fetchall()
         return [dict(r) for r in rows]
     except sqlite3.Error:
@@ -424,41 +420,61 @@ def list_applied_migrations() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def backup_database(
-    destination: Optional[Path] = None,
+def backup_database_safe(
+    dest_path: Optional[Union[str, Path]] = None,
     pages_per_step: int = 250,
 ) -> Path:
     """
     Sao lưu an toàn cơ sở dữ liệu `knowledge.db` bằng SQLite Online Backup API (`sqlite3.Connection.backup()`).
-    Hoạt động an toàn ngay cả khi DB đang bật chế độ WAL và có request đọc/ghi song song.
+    Hoạt động an toàn ngay cả khi DB đang bật chế độ WAL và có nhiều lệnh sao lưu đồng thời.
     """
-    if destination is None:
+    if dest_path is None:
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        dest_path = DATA_DIR / "backups" / f"knowledge_backup_{timestamp}.db"
+        target = DATA_DIR / "backups" / f"knowledge_backup_{timestamp}.db"
     else:
-        dest_path = Path(destination)
+        target = Path(dest_path)
 
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dest_path.with_suffix(dest_path.suffix + ".tmp")
-    if tmp_path.exists():
-        tmp_path.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw_tmp = tempfile.mkstemp(
+        dir=str(target.parent),
+        prefix=f".{target.stem}_",
+        suffix=".tmp",
+    )
+    os.close(fd)
+    tmp_path = Path(raw_tmp)
 
-    src_conn = get_db_connection()
-    dst_conn = sqlite3.connect(tmp_path, timeout=30)
+    src_conn: Optional[sqlite3.Connection] = None
+    dst_conn: Optional[sqlite3.Connection] = None
     try:
+        src_conn = get_db_connection()
+        dst_conn = sqlite3.connect(tmp_path, timeout=30)
         src_conn.backup(dst_conn, pages=max(1, int(pages_per_step)))
         dst_conn.commit()
     except Exception:
-        dst_conn.close()
-        src_conn.close()
+        if dst_conn is not None:
+            dst_conn.close()
+            dst_conn = None
+        if src_conn is not None:
+            src_conn.close()
+            src_conn = None
         tmp_path.unlink(missing_ok=True)
         raise
-    else:
-        dst_conn.close()
-        src_conn.close()
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
 
-    tmp_path.replace(dest_path)
-    return dest_path
+    os.replace(tmp_path, target)
+    return target
+
+
+def backup_database(
+    destination: Optional[Union[str, Path]] = None,
+    pages_per_step: int = 250,
+) -> Path:
+    """Alias tương thích gọi `backup_database_safe()`."""
+    return backup_database_safe(dest_path=destination, pages_per_step=pages_per_step)
 
 
 def get_app_setting(key: str, default: Optional[str] = None) -> Optional[str]:
