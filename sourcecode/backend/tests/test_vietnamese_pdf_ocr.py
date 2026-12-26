@@ -96,9 +96,81 @@ class VietnamesePdfOcrTestCase(unittest.TestCase):
             self.assertEqual(out_gray.mode, "L")
             self.assertEqual(out_gray.size, (500, 180))
 
+    def test_deskew_corrects_both_positive_and_negative_skew_within_one_degree(self):
+        """Kiểm chứng trực tiếp bằng OpenCV: ảnh nghiêng +3.5° và -3.5° sau deskew phải có góc dư < 1.0°."""
+        import cv2  # type: ignore
+
+        base = np.full((320, 900), 255, dtype=np.uint8)
+        for y in (90, 140, 190, 240):
+            cv2.rectangle(base, (120, y), (780, y + 14), 15, thickness=-1)
+
+        for skew_deg in (3.5, -3.5):
+            h, w = base.shape[:2]
+            mat = cv2.getRotationMatrix2D((w // 2, h // 2), skew_deg, 1.0)
+            skewed = cv2.warpAffine(
+                base,
+                mat,
+                (w, h),
+                flags=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=255,
+            )
+            before_angle = doc_mod._estimate_skew_angle_deg(skewed)
+            self.assertGreater(
+                abs(before_angle),
+                2.0,
+                f"Ảnh test nghiêng {skew_deg}° phải đo được góc nghiêng đáng kể, nhận {before_angle:.2f}°",
+            )
+
+            deskewed = doc_mod._deskew_grayscale_image(skewed)
+            residual_skew = doc_mod._estimate_skew_angle_deg(deskewed)
+            self.assertLess(
+                abs(residual_skew),
+                1.0,
+                f"Góc dư sau deskew cho ảnh nghiêng {skew_deg}° quá lớn: {residual_skew:.2f}°",
+            )
+
+    def test_single_pass_preprocessing_avoids_duplicate_deskew_per_page(self):
+        """Mỗi trang scan chỉ chạy deskew/OpenCV đúng 1 lần kể cả khi kích hoạt Vision fallback."""
+        scanned_bytes = _make_skewed_vietnamese_scan_pdf_bytes()
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+            tf.write(scanned_bytes)
+            pdf_path = Path(tf.name)
+        try:
+            fake_rapid = MagicMock(return_value=([[[], "BO TAI CITiNH - Doclap-Tudn-anhphtic", 0.7]], None))
+            fake_pytesseract = MagicMock()
+            fake_pytesseract.image_to_string.return_value = "BO TAI CITiNH"
+            with patch.dict(sys.modules, {"pytesseract": fake_pytesseract}), \
+                 patch("app.services.document_service._deskew_grayscale_image", wraps=doc_mod._deskew_grayscale_image) as spy_deskew, \
+                 patch("app.services.document_service._get_tesseract_languages", return_value=(True, ["vie", "eng"])), \
+                 patch("app.services.document_service._get_rapidocr_engine", return_value=fake_rapid), \
+                 patch("app.services.document_service._resolve_sync_ollama_vision_model", return_value="gemma3:4b"), \
+                 patch("app.services.document_service._ocr_via_ollama_vision", return_value="BỘ TÀI CHÍNH"):
+                pages = doc_mod.extract_text_from_file(pdf_path, "pdf")
+            self.assertEqual(len(pages), 1)
+            self.assertEqual(
+                spy_deskew.call_count,
+                1,
+                f"Chỉ được gọi _deskew_grayscale_image đúng 1 lần/trang, thực tế gọi {spy_deskew.call_count} lần",
+            )
+        finally:
+            pdf_path.unlink(missing_ok=True)
+
     def test_degraded_vietnamese_ocr_detector_and_gemma3_vision_recognition(self):
         self.assertTrue(doc_mod._is_vietnamese_ocr_degraded("BO TAI CITiNH\nS6: A0 4 /2008/TT-BTC\nDoclap-Tudn-anhphtic"))
         self.assertTrue(doc_mod._is_vietnamese_ocr_degraded("BO TAI CHINH\nCONG HOA XA HOI CHU NGHIA VIET NAM\nDoc lap - Tu do - Hanh phuc"))
+        # Giáo trình / slide scan tiếng Việt mất dấu
+        self.assertTrue(
+            doc_mod._is_vietnamese_ocr_degraded(
+                "Chuong 2: Phuong phap thuc hien phan tich du lieu khong duoc bo qua nhung nguoi tham gia he thong"
+            )
+        )
+        # Văn bản tiếng Anh bình thường không bị báo nhầm
+        self.assertFalse(
+            doc_mod._is_vietnamese_ocr_degraded(
+                "Retrieval augmented generation combines dense vector embeddings with lexical BM25 scoring."
+            )
+        )
         self.assertFalse(
             doc_mod._is_vietnamese_ocr_degraded(
                 "BỘ TÀI CHÍNH\nSố: 104/2008/TT-BTC\nCỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nĐộc lập - Tự do - Hạnh phúc"

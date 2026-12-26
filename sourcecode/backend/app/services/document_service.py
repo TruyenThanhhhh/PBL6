@@ -385,42 +385,170 @@ def _get_pdf_ocr_dpi() -> int:
     return 300
 
 
+def _estimate_skew_angle_deg(gray: Any) -> float:
+    """Ước lượng góc cần xoay (độ, chiều CCW dương theo cv2.getRotationMatrix2D) để làm thẳng ảnh trang scan."""
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    coords = np.column_stack(np.where(thresh > 0))
+    if len(coords) < 80:
+        return 0.0
+
+    rect = cv2.minAreaRect(coords[:, ::-1].astype(np.float32))
+    angle = float(rect[-1])
+    # cv2.getRotationMatrix2D xoay CCW khi angle > 0.
+    # Chuẩn hóa góc từ minAreaRect về khoảng [-45, 45] sao cho góc xoay khử đúng độ nghiêng:
+    # - Ảnh nghiêng +3.5° (CCW) -> minAreaRect trả -3.5° (OpenCV <4.5) hoặc +86.5° (OpenCV >=4.5) -> angle = -3.5° (xoay CW)
+    # - Ảnh nghiêng -3.5° (CW)  -> minAreaRect trả -86.5° (OpenCV <4.5) hoặc +3.5° (OpenCV >=4.5) -> angle = +3.5° (xoay CCW)
+    if angle < -45.0:
+        angle = 90.0 + angle
+    elif angle > 45.0:
+        angle = angle - 90.0
+    return angle
+
+
+def _rotate_grayscale_image(gray: Any, angle_deg: float) -> Any:
+    import cv2  # type: ignore
+
+    h, w = gray.shape[:2]
+    center = (w // 2, h // 2)
+    rot_mat = cv2.getRotationMatrix2D(center, angle_deg, 1.0)
+    return cv2.warpAffine(
+        gray,
+        rot_mat,
+        (w, h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=255,
+    )
+
+
 def _deskew_grayscale_image(gray: Any) -> Any:
     """Tự động xoay thẳng ảnh trang scan bị nghiêng nhẹ (0.3° – 10°) bằng OpenCV minAreaRect."""
     try:
-        import cv2  # type: ignore
-        import numpy as np  # type: ignore
-
-        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        coords = np.column_stack(np.where(thresh > 0))
-        if len(coords) < 80:
-            return gray
-
-        rect = cv2.minAreaRect(coords[:, ::-1].astype(np.float32))
-        angle = float(rect[-1])
-        if angle < -45.0:
-            angle = -(90.0 + angle)
-        elif angle > 45.0:
-            angle = 90.0 - angle
-        else:
-            angle = -angle
-
+        angle = _estimate_skew_angle_deg(gray)
         if abs(angle) < 0.3 or abs(angle) > 10.0:
             return gray
 
-        h, w = gray.shape[:2]
-        center = (w // 2, h // 2)
-        rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
-        return cv2.warpAffine(
-            gray,
-            rot_mat,
-            (w, h),
-            flags=cv2.INTER_CUBIC,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=255,
-        )
+        rotated = _rotate_grayscale_image(gray, angle)
+        # Kiểm chứng góc dư sau khi xoay để đảm bảo không bao giờ làm tăng độ nghiêng giữa các phiên bản OpenCV
+        residual = _estimate_skew_angle_deg(rotated)
+        if abs(residual) <= abs(angle):
+            return rotated
+
+        alt_rotated = _rotate_grayscale_image(gray, -angle)
+        alt_residual = _estimate_skew_angle_deg(alt_rotated)
+        if abs(alt_residual) < abs(angle):
+            return alt_rotated
+        return gray
     except Exception:
         return gray
+
+
+class _PreparedOcrPageImage:
+    """Chạy tiền xử lý OpenCV (grayscale + medianBlur + CLAHE + deskew) duy nhất 1 lần và sinh lazy ảnh gray/binary."""
+
+    def __init__(self, raw_png_bytes: bytes) -> None:
+        self._raw_png_bytes = raw_png_bytes
+        self._deskewed_cv: Any = None
+        self._pil_gray: Any = None
+        self._gray_png: Optional[bytes] = None
+        self._binarized_png: Optional[bytes] = None
+        self._prepare_once()
+
+    def _prepare_once(self) -> None:
+        if not self._raw_png_bytes:
+            return
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+
+            arr = np.frombuffer(self._raw_png_bytes, dtype=np.uint8)
+            gray = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+            if gray is None or gray.size == 0:
+                return
+
+            # 1. Khử nhiễu muối tiêu nhẹ mà vẫn bảo toàn nét dấu thanh tiếng Việt
+            denoised = cv2.medianBlur(gray, 3)
+
+            # 2. Cân bằng tương phản cục bộ cho trang scan mờ / nền xám
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            enhanced = clahe.apply(denoised)
+
+            # 3. Chỉnh nghiêng (deskew) 1 lần duy nhất
+            self._deskewed_cv = _deskew_grayscale_image(enhanced)
+            return
+        except Exception:
+            pass
+
+        # Fallback nhẹ qua Pillow nếu OpenCV không khả dụng
+        try:
+            from PIL import Image, ImageFilter, ImageOps  # type: ignore
+
+            with Image.open(io.BytesIO(self._raw_png_bytes)) as img:
+                self._pil_gray = ImageOps.autocontrast(img.convert("L")).filter(ImageFilter.MedianFilter(size=3))
+        except Exception:
+            self._pil_gray = None
+
+    def get_gray_png(self) -> bytes:
+        if self._gray_png is not None:
+            return self._gray_png
+        if not self._raw_png_bytes:
+            return self._raw_png_bytes
+        if self._deskewed_cv is not None:
+            try:
+                import cv2  # type: ignore
+
+                ok, buf = cv2.imencode(".png", self._deskewed_cv)
+                self._gray_png = buf.tobytes() if ok else self._raw_png_bytes
+                return self._gray_png
+            except Exception:
+                pass
+        if self._pil_gray is not None:
+            try:
+                out = io.BytesIO()
+                self._pil_gray.save(out, format="PNG")
+                self._gray_png = out.getvalue()
+                return self._gray_png
+            except Exception:
+                pass
+        self._gray_png = self._raw_png_bytes
+        return self._gray_png
+
+    def get_binarized_png(self) -> bytes:
+        if self._binarized_png is not None:
+            return self._binarized_png
+        if not self._raw_png_bytes:
+            return self._raw_png_bytes
+        if self._deskewed_cv is not None:
+            try:
+                import cv2  # type: ignore
+
+                binary = cv2.adaptiveThreshold(
+                    self._deskewed_cv,
+                    255,
+                    cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                    cv2.THRESH_BINARY,
+                    31,
+                    12,
+                )
+                ok, buf = cv2.imencode(".png", binary)
+                self._binarized_png = buf.tobytes() if ok else self._raw_png_bytes
+                return self._binarized_png
+            except Exception:
+                pass
+        if self._pil_gray is not None:
+            try:
+                bin_img = self._pil_gray.point(lambda px: 255 if px > 165 else 0, mode="1").convert("L")
+                out = io.BytesIO()
+                bin_img.save(out, format="PNG")
+                self._binarized_png = out.getvalue()
+                return self._binarized_png
+            except Exception:
+                pass
+        self._binarized_png = self._raw_png_bytes
+        return self._binarized_png
 
 
 def _preprocess_image_for_ocr(png_bytes: bytes, binarize: bool = True) -> bytes:
@@ -433,54 +561,8 @@ def _preprocess_image_for_ocr(png_bytes: bytes, binarize: bool = True) -> bytes:
     """
     if not png_bytes:
         return png_bytes
-    try:
-        import cv2  # type: ignore
-        import numpy as np  # type: ignore
-
-        arr = np.frombuffer(png_bytes, dtype=np.uint8)
-        gray = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
-        if gray is None or gray.size == 0:
-            return png_bytes
-
-        # 1. Khử nhiễu muối tiêu nhẹ mà vẫn bảo toàn nét dấu thanh tiếng Việt
-        denoised = cv2.medianBlur(gray, 3)
-
-        # 2. Cân bằng tương phản cục bộ cho trang scan mờ / nền xám
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        enhanced = clahe.apply(denoised)
-
-        # 3. Chỉnh nghiêng (deskew)
-        deskewed = _deskew_grayscale_image(enhanced)
-
-        # 4. Adaptive threshold cho OCR truyền thống (Tesseract / RapidOCR)
-        if binarize:
-            processed = cv2.adaptiveThreshold(
-                deskewed,
-                255,
-                cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                cv2.THRESH_BINARY,
-                31,
-                12,
-            )
-        else:
-            processed = deskewed
-
-        ok, buf = cv2.imencode(".png", processed)
-        return buf.tobytes() if ok else png_bytes
-    except Exception:
-        # Fallback nhẹ qua Pillow nếu OpenCV không khả dụng
-        try:
-            from PIL import Image, ImageFilter, ImageOps  # type: ignore
-
-            with Image.open(io.BytesIO(png_bytes)) as img:
-                gray_img = ImageOps.autocontrast(img.convert("L")).filter(ImageFilter.MedianFilter(size=3))
-                if binarize:
-                    gray_img = gray_img.point(lambda px: 255 if px > 165 else 0, mode="1").convert("L")
-                out = io.BytesIO()
-                gray_img.save(out, format="PNG")
-                return out.getvalue()
-        except Exception:
-            return png_bytes
+    prepared = _PreparedOcrPageImage(png_bytes)
+    return prepared.get_binarized_png() if binarize else prepared.get_gray_png()
 
 
 def _get_tesseract_languages() -> Tuple[bool, List[str]]:
@@ -504,8 +586,20 @@ _GARBLED_VI_OCR_RE = re.compile(
 )
 
 
+_ASCII_VI_STRONG_CUES_RE = re.compile(
+    r"\b(?:cong hoa|xa hoi|chu nghia|viet nam|doc lap|tu do|hanh phuc|bo tai chinh|thong tu|nghi dinh|quyet dinh|"
+    r"dieu \d+|khoan \d+|phuong phap|thuc hien|truong hop|he thong|nghien cuu|tai lieu|giao trinh|sinh vien|"
+    r"phan tich|ket qua|mo hinh|du lieu)\b",
+    re.IGNORECASE,
+)
+_ASCII_VI_COMMON_WORDS_RE = re.compile(
+    r"\b(?:khong|duoc|nhung|nguoi|trong|cua|cho|voi|nay|khi|nhu|theo|cac|mot|nhieu|chuong|bai|hoc)\b",
+    re.IGNORECASE,
+)
+
+
 def _is_vietnamese_ocr_degraded(text: str) -> bool:
-    """Phát hiện văn bản OCR tiếng Việt bị vỡ dấu/rác ký tự (như 'BO TAI CITiNH', 'Doclap-Tudn-anhphtic')."""
+    """Phát hiện văn bản OCR tiếng Việt bị vỡ dấu/rác ký tự (hành chính, pháp luật, giáo trình, slide scan)."""
     clean = (text or "").strip()
     if not clean:
         return True
@@ -515,13 +609,15 @@ def _is_vietnamese_ocr_degraded(text: str) -> bool:
     if len(letters) < 40:
         return False
     vi_chars = _VIETNAMESE_DIACRITIC_RE.findall(clean)
-    # Văn bản pháp luật/hành chính Việt Nam bị mất dấu thường có từ khóa không dấu đi kèm tỷ lệ dấu < 1.5%
-    ascii_vi_cues = re.findall(
-        r"\b(?:cong hoa|xa hoi|chu nghia|viet nam|doc lap|tu do|hanh phuc|bo tai chinh|thong tu|nghi dinh|quyet dinh|dieu \d+|khoan \d+)\b",
-        clean,
-        re.IGNORECASE,
-    )
-    if ascii_vi_cues and (len(vi_chars) / max(1, len(letters))) < 0.02:
+    diacritic_ratio = len(vi_chars) / max(1, len(letters))
+    if diacritic_ratio >= 0.02:
+        return False
+
+    # Văn bản tiếng Việt mất dấu: chỉ cần >= 1 cụm từ đặc trưng hoặc >= 3 từ phổ thông không dấu khi tỷ lệ dấu < 2%
+    if _ASCII_VI_STRONG_CUES_RE.search(clean):
+        return True
+    common_hits = _ASCII_VI_COMMON_WORDS_RE.findall(clean)
+    if len(common_hits) >= 3:
         return True
     return False
 
@@ -584,10 +680,11 @@ def _ocr_png_bytes_with_meta(
     png_bytes: bytes,
     vision_model: Optional[str] = None,
     tesseract_langs_info: Optional[Tuple[bool, List[str]]] = None,
+    prepared_image: Optional[_PreparedOcrPageImage] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Trích xuất chữ từ ảnh trang scan với pipeline ưu tiên chất lượng tiếng Việt:
-    1. Tiền xử lý ảnh (grayscale, denoise, CLAHE, deskew, adaptive threshold).
+    1. Tiền xử lý ảnh 1 lần duy nhất (grayscale, denoise, CLAHE, deskew) và chỉ sinh bản nhị phân / grayscale khi cần.
     2. Ưu tiên Tesseract `vie+eng` nếu máy đã cài gói ngôn ngữ `vie`.
     3. Nếu thiếu gói `vie` hoặc văn bản OCR bị vỡ dấu -> ưu tiên Ollama Vision OCR (`gemma3:4b` / `qwen3-vl`).
     4. Fallback cuối cùng sang RapidOCR / Tesseract `eng` kèm cờ cảnh báo thiếu gói `vie`.
@@ -606,8 +703,7 @@ def _ocr_png_bytes_with_meta(
     meta["tesseract_available"] = tess_ok
     meta["tesseract_vie_available"] = has_vie
 
-    binarized_png = _preprocess_image_for_ocr(png_bytes, binarize=True)
-    enhanced_gray_png = _preprocess_image_for_ocr(png_bytes, binarize=False)
+    prepared = prepared_image if prepared_image is not None else _PreparedOcrPageImage(png_bytes)
 
     best_fallback_text = ""
     best_fallback_engine = "none"
@@ -618,7 +714,7 @@ def _ocr_png_bytes_with_meta(
             import pytesseract  # type: ignore
             from PIL import Image
 
-            with Image.open(io.BytesIO(binarized_png)) as img:
+            with Image.open(io.BytesIO(prepared.get_binarized_png())) as img:
                 txt = _normalize_vietnamese_ocr_text(
                     pytesseract.image_to_string(img, lang="vie+eng", config="--oem 3 --psm 6")
                 )
@@ -633,7 +729,7 @@ def _ocr_png_bytes_with_meta(
 
     # 2. Nếu thiếu gói `vie` hoặc Tesseract `vie+eng` ra kết quả vỡ dấu -> ưu tiên Ollama Vision (`gemma3:4b`, `qwen3-vl`...)
     if vision_model:
-        vision_txt = _ocr_via_ollama_vision(enhanced_gray_png, vision_model)
+        vision_txt = _ocr_via_ollama_vision(prepared.get_gray_png(), vision_model)
         if vision_txt:
             meta["engine"] = f"ollama_vision:{vision_model}"
             return vision_txt, meta
@@ -642,7 +738,7 @@ def _ocr_png_bytes_with_meta(
     rapid_engine = _get_rapidocr_engine()
     if rapid_engine is not None:
         try:
-            res, _ = rapid_engine(binarized_png)
+            res, _ = rapid_engine(prepared.get_binarized_png())
             if res:
                 lines = [str(item[1]).strip() for item in res if len(item) >= 2 and str(item[1]).strip()]
                 if lines:
@@ -659,7 +755,7 @@ def _ocr_png_bytes_with_meta(
             import pytesseract  # type: ignore
             from PIL import Image
 
-            with Image.open(io.BytesIO(binarized_png)) as img:
+            with Image.open(io.BytesIO(prepared.get_binarized_png())) as img:
                 txt = _normalize_vietnamese_ocr_text(
                     pytesseract.image_to_string(img, lang="eng", config="--oem 3 --psm 6")
                 )
@@ -876,17 +972,18 @@ def _extract_pdf_pages_with_ocr_fallback(
             try:
                 pix = doc[page_idx].get_pixmap(dpi=render_dpi)
                 png_bytes = pix.tobytes("png")
+                prepared_page = _PreparedOcrPageImage(png_bytes)
                 ocr_text, meta = _ocr_png_bytes_with_meta(
                     png_bytes,
                     vision_model=vision_model,
                     tesseract_langs_info=tess_langs_info,
+                    prepared_image=prepared_page,
                 )
                 if (not ocr_text or meta.get("degraded")) and not vision_checked:
                     vision_model = _resolve_sync_ollama_vision_model()
                     vision_checked = True
                     if vision_model:
-                        enhanced_png = _preprocess_image_for_ocr(png_bytes, binarize=False)
-                        vision_txt = _ocr_via_ollama_vision(enhanced_png, vision_model).strip()
+                        vision_txt = _ocr_via_ollama_vision(prepared_page.get_gray_png(), vision_model).strip()
                         if vision_txt:
                             ocr_text = vision_txt
                             meta["engine"] = f"ollama_vision:{vision_model}"
