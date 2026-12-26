@@ -67,3 +67,12 @@ GOOGLE_REDIRECT_URI = os.getenv(
     "GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback"
 )
 SESSION_HTTPS_ONLY = os.getenv("SESSION_HTTPS_ONLY", "false").lower() == "true"
+
+# Phân quyền quản trị hệ thống (hardware-profile, free-memory)
+SYSTEM_ADMIN_EMAILS = {
+    email.strip().lower()
+    for email in os.getenv("SYSTEM_ADMIN_EMAILS", "").split(",")
+    if email.strip()
+}
+SYSTEM_LOCAL_ONLY_MODE = os.getenv("SYSTEM_LOCAL_ONLY_MODE", "false").lower() == "true"
+

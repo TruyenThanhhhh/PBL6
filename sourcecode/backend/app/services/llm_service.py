@@ -65,7 +65,9 @@ def _decrypt_api_key(token: str) -> str:
 
 def _cloud_settings_storage_key(user_id: Optional[str] = None) -> str:
     uid = (user_id or "").strip()
-    return f"cloud_byok_config:{uid}" if uid else "cloud_byok_config"
+    if not uid:
+        raise ValueError("Thiếu user_id cho cấu hình BYOK Cloud API.")
+    return f"cloud_byok_config:{uid}"
 
 
 def _validate_cloud_model(provider: str, model: str) -> str:
@@ -193,8 +195,11 @@ def mask_api_key(raw_key: str) -> str:
 
 
 def get_cloud_byok_config(user_id: Optional[str] = None) -> Dict[str, Any]:
-    """Đọc cấu hình BYOK Cloud API theo từng user_id từ SQLite `app_settings` (mặc định tắt để giữ Local-First)."""
-    storage_key = _cloud_settings_storage_key(user_id)
+    """Đọc cấu hình BYOK Cloud API cô lập tuyệt đối theo từng user_id từ SQLite `app_settings`."""
+    uid = (user_id or "").strip()
+    if not uid:
+        return dict(DEFAULT_CLOUD_BYOK_CONFIG)
+    storage_key = _cloud_settings_storage_key(uid)
     conn = None
     try:
         conn = get_db_connection()
@@ -210,10 +215,11 @@ def get_cloud_byok_config(user_id: Optional[str] = None) -> Dict[str, Any]:
                     provider = "gemini"
                 default_model = "gemini-2.5-flash" if provider == "gemini" else "gpt-4o-mini"
                 encrypted_key = str(parsed.get("api_key_encrypted") or "").strip()
+                legacy_plaintext_key = str(parsed.get("api_key") or "").strip()
                 if encrypted_key:
                     api_key = _decrypt_api_key(encrypted_key)
                 else:
-                    api_key = str(parsed.get("api_key") or "").strip()
+                    api_key = legacy_plaintext_key
                 raw_base_url = str(parsed.get("base_url") or "").strip()
                 safe_base_url = ""
                 if provider == "openai" and raw_base_url:
@@ -221,6 +227,23 @@ def get_cloud_byok_config(user_id: Optional[str] = None) -> Dict[str, Any]:
                         safe_base_url = _validate_safe_public_https_url(raw_base_url)
                     except ValueError:
                         safe_base_url = ""
+                # Tự động chuyển đổi bản ghi legacy chứa api_key plaintext sang dạng mã hóa Fernet
+                if legacy_plaintext_key and not encrypted_key:
+                    migrated_cfg = {
+                        "provider": provider,
+                        "model": str(parsed.get("model") or default_model).strip() or default_model,
+                        "api_key_encrypted": _encrypt_api_key(api_key),
+                        "base_url": safe_base_url,
+                        "enabled": bool(parsed.get("enabled") and api_key),
+                    }
+                    try:
+                        conn.execute(
+                            "UPDATE app_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?",
+                            (json.dumps(migrated_cfg, ensure_ascii=False), storage_key),
+                        )
+                        conn.commit()
+                    except Exception:
+                        pass
                 return {
                     "provider": provider,
                     "model": str(parsed.get("model") or default_model).strip() or default_model,
@@ -244,7 +267,8 @@ def save_cloud_byok_config(
     enabled: bool = False,
     user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Lưu cấu hình BYOK Cloud API theo từng user_id với mã hóa API key và kiểm tra SSRF."""
+    """Lưu cấu hình BYOK Cloud API cô lập tuyệt đối theo từng user_id với mã hóa API key và kiểm tra SSRF."""
+    storage_key = _cloud_settings_storage_key(user_id)
     current = get_cloud_byok_config(user_id=user_id)
     final_provider = provider if provider in {"gemini", "openai"} else "gemini"
     default_model = "gemini-2.5-flash" if final_provider == "gemini" else "gpt-4o-mini"
@@ -275,7 +299,6 @@ def save_cloud_byok_config(
         "enabled": bool(enabled and final_key),
     }
 
-    storage_key = _cloud_settings_storage_key(user_id)
     conn = get_db_connection()
     try:
         conn.execute(
