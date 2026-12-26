@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import APP_SECRET_KEY
 from app.database import get_db_connection
+from app.observability import get_request_id
 from app.services.llm.common import _get_httpx
 
 logger = logging.getLogger(__name__)
@@ -237,7 +238,12 @@ def get_cloud_byok_config(user_id: Optional[str] = None) -> Dict[str, Any]:
                         )
                         conn.commit()
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Failed to persist migrated Fernet BYOK config request_id=%s storage_key=%s",
+                            get_request_id(),
+                            storage_key,
+                            exc_info=True,
+                        )
                 return {
                     "provider": provider,
                     "model": str(parsed.get("model") or default_model).strip() or default_model,

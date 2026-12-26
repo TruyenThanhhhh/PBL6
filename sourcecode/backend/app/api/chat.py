@@ -26,6 +26,7 @@ from app.config import (
     WEB_SEARCH_ENABLED,
 )
 from app.database import get_db_connection
+from app.observability import get_request_id
 from app.services.ai_router import answer_query, stream_query
 from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.embedding_service import unload_embedding_model
@@ -324,7 +325,13 @@ def _load_recent_history_from_db(conn, session_id: str, workspace_id: str, limit
                 if refs:
                     turn_obj["chunk_refs"] = refs
             except Exception:
-                pass
+                logger.warning(
+                    "Failed to parse history citations_json request_id=%s workspace_id=%s session_id=%s",
+                    get_request_id(),
+                    workspace_id,
+                    session_id,
+                    exc_info=True,
+                )
         turns.append(turn_obj)
     return turns
 
@@ -734,10 +741,24 @@ def get_conversation_messages(
             try:
                 citations = json.loads(r["citations_json"]) if r["citations_json"] else []
             except Exception:
+                logger.warning(
+                    "Failed to parse message citations_json request_id=%s conversation_id=%s message_id=%s",
+                    get_request_id(),
+                    conversation_id,
+                    r["id"],
+                    exc_info=True,
+                )
                 citations = []
             try:
                 action_result = json.loads(r["action_json"]) if r["action_json"] else None
             except Exception:
+                logger.warning(
+                    "Failed to parse message action_json request_id=%s conversation_id=%s message_id=%s",
+                    get_request_id(),
+                    conversation_id,
+                    r["id"],
+                    exc_info=True,
+                )
                 action_result = None
             formatted_citations = []
             for idx, c in enumerate(citations):

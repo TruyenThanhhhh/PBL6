@@ -17,6 +17,11 @@ from app.api.auth import router as auth_router
 from app.api.study import router as study_router
 from app.api.research import router as research_router
 from app.config import APP_SECRET_KEY, SESSION_HTTPS_ONLY, TRUSTED_HOSTS
+from app.observability import (
+    RequestIdMiddleware,
+    configure_structured_logging,
+    get_request_id,
+)
 from app.services.embedding_service import maybe_evict_idle_embedding_model
 from app.services.hardware_profile_service import (
     get_active_profile_config,
@@ -29,6 +34,7 @@ from app.services.reranker_service import maybe_evict_idle_reranker_model
 from app.services.retrieval_service import invalidate_workspace_vector_cache
 
 logger = logging.getLogger(__name__)
+configure_structured_logging()
 
 
 def _warmup_models():
@@ -45,7 +51,7 @@ def _warmup_models():
             embed_texts(["warmup"])
             logger.info("✅ Embedding model (BGE-M3 BF16) đã sẵn sàng.")
         except Exception as e:
-            logger.warning("⚠️  Embedding warm-up thất bại: %s", e)
+            logger.warning("⚠️  Embedding warm-up thất bại: %s", e, exc_info=True)
     else:
         logger.info("⚡ Tiết kiệm RAM (trống %.1f GB): Chế độ nạp Embedding theo yêu cầu.", avail_ram)
 
@@ -55,7 +61,7 @@ def _warmup_models():
             rerank_documents("warmup", [{"content": "test"}], top_k=1, max_candidates=1)
             logger.info("✅ Reranker model đã sẵn sàng.")
         except Exception as e:
-            logger.warning("⚠️  Reranker warm-up thất bại: %s", e)
+            logger.warning("⚠️  Reranker warm-up thất bại: %s", e, exc_info=True)
 
 
 async def _memory_watchdog_loop():
@@ -69,7 +75,7 @@ async def _memory_watchdog_loop():
                 invalidate_workspace_vector_cache()
                 trim_process_memory()
         except Exception:
-            logger.debug("Memory watchdog iteration error", exc_info=True)
+            logger.warning("Memory watchdog iteration error request_id=%s", get_request_id(), exc_info=True)
 
 
 # Khởi tạo CSDL SQLite khi server bắt đầu, dọn dẹp khi tắt
@@ -113,6 +119,7 @@ app.add_middleware(
 app.add_middleware(SessionMiddleware, secret_key=APP_SECRET_KEY, same_site="lax",
                     https_only=SESSION_HTTPS_ONLY, session_cookie="pbl6_oauth_state")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=TRUSTED_HOSTS)
+app.add_middleware(RequestIdMiddleware)
 
 # Đăng ký API Routers
 app.include_router(workspaces_router)

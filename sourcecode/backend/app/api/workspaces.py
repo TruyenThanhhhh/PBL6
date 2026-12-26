@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.database import get_db_connection
+from app.observability import get_request_id
 from app.services.concurrency_service import ollama_queue
 from app.services.document_service import (
     build_document_guide,
@@ -422,7 +423,13 @@ async def delete_document(document_id: str, user: Dict[str, Any] = Depends(get_c
         from app.services.retrieval_service import invalidate_workspace_vector_cache
         invalidate_workspace_vector_cache(ws_id)
     except Exception:
-        pass
+        logger.warning(
+            "Failed to invalidate vector cache after document deletion request_id=%s workspace_id=%s document_id=%s",
+            get_request_id(),
+            ws_id,
+            document_id,
+            exc_info=True,
+        )
     await run_in_threadpool(upsert_workspace_embedding, ws_id)
     return {"message": "Đã xóa tài liệu thành công"}
 
@@ -744,6 +751,13 @@ def list_study_artifacts(
         try:
             item["data"] = json.loads(item.pop("data_json", "{}"))
         except Exception:
+            logger.warning(
+                "Failed to parse study artifact data_json request_id=%s workspace_id=%s artifact_id=%s",
+                get_request_id(),
+                workspace_id,
+                item.get("id"),
+                exc_info=True,
+            )
             item["data"] = {}
         rows.append(item)
     conn.close()
@@ -824,6 +838,13 @@ def update_study_artifact(
         try:
             next_data = json.loads(next_data_json or "{}")
         except Exception:
+            logger.warning(
+                "Failed to parse existing study artifact data_json during update request_id=%s workspace_id=%s artifact_id=%s",
+                get_request_id(),
+                workspace_id,
+                artifact_id,
+                exc_info=True,
+            )
             next_data = {}
 
     conn.execute(

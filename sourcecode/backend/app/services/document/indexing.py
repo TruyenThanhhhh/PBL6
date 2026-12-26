@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import CHUNK_OVERLAP, CHUNK_SIZE, EMBEDDING_MODEL
 from app.database import get_db_connection
+from app.observability import get_request_id
 from app.services.document.common import _get_embed_texts, _get_upload_dir, _resolve_doc_attr
 from app.services.document.extractor import (
     SUPPORTED_TYPES,
@@ -37,7 +38,12 @@ def _invalidate_vector_cache_safe(workspace_id: Optional[str] = None) -> None:
         from app.services.retrieval_service import invalidate_workspace_vector_cache
         invalidate_workspace_vector_cache(workspace_id)
     except Exception:
-        pass
+        logger.warning(
+            "Failed to invalidate workspace vector cache request_id=%s workspace_id=%s",
+            get_request_id(),
+            workspace_id,
+            exc_info=True,
+        )
 
 
 def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: int = 24) -> int:
@@ -53,7 +59,12 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
         from app.services.hardware_profile_service import get_active_profile_config
         eco_mode = str(get_active_profile_config().get("id") or "").lower() == "eco"
     except Exception:
-        pass
+        logger.warning(
+            "Failed to read hardware profile in background chunk vector indexer request_id=%s workspaces=%s",
+            get_request_id(),
+            sorted(workspace_ids),
+            exc_info=True,
+        )
 
     with _BG_EMBED_LOCK:
         for start in range(0, len(chunks), batch_size):
@@ -95,7 +106,12 @@ def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> None:
         from app.services.hardware_profile_service import get_active_profile_config
         batch_size = int(get_active_profile_config().get("embed_batch_size") or 24)
     except Exception:
-        pass
+        logger.warning(
+            "Failed to read embed_batch_size from hardware profile request_id=%s chunks=%s",
+            get_request_id(),
+            len(chunks),
+            exc_info=True,
+        )
     worker = threading.Thread(
         target=_index_chunk_vectors_in_batches,
         args=(list(chunks), max(4, batch_size)),

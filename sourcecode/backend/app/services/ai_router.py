@@ -2,10 +2,18 @@
 import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional, AsyncGenerator, Awaitable, Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_LLM_MODEL, VISION_MODEL, TOP_K_RETRIEVAL
+from app.observability import (
+    get_request_id,
+    get_stage_metrics,
+    init_stage_metrics,
+    record_stage_latency,
+    reset_stage_metrics,
+)
 from app.services.chat_action_service import stream_chat_action
 from app.services.hardware_profile_service import get_active_profile_config
 from app.services.intent_service import classify_chat_intent
@@ -453,57 +461,87 @@ async def answer_query(
         }
 
     is_chitchat = intent.kind == "chitchat"
-
-    local_sources: List[Dict[str, Any]] = []
-    if should_local and not is_chitchat:
-        if image_base64 and not (selected_document_id or document_ids):
-            local_sources = []
-        else:
-            local_sources = await _retrieve_local_sources(
-                workspace_id=workspace_id,
-                query=query,
-                history=history,
-                top_k=top_k,
-                selected_document_id=selected_document_id,
-                document_ids=document_ids,
-            )
-
-    web_sources: List[Dict[str, Any]] = []
-    network_status = "not_requested"
-    if should_web and not is_chitchat:
-        web_sources = await search_web(query)
-        network_status = "online" if web_sources else "unavailable_or_no_results"
-
+    _, metrics_token = init_stage_metrics()
+    t_total = time.perf_counter()
     selected_model = (VISION_MODEL if image_base64 else (model or DEFAULT_LLM_MODEL))
-    task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
-    result = await generate_rag_answer(
-        query,
-        local_sources,
-        selected_model,
-        web_sources,
-        history=history,
-        image_base64=image_base64,
-        task_tier=task_tier,
-        user_id=user_id,
-    )
-    result.update({
-        "workspace_id": workspace_id,
-        "mode_requested": mode,
-        "intent": intent.kind,
-        "retrieval": (
-            "conversational"
-            if is_chitchat
-            else (
-                "hybrid"
-                if (local_sources and web_sources)
-                else ("local" if local_sources else ("web" if web_sources else "no_matches"))
+    try:
+        local_sources: List[Dict[str, Any]] = []
+        if should_local and not is_chitchat:
+            if image_base64 and not (selected_document_id or document_ids):
+                local_sources = []
+            else:
+                t_ret = time.perf_counter()
+                try:
+                    local_sources = await _retrieve_local_sources(
+                        workspace_id=workspace_id,
+                        query=query,
+                        history=history,
+                        top_k=top_k,
+                        selected_document_id=selected_document_id,
+                        document_ids=document_ids,
+                    )
+                finally:
+                    record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
+
+        web_sources: List[Dict[str, Any]] = []
+        network_status = "not_requested"
+        if should_web and not is_chitchat:
+            t_web = time.perf_counter()
+            try:
+                web_sources = await search_web(query)
+            finally:
+                record_stage_latency("retrieval_ms", (time.perf_counter() - t_web) * 1000.0)
+            network_status = "online" if web_sources else "unavailable_or_no_results"
+
+        task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
+        t_llm = time.perf_counter()
+        try:
+            result = await generate_rag_answer(
+                query,
+                local_sources,
+                selected_model,
+                web_sources,
+                history=history,
+                image_base64=image_base64,
+                task_tier=task_tier,
+                user_id=user_id,
             )
-        ),
-        "selected_document_id": selected_document_id,
-        "web_search": network_status,
-        "network_fallback": should_web and not web_sources and not is_chitchat,
-    })
-    return result
+        finally:
+            record_stage_latency("llm_ms", (time.perf_counter() - t_llm) * 1000.0)
+        result.update({
+            "workspace_id": workspace_id,
+            "mode_requested": mode,
+            "intent": intent.kind,
+            "retrieval": (
+                "conversational"
+                if is_chitchat
+                else (
+                    "hybrid"
+                    if (local_sources and web_sources)
+                    else ("local" if local_sources else ("web" if web_sources else "no_matches"))
+                )
+            ),
+            "selected_document_id": selected_document_id,
+            "web_search": network_status,
+            "network_fallback": should_web and not web_sources and not is_chitchat,
+        })
+        return result
+    finally:
+        metrics = get_stage_metrics()
+        logger.info(
+            "chat_stage_metrics request_id=%s workspace_id=%s mode=%s intent=%s model=%s retrieval_ms=%.2f rerank_ms=%.2f sandbox_ms=%.2f llm_ms=%.2f total_ms=%.2f",
+            get_request_id(),
+            workspace_id,
+            mode,
+            intent.kind,
+            selected_model,
+            metrics["retrieval_ms"],
+            metrics["rerank_ms"],
+            metrics["sandbox_ms"],
+            metrics["llm_ms"],
+            (time.perf_counter() - t_total) * 1000.0,
+        )
+        reset_stage_metrics(metrics_token)
 
 
 async def stream_query(
@@ -530,120 +568,165 @@ async def stream_query(
         has_image=bool(image_base64),
     )
     selected_model = (VISION_MODEL if image_base64 else (model or DEFAULT_LLM_MODEL))
+    _, metrics_token = init_stage_metrics()
+    t_total = time.perf_counter()
 
-    # 1. Hành động tạo Học liệu, Đối chiếu Phiên bản hoặc Xuất nhanh câu trả lời trước
-    if intent.kind in {
-        "create_quiz",
-        "create_flashcards",
-        "create_mindmap",
-        "create_plan",
-        "version_diff",
-        "export_previous",
-    }:
-        async for chunk in stream_chat_action(
-            action_kind=intent.kind,
-            params=intent.params,
-            workspace_id=workspace_id,
-            query=query,
-            model_name=selected_model,
-            history=history,
-            selected_document_id=selected_document_id,
-            document_ids=document_ids,
-            collector=collector,
-            is_disconnected=is_disconnected,
-        ):
-            yield chunk
-        return
+    try:
+        # 1. Hành động tạo Học liệu, Đối chiếu Phiên bản hoặc Xuất nhanh câu trả lời trước
+        if intent.kind in {
+            "create_quiz",
+            "create_flashcards",
+            "create_mindmap",
+            "create_plan",
+            "version_diff",
+            "export_previous",
+        }:
+            t_act = time.perf_counter()
+            try:
+                async for chunk in stream_chat_action(
+                    action_kind=intent.kind,
+                    params=intent.params,
+                    workspace_id=workspace_id,
+                    query=query,
+                    model_name=selected_model,
+                    history=history,
+                    selected_document_id=selected_document_id,
+                    document_ids=document_ids,
+                    collector=collector,
+                    is_disconnected=is_disconnected,
+                ):
+                    yield chunk
+            finally:
+                record_stage_latency("llm_ms", (time.perf_counter() - t_act) * 1000.0)
+            return
 
-    is_chitchat = intent.kind == "chitchat"
-    should_web, should_local = _resolve_routing_modes(mode, query, include_web)
+        is_chitchat = intent.kind == "chitchat"
+        should_web, should_local = _resolve_routing_modes(mode, query, include_web)
 
-    if not is_chitchat and (should_local or should_web):
-        yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin trong tài liệu...'}, ensure_ascii=False)}\n\n"
+        if not is_chitchat and (should_local or should_web):
+            yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin trong tài liệu...'}, ensure_ascii=False)}\n\n"
 
-    local_sources: List[Dict[str, Any]] = []
-    if should_local and not is_chitchat:
-        if image_base64 and not (selected_document_id or document_ids):
-            local_sources = []
-        else:
-            local_sources = await _retrieve_local_sources(
+        local_sources: List[Dict[str, Any]] = []
+        if should_local and not is_chitchat:
+            if image_base64 and not (selected_document_id or document_ids):
+                local_sources = []
+            else:
+                t_ret = time.perf_counter()
+                try:
+                    local_sources = await _retrieve_local_sources(
+                        workspace_id=workspace_id,
+                        query=query,
+                        history=history,
+                        top_k=top_k,
+                        selected_document_id=selected_document_id,
+                        document_ids=document_ids,
+                    )
+                finally:
+                    record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
+
+        if is_disconnected and await is_disconnected():
+            return
+
+        # 2. Hành động Soạn thảo Văn bản chuẩn thể thức & xuất Word/PDF/MD
+        if intent.kind == "compose_document":
+            if not local_sources and should_local:
+                t_span = time.perf_counter()
+                try:
+                    local_sources = await run_in_threadpool(
+                        search_spanning_chunks,
+                        workspace_id,
+                        query,
+                        6,
+                        selected_document_id,
+                        document_ids,
+                    )
+                finally:
+                    record_stage_latency("retrieval_ms", (time.perf_counter() - t_span) * 1000.0)
+            t_comp = time.perf_counter()
+            try:
+                async for chunk in stream_chat_action(
+                    action_kind=intent.kind,
+                    params=intent.params,
+                    workspace_id=workspace_id,
+                    query=query,
+                    model_name=selected_model,
+                    context_chunks=local_sources,
+                    history=history,
+                    selected_document_id=selected_document_id,
+                    document_ids=document_ids,
+                    collector=collector,
+                    is_disconnected=is_disconnected,
+                ):
+                    yield chunk
+            finally:
+                record_stage_latency("llm_ms", (time.perf_counter() - t_comp) * 1000.0)
+            return
+
+        web_sources: List[Dict[str, Any]] = []
+        if should_web and not is_chitchat:
+            if local_sources:
+                yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang đối chiếu thêm nguồn Internet...'}, ensure_ascii=False)}\n\n"
+            else:
+                yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
+            t_web = time.perf_counter()
+            try:
+                web_sources = await search_web(query)
+            finally:
+                record_stage_latency("retrieval_ms", (time.perf_counter() - t_web) * 1000.0)
+
+        if is_disconnected and await is_disconnected():
+            return
+
+        # 3. Động cơ Suy luận Tự chủ Đa bước (Multi-hop + Python Sandbox + Cross-Check + Self-Verify)
+        if intent.kind == "deep_reasoning":
+            async for chunk in stream_autonomous_reasoning(
                 workspace_id=workspace_id,
                 query=query,
+                initial_chunks=local_sources,
+                model_name=selected_model,
+                web_sources=web_sources,
                 history=history,
-                top_k=top_k,
                 selected_document_id=selected_document_id,
                 document_ids=document_ids,
-            )
+                collector=collector,
+                is_disconnected=is_disconnected,
+            ):
+                yield chunk
+            return
 
-    if is_disconnected and await is_disconnected():
-        return
-
-    # 2. Hành động Soạn thảo Văn bản chuẩn thể thức & xuất Word/PDF/MD
-    if intent.kind == "compose_document":
-        if not local_sources and should_local:
-            local_sources = await run_in_threadpool(
-                search_spanning_chunks,
-                workspace_id,
+        task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
+        t_llm = time.perf_counter()
+        try:
+            async for chunk in stream_rag_answer(
                 query,
-                6,
-                selected_document_id,
-                document_ids,
-            )
-        async for chunk in stream_chat_action(
-            action_kind=intent.kind,
-            params=intent.params,
-            workspace_id=workspace_id,
-            query=query,
-            model_name=selected_model,
-            context_chunks=local_sources,
-            history=history,
-            selected_document_id=selected_document_id,
-            document_ids=document_ids,
-            collector=collector,
-            is_disconnected=is_disconnected,
-        ):
-            yield chunk
-        return
-
-    web_sources: List[Dict[str, Any]] = []
-    if should_web and not is_chitchat:
-        if local_sources:
-            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang đối chiếu thêm nguồn Internet...'}, ensure_ascii=False)}\n\n"
-        else:
-            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
-        web_sources = await search_web(query)
-
-    if is_disconnected and await is_disconnected():
-        return
-
-    # 3. Động cơ Suy luận Tự chủ Đa bước (Multi-hop + Python Sandbox + Cross-Check + Self-Verify)
-    if intent.kind == "deep_reasoning":
-        async for chunk in stream_autonomous_reasoning(
-            workspace_id=workspace_id,
-            query=query,
-            initial_chunks=local_sources,
-            model_name=selected_model,
-            web_sources=web_sources,
-            history=history,
-            selected_document_id=selected_document_id,
-            document_ids=document_ids,
-            collector=collector,
-            is_disconnected=is_disconnected,
-        ):
-            yield chunk
-        return
-
-    task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
-    async for chunk in stream_rag_answer(
-        query,
-        local_sources,
-        selected_model,
-        web_sources,
-        history=history,
-        image_base64=image_base64,
-        collector=collector,
-        is_disconnected=is_disconnected,
-        task_tier=task_tier,
-        user_id=user_id,
-    ):
-        yield chunk
+                local_sources,
+                selected_model,
+                web_sources,
+                history=history,
+                image_base64=image_base64,
+                collector=collector,
+                is_disconnected=is_disconnected,
+                task_tier=task_tier,
+                user_id=user_id,
+            ):
+                yield chunk
+        finally:
+            record_stage_latency("llm_ms", (time.perf_counter() - t_llm) * 1000.0)
+    finally:
+        metrics = get_stage_metrics()
+        if collector is not None:
+            collector["stage_metrics"] = metrics
+        logger.info(
+            "chat_stage_metrics request_id=%s workspace_id=%s mode=%s intent=%s model=%s retrieval_ms=%.2f rerank_ms=%.2f sandbox_ms=%.2f llm_ms=%.2f total_ms=%.2f",
+            get_request_id(),
+            workspace_id,
+            mode,
+            intent.kind,
+            (collector or {}).get("model_used") or selected_model,
+            metrics["retrieval_ms"],
+            metrics["rerank_ms"],
+            metrics["sandbox_ms"],
+            metrics["llm_ms"],
+            (time.perf_counter() - t_total) * 1000.0,
+        )
+        reset_stage_metrics(metrics_token)
