@@ -9,6 +9,7 @@ import time
 import weakref
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request
@@ -51,6 +52,20 @@ class OllamaConcurrencyManager:
         self._loop_states: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopSemaphoreState]" = (
             weakref.WeakKeyDictionary()
         )
+        # Theo dõi (owner_task, depth) theo ContextVar để cho phép re-entrant trong CÙNG coroutine/task
+        # (tránh self-deadlock khi /chat/stream gọi nested service như summarize_diff_with_llm),
+        # đồng thời vẫn chặn child task sinh ra qua asyncio.create_task() (copy context) vượt semaphore.
+        self._reentrant_state: ContextVar[Tuple[Optional[asyncio.Task[Any]], int]] = ContextVar(
+            f"ollama_queue_reentrant_{id(self)}",
+            default=(None, 0),
+        )
+
+    def _current_reentrant_depth(self) -> Tuple[Optional[asyncio.Task[Any]], int]:
+        current_task = asyncio.current_task()
+        holder_task, depth = self._reentrant_state.get()
+        if current_task is not None and holder_task is current_task and depth > 0:
+            return current_task, depth
+        return current_task, 0
 
     @property
     def max_concurrency(self) -> int:
@@ -99,6 +114,9 @@ class OllamaConcurrencyManager:
         Đảm bảo các request đến gần nhau nhận vị trí #1, #2... chính xác không bị TOCTOU race.
         """
         state = self._get_state()
+        _, depth = self._current_reentrant_depth()
+        if depth > 0:
+            return QueueReservation(state=state, queued=False, position=0)
         if state.semaphore.locked() or state.active >= state.limit or state.waiting > 0:
             state.waiting += 1
             return QueueReservation(state=state, queued=True, position=state.waiting)
@@ -124,7 +142,18 @@ class OllamaConcurrencyManager:
         """
         Xin slot thực thi Ollama. Trả về `was_queued=True` nếu phải xếp hàng chờ.
         Nếu `is_disconnected` được truyền vào và client ngắt kết nối khi đang chờ hàng đợi, hủy chờ ngay.
+        Hỗ trợ re-entrant trong cùng `asyncio.Task` để tránh self-deadlock khi OLLAMA_MAX_CONCURRENCY=1.
         """
+        current_task, depth = self._current_reentrant_depth()
+        if depth > 0:
+            self.release_reservation(reservation)
+            reentrant_token = self._reentrant_state.set((current_task, depth + 1))
+            try:
+                yield False
+            finally:
+                self._reentrant_state.reset(reentrant_token)
+            return
+
         state = self._get_state()
         if (
             reservation is not None
@@ -174,7 +203,11 @@ class OllamaConcurrencyManager:
 
             state.waiting = max(0, state.waiting - 1)
             state.active += 1
-            yield was_queued
+            depth_token = self._reentrant_state.set((current_task, 1))
+            try:
+                yield was_queued
+            finally:
+                self._reentrant_state.reset(depth_token)
         finally:
             if acquired:
                 state.active = max(0, state.active - 1)

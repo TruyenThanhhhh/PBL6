@@ -185,6 +185,119 @@ class ConcurrencyQueueTestCase(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_nested_reentrant_acquire_in_same_task_does_not_self_deadlock(self):
+        async def _run():
+            mgr = OllamaConcurrencyManager(max_concurrency=1)
+
+            async def nested_work():
+                async with mgr.acquire() as outer_queued:
+                    self.assertFalse(outer_queued)
+                    self.assertEqual(mgr.get_status()["active"], 1)
+                    # Gọi reserve() + acquire() lồng nhau trong cùng coroutine phải pass-through ngay
+                    nested_res = mgr.reserve()
+                    self.assertFalse(nested_res.queued)
+                    async with mgr.acquire(reservation=nested_res) as inner_queued:
+                        self.assertFalse(inner_queued)
+                        self.assertEqual(mgr.get_status()["active"], 1)
+                        self.assertEqual(mgr.get_status()["waiting"], 0)
+                    # Ra khỏi inner block vẫn giữ permit của outer block
+                    self.assertEqual(mgr.get_status()["active"], 1)
+
+            await asyncio.wait_for(nested_work(), timeout=1.0)
+            self.assertEqual(mgr.get_status()["active"], 0)
+            self.assertEqual(mgr.get_status()["waiting"], 0)
+            self.assertFalse(mgr.is_busy())
+
+        asyncio.run(_run())
+
+    def test_child_task_spawned_inside_acquire_does_not_bypass_semaphore(self):
+        async def _run():
+            mgr = OllamaConcurrencyManager(max_concurrency=1)
+            active = 0
+            peak_active = 0
+            child_entered = asyncio.Event()
+
+            async def child():
+                nonlocal active, peak_active
+                async with mgr.acquire() as was_queued:
+                    self.assertTrue(was_queued)
+                    child_entered.set()
+                    active += 1
+                    peak_active = max(peak_active, active)
+                    await asyncio.sleep(0.02)
+                    active -= 1
+
+            async with mgr.acquire():
+                active += 1
+                peak_active = max(peak_active, active)
+                child_task = asyncio.create_task(child())
+                await asyncio.sleep(0.04)
+                # Child task (dù copy ContextVar từ parent) KHÔNG được phép vượt qua semaphore khi parent đang giữ slot
+                self.assertFalse(child_entered.is_set())
+                active -= 1
+
+            await asyncio.wait_for(child_task, timeout=1.0)
+            self.assertTrue(child_entered.is_set())
+            self.assertEqual(peak_active, 1)
+            self.assertEqual(mgr.get_status()["active"], 0)
+            self.assertEqual(mgr.get_status()["waiting"], 0)
+
+        asyncio.run(_run())
+
+    def test_version_diff_nested_inside_chat_stream_does_not_deadlock(self):
+        """Tái hiện kịch bản P0: /chat/stream giữ ollama_queue(1) rồi gọi summarize_diff_with_llm()."""
+        from app.services.document_diff_service import summarize_diff_with_llm
+
+        class _FakeResp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"message": {"content": "Tóm tắt khác biệt từ LLM thành công"}}
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def post(self, *args, **kwargs):
+                return _FakeResp()
+
+        async def _run():
+            orig_limit = ollama_queue.max_concurrency
+            ollama_queue.set_max_concurrency(1)
+            try:
+                sample_diff = {
+                    "ok": True,
+                    "old_document": {"file_name": "v1.pdf", "version_number": 1},
+                    "new_document": {"file_name": "v2.pdf", "version_number": 2},
+                    "changes": [{"kind": "modified", "before": "Điều 1 cũ", "after": "Điều 1 mới"}],
+                }
+                with patch(
+                    "app.services.document_diff_service.check_ollama_status",
+                    return_value={"running": True, "available_models": ["gemma3:4b"]},
+                ), patch(
+                    "app.services.document_diff_service.resolve_available_chat_model",
+                    return_value="gemma3:4b",
+                ), patch("httpx.AsyncClient", _FakeAsyncClient):
+                    async with ollama_queue.acquire():
+                        result = await asyncio.wait_for(
+                            summarize_diff_with_llm(sample_diff, model="gemma3:4b"),
+                            timeout=2.0,
+                        )
+                self.assertEqual(result, "Tóm tắt khác biệt từ LLM thành công")
+                self.assertEqual(ollama_queue.get_status()["active"], 0)
+                self.assertEqual(ollama_queue.get_status()["waiting"], 0)
+            finally:
+                ollama_queue.set_max_concurrency(orig_limit)
+
+        asyncio.run(_run())
+
     def test_sse_queue_event_formatting(self):
         chat_ev = format_sse_queue_event(2, stream_kind="chat")
         self.assertIn("Đang xếp hàng chờ AI...", chat_ev)

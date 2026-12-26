@@ -5,11 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, UploadFile, File, Form, HTTPException, Depends, Query
+from fastapi import APIRouter, Body, UploadFile, File, Form, HTTPException, Depends, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.database import get_db_connection
+from app.services.concurrency_service import ollama_queue
 from app.services.document_service import (
     build_document_guide,
     process_and_index_document,
@@ -435,6 +436,7 @@ class DocumentDiffRequest(BaseModel):
 async def diff_workspace_documents(
     workspace_id: str,
     req: DocumentDiffRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """Đối chiếu điểm khác biệt giữa 2 phiên bản tài liệu (hoặc 2 bản gần nhất trong cùng nhóm)."""
@@ -456,11 +458,11 @@ async def diff_workspace_documents(
     if not diff_res.get("ok"):
         raise HTTPException(status_code=400, detail=diff_res.get("error") or "Không thể đối chiếu tài liệu")
 
-    markdown = (
-        await summarize_diff_with_llm(diff_res)
-        if req.include_ai_summary
-        else format_diff_markdown(diff_res)
-    )
+    if req.include_ai_summary:
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            markdown = await summarize_diff_with_llm(diff_res)
+    else:
+        markdown = format_diff_markdown(diff_res)
     return {**diff_res, "markdown": markdown}
 
 
