@@ -31,6 +31,7 @@ import {
   seedWorkspaces,
 } from "@/services/mock-data"
 import { fileKindFromName, nowIso, uid } from "@/utils/format"
+import { registerSessionClearHandler, STORE_STORAGE_KEY } from "@/services/auth-service"
 
 const seedStudyTasks: StudyTask[] = [
   {
@@ -180,6 +181,7 @@ interface AppState {
   deleteStudyTask: (id: string) => void
 
   clearLocalData: () => void
+  resetSessionData: () => void
 }
 
 const SEED_VERSION = 5
@@ -548,9 +550,30 @@ export const useAppStore = create<AppState>()(
         })
         get().toast({ title: "Đã khôi phục dữ liệu mẫu", tone: "warning" })
       },
+
+      resetSessionData: () => {
+        set({
+          citationOpen: false,
+          activeCitation: null,
+          currentWorkspaceId: "",
+          workspaces: [],
+          notebooks: [],
+          documents: [],
+          notes: [],
+          savedSummaries: [],
+          conversations: [],
+          researchProjects: [],
+          quizzes: [],
+          flashcards: [],
+          flashcardDecks: [],
+          studyTasks: [],
+          activities: [],
+          toasts: [],
+        })
+      },
     }),
     {
-      name: "knowledge-ai-store",
+      name: STORE_STORAGE_KEY,
       version: 5,
       migrate: (persistedState: unknown, version: number) => {
         const state = (persistedState ?? {}) as Record<string, unknown>
@@ -613,6 +636,11 @@ export const useAppStore = create<AppState>()(
     },
   ),
 )
+
+registerSessionClearHandler(() => {
+  useAppStore.getState().resetSessionData()
+  useAppStore.persist.clearStorage()
+})
 
 export function buildUploadedDocument(
   file: File,

@@ -6,6 +6,7 @@ export type {
 } from "@/services/auth-service"
 
 export {
+  STORE_STORAGE_KEY,
   authHeaders,
   changePassword,
   clearSession,
@@ -20,6 +21,7 @@ export {
   login,
   logout,
   register,
+  registerSessionClearHandler,
   storeSession,
   storeUser,
   subscribeAuth,

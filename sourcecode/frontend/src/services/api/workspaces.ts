@@ -1,5 +1,5 @@
 import type { KnowledgeDocument, SearchHit, Workspace } from "@/types"
-import { authHeaders } from "@/services/auth-service"
+import { authHeaders, clearSession } from "@/services/auth-service"
 import { fileKindFromName, nowIso } from "@/utils/format"
 import { API_BASE, request } from "./client"
 
@@ -232,6 +232,9 @@ export function uploadDocumentWithProgress(
           resolve({ message: "OK" })
         }
       } else {
+        if (xhr.status === 401) {
+          clearSession()
+        }
         reject(new Error(xhr.responseText || `HTTP ${xhr.status}`))
       }
     }

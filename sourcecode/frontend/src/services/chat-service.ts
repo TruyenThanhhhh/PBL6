@@ -9,8 +9,16 @@ import type {
   ReasoningStepTrace,
 } from "@/types"
 import { queryChat, type ChatResult } from "@/services/api"
-import { authHeaders } from "@/services/auth-service"
+import { authHeaders, clearSession } from "@/services/auth-service"
 import { nowIso, uid } from "@/utils/format"
+import { toSafeHttpUrl } from "@/utils/url"
+
+class AuthSessionExpiredError extends Error {
+  constructor(message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.") {
+    super(message)
+    this.name = "AuthSessionExpiredError"
+  }
+}
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ""
 
@@ -187,9 +195,10 @@ export function mapBackendCitations(rawCitations: ChatResult["citations"] = []):
   return rawCitations.map((c, i) => {
     const rawName = c.document_name ?? (c as any).title
     let docName = rawName
-    const url =
+    const rawUrl =
       (c as any).url ??
       (c.document_id ? undefined : c.document_name?.startsWith("http") ? c.document_name : undefined)
+    const url = toSafeHttpUrl(rawUrl) ?? undefined
     if (!docName || docName.toLowerCase() === "nguồn web" || docName.toLowerCase() === "web") {
       if (url) {
         try {
@@ -269,6 +278,11 @@ async function tryStreamOrQueryBackend(
       }),
       signal: req.signal,
     })
+
+    if (res.status === 401) {
+      clearSession()
+      throw new AuthSessionExpiredError()
+    }
 
     const contentType = res.headers.get("content-type") ?? ""
     if (
@@ -378,6 +392,9 @@ async function tryStreamOrQueryBackend(
     if (err instanceof DOMException && err.name === "AbortError") {
       throw err
     }
+    if (err instanceof AuthSessionExpiredError) {
+      throw err
+    }
     // Nếu endpoint /stream chưa được backend cung cấp, chuyển sang /api/v1/chat/query chuẩn
   }
 
@@ -403,6 +420,11 @@ async function tryStreamOrQueryBackend(
     }),
     signal: req.signal,
   })
+
+  if (res.status === 401) {
+    clearSession()
+    throw new AuthSessionExpiredError()
+  }
 
   if (!res.ok) {
     const text = await res.text()
@@ -686,6 +708,9 @@ export async function sendChatMessageService(req: SendChatRequest): Promise<Send
     }
   } catch (backendError: any) {
     if (backendError instanceof DOMException && backendError.name === "AbortError") {
+      throw backendError
+    }
+    if (backendError instanceof AuthSessionExpiredError) {
       throw backendError
     }
     // Nếu backend đang offline, báo lỗi rõ ràng thay vì giả mạo dữ liệu mẫu gây hiểu lầm

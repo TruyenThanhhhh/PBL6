@@ -42,10 +42,40 @@ export interface AuthSession {
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ""
 const TOKEN_KEY = "pbl6_access_token"
 const USER_KEY = "pbl6_auth_user"
+export const STORE_STORAGE_KEY = "knowledge-ai-store"
 const listeners = new Set<() => void>()
+const sessionClearHandlers = new Set<() => void>()
 
 function notify() {
   listeners.forEach((listener) => listener())
+}
+
+export function registerSessionClearHandler(handler: () => void) {
+  sessionClearHandlers.add(handler)
+  return () => {
+    sessionClearHandlers.delete(handler)
+  }
+}
+
+function clearPersistedUserStore() {
+  try {
+    localStorage.removeItem(STORE_STORAGE_KEY)
+  } catch {
+    // Bỏ qua khi trình duyệt chặn localStorage.
+  }
+  sessionClearHandlers.forEach((handler) => {
+    try {
+      handler()
+    } catch {
+      // Không để lỗi callback làm gián đoạn quá trình dọn dẹp phiên.
+    }
+  })
+  // Xóa lại sau khi reset store trong bộ nhớ để đảm bảo persist middleware không ghi lại dữ liệu cũ.
+  try {
+    localStorage.removeItem(STORE_STORAGE_KEY)
+  } catch {
+    // Bỏ qua khi trình duyệt chặn localStorage.
+  }
 }
 
 export function subscribeAuth(listener: () => void) {
@@ -87,6 +117,10 @@ export function authHeaders(): Record<string, string> {
 }
 
 export function storeSession(session: AuthSession) {
+  const previousUser = getStoredUser()
+  if (previousUser && previousUser.id !== session.user.id) {
+    clearPersistedUserStore()
+  }
   try {
     localStorage.setItem(TOKEN_KEY, session.access_token)
     localStorage.setItem(USER_KEY, JSON.stringify(session.user))
@@ -112,6 +146,7 @@ export function clearSession() {
   } catch {
     // Bỏ qua khi trình duyệt chặn localStorage.
   }
+  clearPersistedUserStore()
   notify()
 }
 
@@ -194,6 +229,9 @@ export async function updateProfile(payload: ProfileUpdatePayload): Promise<Auth
     },
     body: JSON.stringify(payload),
   })
+  if (response.status === 401) {
+    clearSession()
+  }
   if (!response.ok) {
     throw new Error(await parseError(response))
   }
@@ -214,6 +252,9 @@ export async function changePassword(currentPassword: string, newPassword: strin
       new_password: newPassword,
     }),
   })
+  if (response.status === 401) {
+    clearSession()
+  }
   if (!response.ok) {
     throw new Error(await parseError(response))
   }
@@ -288,6 +329,13 @@ export function consumeOAuthTokenFromHash(): boolean {
   const params = new URLSearchParams(hash)
   const token = params.get("access_token")
   if (token) {
+    try {
+      // Xóa hồ sơ tài khoản cũ trước khi lưu token OAuth mới để tránh lẫn dữ liệu người dùng.
+      localStorage.removeItem(USER_KEY)
+    } catch {
+      // Bỏ qua khi trình duyệt chặn localStorage.
+    }
+    clearPersistedUserStore()
     try {
       localStorage.setItem(TOKEN_KEY, token)
     } catch {
