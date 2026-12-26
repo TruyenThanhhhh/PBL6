@@ -4,6 +4,7 @@ import logging
 import re
 import threading
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,7 +16,9 @@ from app.services.document.extractor import (
     SUPPORTED_TYPES,
     extract_text_from_file,
     recursive_chunk_text,
+    _sanitize_upload_name,
 )
+from app.services.background_embeddings import embedding_jobs
 from app.services.document.tabular import _build_document_outline_summary
 from app.services.embedding_service import pack_vector
 from app.services.hardware_profile_service import memory_coordinator
@@ -24,6 +27,10 @@ from app.services.resource_scope import assert_workspace_references
 logger = logging.getLogger(__name__)
 
 _BG_EMBED_LOCK = threading.Lock()
+
+
+def _chunk_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 def _is_mocked_callable(fn: Any) -> bool:
@@ -70,25 +77,36 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
     with _BG_EMBED_LOCK:
         for start in range(0, len(chunks), batch_size):
             batch = chunks[start : start + batch_size]
+            check = get_db_connection()
+            try:
+                placeholders = ",".join("?" for _ in batch)
+                live_ids = {r["id"] for r in check.execute(
+                    f"SELECT id FROM document_chunks WHERE id IN ({placeholders})",
+                    [c["id"] for c in batch],
+                )}
+            finally:
+                check.close()
+            batch = [c for c in batch if c["id"] in live_ids]
+            if not batch:
+                continue
             vectors = _get_embed_texts()([c["content"] for c in batch], allow_unload=False)
             if not vectors:
                 break
-            rows_to_insert = [
-                (c["id"], EMBEDDING_MODEL, len(vec), pack_vector(vec))
-                for c, vec in zip(batch, vectors)
-            ]
             conn = get_db_connection()
             try:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model, dimensions, vector)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    rows_to_insert,
-                )
+                count = 0
+                for chunk, vec in zip(batch, vectors):
+                    count += conn.execute(
+                        """INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model, dimensions, vector)
+                           SELECT id, ?, ?, ? FROM document_chunks
+                           WHERE id = ? AND (? IS NULL OR document_id = ?) AND workspace_id = ?""",
+                        (EMBEDDING_MODEL, len(vec), pack_vector(vec), chunk["id"],
+                         chunk.get("document_id"), chunk.get("document_id"), chunk["workspace_id"]),
+                    ).rowcount
                 conn.commit()
-                indexed_count += len(rows_to_insert)
+                indexed_count += count
             except Exception:
+                conn.rollback()
                 logger.exception("Lỗi khi lưu lô vector embedding chạy nền")
             finally:
                 conn.close()
@@ -101,9 +119,9 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
     return indexed_count
 
 
-def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> None:
+def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> bool:
     if not chunks:
-        return
+        return False
     batch_size = 24
     try:
         from app.services.hardware_profile_service import get_active_profile_config
@@ -115,12 +133,10 @@ def _schedule_background_chunk_embeddings(chunks: List[Dict[str, Any]]) -> None:
             len(chunks),
             exc_info=True,
         )
-    worker = threading.Thread(
-        target=_index_chunk_vectors_in_batches,
-        args=(list(chunks), max(4, batch_size)),
-        daemon=True,
+    return embedding_jobs.submit(
+        ("document", chunks[0]["document_id"]),
+        _index_chunk_vectors_in_batches, list(chunks), max(4, min(batch_size, 200)), rerun=True,
     )
-    worker.start()
 
 
 def process_and_index_document(
@@ -148,7 +164,7 @@ def process_and_index_document(
     finally:
         conn_chk.close()
     doc_id = str(uuid.uuid4())
-    safe_name = Path(file_name or "upload.txt").name
+    safe_name = _sanitize_upload_name(file_name)
     ext = Path(safe_name).suffix.lower().lstrip(".") or "txt"
     if ext not in SUPPORTED_TYPES:
         raise ValueError(f"Định dạng không hỗ trợ: {ext}")
@@ -232,7 +248,8 @@ def process_and_index_document(
             saved_path, ext, ocr_report=ocr_report
         )
     except Exception:
-        saved_path.unlink(missing_ok=True)
+        with suppress(OSError):
+            saved_path.unlink(missing_ok=True)
         raise
     if not pages:
         if ext in ["txt", "md", "csv", "json", "py"]:
@@ -285,6 +302,7 @@ def process_and_index_document(
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    indexed = False
 
     try:
         if prev_doc:
@@ -319,14 +337,14 @@ def process_and_index_document(
             cursor.executemany(
                 """
                 INSERT INTO document_chunks (
-                    id, document_id, workspace_id, chunk_index, page_number, token_count, content
+                    id, document_id, workspace_id, chunk_index, page_number, token_count, content, chunk_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"],
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
                     )
                     for c in all_chunks
                 ],
@@ -362,20 +380,23 @@ def process_and_index_document(
         )
 
         conn.commit()
+        indexed = True
     except Exception:
-        saved_path.unlink(missing_ok=True)
-        conn = get_db_connection()
         try:
-            conn.execute("UPDATE documents SET status = ? WHERE id = ?", ("failed", doc_id))
-            conn.commit()
-        finally:
-            conn.close()
+            conn.rollback()
+        except Exception:
+            logger.exception("Không thể rollback khi lập chỉ mục tài liệu")
         raise
-    conn.close()
+    finally:
+        conn.close()
+        if not indexed:
+            with suppress(OSError):
+                saved_path.unlink(missing_ok=True)
     _invalidate_vector_cache_safe(workspace_id)
 
+    vector_pending = False
     if not run_sync_embed and all_chunks:
-        _schedule_background_chunk_embeddings(all_chunks)
+        vector_pending = _schedule_background_chunk_embeddings(all_chunks)
     elif vectors:
         memory_coordinator.after_embedding_batch(reason="sync_upload_indexing")
 
@@ -386,7 +407,7 @@ def process_and_index_document(
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
         "dense_indexed": bool(vectors),
-        "vector_pending": not run_sync_embed and bool(all_chunks),
+        "vector_pending": vector_pending,
         "status": "indexed",
         "version_group_id": version_group_id,
         "version_number": version_number,
@@ -507,14 +528,14 @@ def rebuild_document_from_source(
             cur.executemany(
                 """
                 INSERT INTO document_chunks (
-                    id, document_id, workspace_id, chunk_index, page_number, token_count, content
+                    id, document_id, workspace_id, chunk_index, page_number, token_count, content, chunk_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"],
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
                     )
                     for c in all_chunks
                 ],
@@ -539,18 +560,20 @@ def rebuild_document_from_source(
 
     _invalidate_vector_cache_safe(workspace_id)
     indexed_vectors = 0
+    vector_pending = False
     if all_chunks:
         if sync_vectors or _is_mocked_callable(_get_embed_texts()):
             indexed_vectors = _index_chunk_vectors_in_batches(all_chunks, batch_size=24)
         elif schedule_background:
-            _schedule_background_chunk_embeddings(all_chunks)
+            vector_pending = _schedule_background_chunk_embeddings(all_chunks)
 
     return {
         "document_id": document_id,
         "file_name": file_name,
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
-        "dense_indexed": indexed_vectors if sync_vectors else len(all_chunks),
+        "dense_indexed": indexed_vectors,
+        "vector_pending": vector_pending,
         "rebuilt": True,
     }
 

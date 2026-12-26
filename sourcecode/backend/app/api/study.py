@@ -135,6 +135,8 @@ async def _run_until_disconnect(
         return await task
     except asyncio.CancelledError:
         task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
         raise
 
 
@@ -188,6 +190,7 @@ async def create_study_summary_stream(
                     document_ids=req.document_ids,
                     focus_prompt=req.focus_prompt,
                     model=req.model or DEFAULT_LLM_MODEL,
+                    is_disconnected=request.is_disconnected,
                 ):
                     yield chunk
         finally:
@@ -209,16 +212,19 @@ async def create_study_quiz(
     Sinh bài trắc nghiệm trắc nghiệm nhiều lựa chọn (Multiple Choice) bằng AI kèm lời giải thích.
     """
     _assert_study_access(req, user)
-    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
-        return await generate_ai_quiz(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            difficulty=req.difficulty,
-            question_count=req.question_count,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-        )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_quiz(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                difficulty=req.difficulty,
+                question_count=req.question_count,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/flashcards")
@@ -257,15 +263,18 @@ async def create_study_mindmap(
     Sinh sơ đồ tư duy (Mindmap) phân cấp bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
-        return await generate_ai_mindmap(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            focus_prompt=req.focus_prompt,
-            max_depth=req.max_depth,
-            model=req.model or DEFAULT_LLM_MODEL,
-        )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_mindmap(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                focus_prompt=req.focus_prompt,
+                max_depth=req.max_depth,
+                model=req.model or DEFAULT_LLM_MODEL,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/notes")
@@ -278,14 +287,17 @@ async def create_study_notes(
     Sinh ghi chú học tập có cấu trúc Markdown bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
-        return await generate_ai_notes(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-        )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_notes(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/plan")
@@ -298,16 +310,19 @@ async def create_study_plan(
     Sinh lộ trình học tập (danh sách nhiệm vụ kèm hạn) bằng AI từ tài liệu nguồn.
     """
     _assert_study_access(req, user)
-    async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
-        return await generate_ai_plan(
-            workspace_id=req.workspace_id,
-            document_id=req.document_id,
-            document_ids=req.document_ids,
-            start_date=req.start_date,
-            day_span=req.day_span,
-            focus_prompt=req.focus_prompt,
-            model=req.model or DEFAULT_LLM_MODEL,
-        )
+    async def _run():
+        async with ollama_queue.acquire(is_disconnected=request.is_disconnected):
+            return await generate_ai_plan(
+                workspace_id=req.workspace_id,
+                document_id=req.document_id,
+                document_ids=req.document_ids,
+                start_date=req.start_date,
+                day_span=req.day_span,
+                focus_prompt=req.focus_prompt,
+                model=req.model or DEFAULT_LLM_MODEL,
+            )
+
+    return await _run_until_disconnect(request, _run())
 
 
 @router.post("/export")
