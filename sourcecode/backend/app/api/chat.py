@@ -213,6 +213,7 @@ async def get_system_status(
             "fts_first_shortcut": hardware_profile["runtime"]["fts_first_shortcut"],
         },
         "hardware_profile": hardware_profile,
+        "memory_status": hardware_profile.get("memory_status"),
         "ai_queue": ollama_queue.get_status(),
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),

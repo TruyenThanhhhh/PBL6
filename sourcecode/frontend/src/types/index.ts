@@ -359,12 +359,33 @@ export interface HardwareProfileOption {
   preferredModels: string[]
 }
 
+export type MemoryPressureLevel = "low" | "moderate" | "abundant"
+
+export interface MemoryStatusSummary {
+  totalRamGb: number
+  availableRamGb: number
+  usedRamGb: number
+  usedPercent: number
+  lowRamThresholdGb: number
+  abundantRamThresholdGb: number
+  pressure: MemoryPressureLevel
+  embeddingLoaded: boolean
+  rerankerLoaded: boolean
+  recommendedKeepAlive: string
+  gpuName: string | null
+  gpuVramMb: number
+  autoEvictCount: number
+  lastEvictionReason: string | null
+  lastEvictionAt: string | null
+}
+
 export interface HardwareProfileSummary {
   activeId: "eco" | "balanced" | "performance"
   activeLabel: string
   selectedMode: HardwareProfileMode
   recommendedId: "eco" | "balanced" | "performance"
   specs: HardwareSpecs
+  memoryStatus?: MemoryStatusSummary
   profiles: HardwareProfileOption[]
 }
 

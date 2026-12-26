@@ -17,6 +17,7 @@ from app.services.document.extractor import (
 )
 from app.services.document.tabular import _build_document_outline_summary
 from app.services.embedding_service import pack_vector
+from app.services.hardware_profile_service import memory_coordinator
 from app.services.resource_scope import assert_workspace_references
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,8 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
                 _time.sleep(0.03)
     for ws_id in workspace_ids:
         _invalidate_vector_cache_safe(ws_id)
+    if indexed_count > 0:
+        memory_coordinator.after_embedding_batch(reason="background_indexing")
     return indexed_count
 
 
@@ -357,6 +360,8 @@ def process_and_index_document(
 
     if not run_sync_embed and all_chunks:
         _schedule_background_chunk_embeddings(all_chunks)
+    elif vectors:
+        memory_coordinator.after_embedding_batch(reason="sync_upload_indexing")
 
     return {
         "document_id": doc_id,
@@ -403,6 +408,7 @@ def reindex_document_embeddings(document_id: str) -> Dict[str, Any]:
             )
         conn.commit()
         _invalidate_vector_cache_safe(workspace_id)
+        memory_coordinator.after_embedding_batch(reason="reindex_document")
         return {"document_id": document_id, "dense_indexed": len(vectors), "total_chunks": len(rows)}
     except Exception:
         conn.rollback()
