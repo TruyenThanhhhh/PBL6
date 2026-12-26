@@ -143,7 +143,7 @@ class Group2ResearchVisionOcrTestCase(unittest.TestCase):
     ):
         mock_ws_llm.return_value = {"ok": False, "error": "offline", "data": None}
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg_a = client.post(
                 "/api/v1/auth/register",
                 json={"email": "resa@example.com", "password": "Password123!", "name": "Research A"},
@@ -305,7 +305,7 @@ class Group2ResearchVisionOcrTestCase(unittest.TestCase):
         valid_b64 = base64.b64encode(tiny_png.getvalue()).decode("ascii")
 
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}):
-            client = TestClient(app)
+            client = TestClient(app, base_url="http://localhost")
             reg = client.post(
                 "/api/v1/auth/register",
                 json={"email": "vis@example.com", "password": "Password123!", "name": "Vision User"},
