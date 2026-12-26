@@ -38,6 +38,7 @@ export function DocumentUploadPanel({
   const [queue, setQueue] = useState<StagedUploadItem[]>([])
   const [uploading, setUploading] = useState(false)
   const [updatingMetadata, setUpdatingMetadata] = useState(false)
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([])
   const abortRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -82,6 +83,8 @@ export function DocumentUploadPanel({
     let successCount = 0
     const isBatchUpload = validItems.length > 1
     let updatedWorkspace: Workspace | null = null
+    const collectedWarnings: string[] = []
+    setOcrWarnings([])
 
     for (const item of validItems) {
       if (controller.signal.aborted) break
@@ -181,6 +184,16 @@ export function DocumentUploadPanel({
 
           const docMeta = res?.document as Record<string, unknown> | undefined
           const chunks = Number(docMeta?.total_chunks ?? 0)
+          const itemWarnings = Array.isArray(res?.warnings)
+            ? res.warnings.map(String).filter(Boolean)
+            : Array.isArray(docMeta?.warnings)
+              ? (docMeta.warnings as unknown[]).map(String).filter(Boolean)
+              : []
+          for (const w of itemWarnings) {
+            if (!collectedWarnings.includes(w)) {
+              collectedWarnings.push(w)
+            }
+          }
 
           setQueue((prev) =>
             prev.map((q) =>
@@ -281,6 +294,15 @@ export function DocumentUploadPanel({
         mergeWorkspaces([updatedWorkspace])
       }
 
+      if (collectedWarnings.length > 0) {
+        setOcrWarnings(collectedWarnings)
+        toast({
+          title: "Cảnh báo OCR tiếng Việt (PDF scan)",
+          description: collectedWarnings[0],
+          tone: "warning",
+        })
+      }
+
       toast({
         title: `Đã xử lý & lập chỉ mục ${successCount} tài liệu thành công`,
         description: updatedWorkspace
@@ -311,6 +333,21 @@ export function DocumentUploadPanel({
           <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
           <span>Đã tải xong lô tài liệu · AI đang tạo tiêu đề và mô tả cho Workspace...</span>
         </div>
+      ) : null}
+      {ocrWarnings.length > 0 ? (
+        <Alert
+          tone="warning"
+          title="Lưu ý chất lượng OCR tiếng Việt cho PDF scan"
+          className="mb-3"
+          onDismiss={() => setOcrWarnings([])}
+          description={
+            <ul className="list-disc space-y-1 pl-4 text-xs">
+              {ocrWarnings.map((warn, idx) => (
+                <li key={idx}>{warn}</li>
+              ))}
+            </ul>
+          }
+        />
       ) : null}
       {/* Dropzone */}
       <div
