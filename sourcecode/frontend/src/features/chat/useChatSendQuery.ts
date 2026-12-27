@@ -15,6 +15,7 @@ import type {
   ReasoningStepTrace,
 } from "@/types"
 import { nowIso, uid } from "@/utils/format"
+import { createStreamDeltaBatcher } from "@/utils/stream-batcher"
 
 export function useChatSendQuery({
   currentWsId,
@@ -164,6 +165,9 @@ export function useChatSendQuery({
     const controller = new AbortController()
     abortRef.current = controller
     const collectedSteps: ReasoningStepTrace[] = []
+    const streamBatcher = createStreamDeltaBatcher<string>((batchedPartial) => {
+      updateMessage(convId, assistantId, { content: batchedPartial, streaming: true })
+    }, 50)
 
     try {
       const { message } = await sendChatMessageService({
@@ -193,9 +197,10 @@ export function useChatSendQuery({
           })
         },
         onStreamChunk: (partial) => {
-          updateMessage(convId, assistantId, { content: partial, streaming: true })
+          streamBatcher.push(partial)
         },
       })
+      streamBatcher.flushNow()
 
       if (message.actionArtifact?.action_type === "create_quiz" && message.actionArtifact.quiz) {
         const qData = message.actionArtifact.quiz
@@ -248,6 +253,7 @@ export function useChatSendQuery({
         setCitationOpen(true)
       }
     } catch (err) {
+      streamBatcher.cancel()
       if (err instanceof DOMException && err.name === "AbortError") {
         updateMessage(convId, assistantId, {
           content: "*(Đã dừng tạo câu trả lời)*",
@@ -264,6 +270,7 @@ export function useChatSendQuery({
         toast({ title: "Lỗi khi tạo câu trả lời", description: errMsg, tone: "error" })
       }
     } finally {
+      streamBatcher.cancel()
       setBusy(false)
       abortRef.current = null
     }

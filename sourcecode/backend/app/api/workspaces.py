@@ -406,9 +406,10 @@ async def update_document(
         new_file_name = row["file_name"]
         if req.file_name is not None:
             cleaned_name = Path(req.file_name.strip()).name
-            if not cleaned_name:
-                raise HTTPException(status_code=400, detail="Tên tài liệu không được để trống")
+            if cleaned_name in {"", ".", ".."}:
+                raise HTTPException(status_code=400, detail="Tên tài liệu không hợp lệ")
             new_file_name = cleaned_name
+        renamed = new_file_name != row["file_name"]
 
         if "notebook_id" in req.model_fields_set:
             new_notebook_id = (req.notebook_id or "").strip() or None
@@ -418,10 +419,7 @@ async def update_document(
             new_notebook_id = row["notebook_id"]
 
         if new_notebook_id:
-            try:
-                assert_workspace_references(conn, target_ws_id, notebook_id=new_notebook_id)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            assert_workspace_references(conn, target_ws_id, notebook_id=new_notebook_id)
 
         conn.execute(
             """UPDATE documents
@@ -438,6 +436,14 @@ async def update_document(
                 "UPDATE chunks_fts SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
                 (target_ws_id, document_id, old_ws_id),
             )
+            conn.execute(
+                "UPDATE study_artifacts SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, document_id, old_ws_id),
+            )
+            conn.execute(
+                "UPDATE notes SET workspace_id = ?, notebook_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, new_notebook_id, document_id, old_ws_id),
+            )
         conn.commit()
         updated = conn.execute(
             """SELECT id, workspace_id, notebook_id, file_name, file_type,
@@ -448,20 +454,22 @@ async def update_document(
     finally:
         conn.close()
 
-    if moving_workspace:
+    if moving_workspace or renamed:
         try:
             from app.services.retrieval_service import invalidate_workspace_vector_cache
             invalidate_workspace_vector_cache(old_ws_id)
-            invalidate_workspace_vector_cache(target_ws_id)
+            if moving_workspace:
+                invalidate_workspace_vector_cache(target_ws_id)
         except Exception:
             logger.warning(
-                "Failed to invalidate vector cache after moving document request_id=%s document_id=%s",
+                "Failed to invalidate vector cache after updating document request_id=%s document_id=%s",
                 get_request_id(),
                 document_id,
                 exc_info=True,
             )
         await run_in_threadpool(upsert_workspace_embedding, old_ws_id)
-        await run_in_threadpool(upsert_workspace_embedding, target_ws_id)
+        if moving_workspace:
+            await run_in_threadpool(upsert_workspace_embedding, target_ws_id)
 
     return {"document": dict(updated) if updated else None, "message": "Đã cập nhật tài liệu"}
 

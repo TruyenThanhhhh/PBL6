@@ -106,4 +106,12 @@ describe("CitationMarkdown", () => {
     expect(screen.getByText(/const obj = \{id\};/)).toBeInTheDocument()
     expect(screen.getByText(/const item_1 = arr\[1\] \+ x\^2;/)).toBeInTheDocument()
   })
+
+  it("closes CRLF (\\r\\n) fenced code blocks cleanly without swallowing following citation prose", () => {
+    const crlfMd = "```js\r\nconst item_1 = [1];\r\n```\r\n\r\nĐoạn văn sau code có trích dẫn [1]."
+    render(<CitationMarkdown content={crlfMd} citationCount={2} />)
+
+    expect(screen.getByText(/const item_1 = \[1\];/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Mở nguồn trích dẫn 1" })).toBeInTheDocument()
+  })
 })

@@ -24,6 +24,31 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+function mapMemoryStatus(raw: unknown): HardwareProfileSummary["memoryStatus"] {
+  if (!raw || typeof raw !== "object") return undefined
+  const m = raw as Record<string, unknown>
+  const pressureRaw = String(m.pressure ?? "moderate")
+  const pressure: "low" | "moderate" | "abundant" =
+    pressureRaw === "low" || pressureRaw === "abundant" ? pressureRaw : "moderate"
+  return {
+    totalRamGb: Number(m.total_ram_gb ?? 8),
+    availableRamGb: Number(m.available_ram_gb ?? 4),
+    usedRamGb: Number(m.used_ram_gb ?? 4),
+    usedPercent: Number(m.used_percent ?? 50),
+    lowRamThresholdGb: Number(m.low_ram_threshold_gb ?? 4.5),
+    abundantRamThresholdGb: Number(m.abundant_ram_threshold_gb ?? 7.5),
+    pressure,
+    embeddingLoaded: Boolean(m.embedding_loaded),
+    rerankerLoaded: Boolean(m.reranker_loaded),
+    recommendedKeepAlive: String(m.recommended_keep_alive ?? "5m"),
+    gpuName: m.gpu_name ? String(m.gpu_name) : null,
+    gpuVramMb: Number(m.gpu_vram_mb ?? 0),
+    autoEvictCount: Number(m.auto_evict_count ?? 0),
+    lastEvictionReason: m.last_eviction_reason ? String(m.last_eviction_reason) : null,
+    lastEvictionAt: m.last_eviction_at ? String(m.last_eviction_at) : null,
+  }
+}
+
 function mapHardwareProfile(raw: Record<string, unknown> | undefined): HardwareProfileSummary | undefined {
   if (!raw) return undefined
   const specsRaw = (raw.specs ?? {}) as Record<string, unknown>
@@ -41,6 +66,7 @@ function mapHardwareProfile(raw: Record<string, unknown> | undefined): HardwareP
       gpuVramMb: Number(specsRaw.gpu_vram_mb ?? 0),
       hasDedicatedGpu: Boolean(specsRaw.has_dedicated_gpu),
     },
+    memoryStatus: mapMemoryStatus(raw.memory_status),
     profiles: profilesRaw.map((p) => ({
       id: String(p.id ?? "balanced") as HardwareProfileSummary["activeId"],
       label: String(p.label ?? ""),

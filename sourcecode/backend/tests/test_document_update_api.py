@@ -76,11 +76,41 @@ class DocumentUpdateApiTestCase(unittest.TestCase):
                     """,
                     ("chunk_patch_1", "doc_patch_1", ws_a, "Nội dung tài liệu thử nghiệm"),
                 )
+                conn.execute(
+                    """
+                    INSERT INTO study_artifacts (id, workspace_id, document_id, artifact_type, title, data_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    ("art_patch_1", ws_a, "doc_patch_1", "summary", "Tóm tắt A", "{}"),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO notes (id, workspace_id, document_id, title, content)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    ("note_patch_1", ws_a, "doc_patch_1", "Ghi chú A", "Nội dung ghi chú"),
+                )
                 conn.commit()
             finally:
                 conn.close()
 
-            # 1. Đổi tên và di chuyển sang WS B
+            # 0. Chặn tên tệp không hợp lệ (".." / ".")
+            bad = client.patch("/api/v1/documents/doc_patch_1", json={"file_name": ".."}, headers=headers)
+            self.assertEqual(bad.status_code, 400)
+
+            # 1a. Đổi tên trong cùng workspace -> PHẢI invalidate vector cache & cập nhật workspace embedding
+            with patch("app.services.retrieval_service.invalidate_workspace_vector_cache") as mock_inv, \
+                 patch("app.api.workspaces.upsert_workspace_embedding") as mock_upsert:
+                res_rename = client.patch(
+                    "/api/v1/documents/doc_patch_1",
+                    json={"file_name": "same-ws-renamed.pdf"},
+                    headers=headers,
+                )
+            self.assertEqual(res_rename.status_code, 200, res_rename.text)
+            mock_inv.assert_called_once_with(ws_a)
+            mock_upsert.assert_called_once_with(ws_a)
+
+            # 1b. Đổi tên và di chuyển sang WS B
             res = client.patch(
                 "/api/v1/documents/doc_patch_1",
                 json={"file_name": "renamed-doc.pdf", "workspace_id": ws_b},
@@ -91,7 +121,7 @@ class DocumentUpdateApiTestCase(unittest.TestCase):
             self.assertEqual(updated["file_name"], "renamed-doc.pdf")
             self.assertEqual(updated["workspace_id"], ws_b)
 
-            # 2. Xác nhận persisted trên GET /documents của cả 2 workspace và trên document_chunks + chunks_fts
+            # 2. Xác nhận persisted trên GET /documents, document_chunks, chunks_fts, study_artifacts và notes
             docs_a = client.get(f"/api/v1/workspaces/{ws_a}/documents", headers=headers).json()["documents"]
             docs_b = client.get(f"/api/v1/workspaces/{ws_b}/documents", headers=headers).json()["documents"]
             self.assertEqual(len(docs_a), 0)
@@ -108,8 +138,18 @@ class DocumentUpdateApiTestCase(unittest.TestCase):
                     "SELECT workspace_id FROM chunks_fts WHERE chunk_id = ?",
                     ("chunk_patch_1",),
                 ).fetchone()["workspace_id"]
+                art_ws = conn.execute(
+                    "SELECT workspace_id FROM study_artifacts WHERE id = ?",
+                    ("art_patch_1",),
+                ).fetchone()["workspace_id"]
+                note_ws = conn.execute(
+                    "SELECT workspace_id FROM notes WHERE id = ?",
+                    ("note_patch_1",),
+                ).fetchone()["workspace_id"]
                 self.assertEqual(chunk_ws, ws_b)
                 self.assertEqual(fts_ws, ws_b)
+                self.assertEqual(art_ws, ws_b)
+                self.assertEqual(note_ws, ws_b)
             finally:
                 conn.close()
 
