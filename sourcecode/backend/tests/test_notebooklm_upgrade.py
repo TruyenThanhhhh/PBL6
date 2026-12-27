@@ -184,7 +184,7 @@ class NotebookLMUpgradeTestCase(unittest.TestCase):
         with patch.dict(os.environ, {"DISABLE_MODEL_WARMUP": "1"}), \
              patch("app.services.document_service.embed_texts", return_value=[[0.5, 0.5, 0.0]]), \
              patch("app.api.workspaces.schedule_workspace_embedding"):
-            with TestClient(app) as client:
+            with TestClient(app, base_url="http://localhost") as client:
                 reg = client.post(
                     "/api/v1/auth/register",
                     json={"email": "nlm@example.com", "password": "Password123!", "name": "NotebookLM User"},

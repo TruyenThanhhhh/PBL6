@@ -19,8 +19,13 @@ DATABASE_PATH = DATA_DIR / "knowledge.db"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 DEFAULT_LLM_MODEL = os.getenv("DEFAULT_LLM_MODEL", "qwen2.5:7b")
 OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "300.0"))
+OLLAMA_MAX_CONCURRENCY = max(1, int(os.getenv("OLLAMA_MAX_CONCURRENCY", "1")))
 VISION_MODEL = os.getenv("VISION_MODEL", "qwen3-vl:2b-instruct")
 VISION_MODEL_FALLBACK = os.getenv("VISION_MODEL_FALLBACK", "qwen2.5vl:3b")
+
+# Rate Limiting cho Auth endpoints (chống brute-force)
+AUTH_RATE_LIMIT_MAX_REQUESTS = max(1, int(os.getenv("AUTH_RATE_LIMIT_MAX_REQUESTS", "10")))
+AUTH_RATE_LIMIT_WINDOW_SECONDS = max(1, int(os.getenv("AUTH_RATE_LIMIT_WINDOW_SECONDS", "60")))
 
 # Cấu hình RAG & Chunking
 CHUNK_SIZE = 1100      # ký tự mỗi chunk (tăng để giữ ngữ cảnh liên kết tốt hơn)
@@ -47,6 +52,19 @@ WEB_SEARCH_TIMEOUT = float(os.getenv("WEB_SEARCH_TIMEOUT", "5"))
 UPLOAD_MAX_BYTES = int(os.getenv("UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
 
 # Authentication and Google OpenID Connect
+from urllib.parse import urlsplit
+
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5174").rstrip("/")
+_frontend_url = urlsplit(FRONTEND_BASE_URL)
+if (
+    _frontend_url.scheme not in {"http", "https"} or not _frontend_url.hostname
+    or _frontend_url.username is not None or _frontend_url.password is not None
+    or _frontend_url.path or _frontend_url.query or _frontend_url.fragment
+):
+    raise ValueError("FRONTEND_BASE_URL must be an absolute HTTP(S) origin")
+TRUSTED_HOSTS = [
+    host.strip() for host in os.getenv("TRUSTED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()
+]
 APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "dev-only-change-this-secret-before-deploying")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
@@ -54,3 +72,12 @@ GOOGLE_REDIRECT_URI = os.getenv(
     "GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback"
 )
 SESSION_HTTPS_ONLY = os.getenv("SESSION_HTTPS_ONLY", "false").lower() == "true"
+
+# Phân quyền quản trị hệ thống (hardware-profile, free-memory)
+SYSTEM_ADMIN_EMAILS = {
+    email.strip().lower()
+    for email in os.getenv("SYSTEM_ADMIN_EMAILS", "").split(",")
+    if email.strip()
+}
+SYSTEM_LOCAL_ONLY_MODE = os.getenv("SYSTEM_LOCAL_ONLY_MODE", "false").lower() == "true"
+

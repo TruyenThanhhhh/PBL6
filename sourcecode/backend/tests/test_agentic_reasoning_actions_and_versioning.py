@@ -260,7 +260,7 @@ class AgenticReasoningActionsVersioningTestCase(unittest.TestCase):
             with patch("app.api.workspaces.upsert_workspace_embedding"), patch(
                 "app.api.workspaces.schedule_workspace_embedding"
             ):
-                client = TestClient(app)
+                client = TestClient(app, base_url="http://localhost")
                 reg = client.post(
                     "/api/v1/auth/register",
                     json={"email": "ver@example.com", "password": "Password123!", "name": "Version User"},

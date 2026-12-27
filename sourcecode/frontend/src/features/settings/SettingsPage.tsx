@@ -35,7 +35,7 @@ import {
   updateHardwareProfileApi,
   type CloudByokProvider,
 } from "@/services/api"
-import { changePassword, logout, updateProfile } from "@/services/auth-service"
+import { changePassword, clearSession, logout, updateProfile } from "@/services/auth-service"
 import type { AIMode, HardwareProfileMode } from "@/types"
 
 type SettingsSection =
@@ -520,9 +520,10 @@ export function SettingsPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => {
-                          logout()
+                        onClick={async () => {
+                          const revoked = await logout()
                           navigate("/login")
+                          if (!revoked) toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
                         }}
                       >
                         Đăng xuất tài khoản
@@ -552,6 +553,8 @@ export function SettingsPage() {
                         setNewPassword("")
                         setConfirmNewPassword("")
                         toast({ title: msg, tone: "success" })
+                          clearSession()
+                          navigate("/login")
                       } catch (err) {
                         toast({
                           title: "Không thể đổi mật khẩu",

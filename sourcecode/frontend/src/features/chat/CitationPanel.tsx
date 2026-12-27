@@ -29,6 +29,7 @@ import { useAppStore } from "@/store/app-store"
 import type { Citation, EvidenceItem, KnowledgeDocument, Note } from "@/types"
 import { formatDate } from "@/utils/format"
 import { cn } from "@/utils/cn"
+import { toSafeHttpUrl } from "@/utils/url"
 
 export function CitationPanel({
   citations,
@@ -383,29 +384,38 @@ export function CitationPanel({
                         ) : null}
                       </div>
 
-                      {isWeb && ev.source.url ? (
-                        <a
-                          href={ev.source.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#087F73] hover:underline"
-                        >
-                          <span>Mở liên kết</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      ) : !isWeb && ev.citation.documentId && ev.source.exists ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const href = buildSourceViewerHref(ev.citation)
-                            if (href) navigate(href)
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#647C79] hover:text-[#087F73]"
-                        >
-                          <span>Mở tệp</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
-                      ) : null}
+                      {(() => {
+                        const safeWebUrl = isWeb ? toSafeHttpUrl(ev.source.url) : null
+                        if (safeWebUrl) {
+                          return (
+                            <a
+                              href={safeWebUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#087F73] hover:underline"
+                            >
+                              <span>Mở liên kết</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )
+                        }
+                        if (!isWeb && ev.citation.documentId && ev.source.exists) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const href = buildSourceViewerHref(ev.citation)
+                                if (href) navigate(href)
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#647C79] hover:text-[#087F73]"
+                            >
+                              <span>Mở tệp</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </button>
+                          )
+                        }
+                        return null
+                      })()}
                     </div>
                   </article>
                 )

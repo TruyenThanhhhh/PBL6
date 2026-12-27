@@ -178,3 +178,7 @@ python run.py
 Google Login bị vô hiệu hóa trên giao diện cho đến khi có cả Client ID và Client Secret. Callback mặc định là `http://localhost:8000/api/v1/auth/google/callback` và có thể đổi bằng `GOOGLE_REDIRECT_URI`. Giá trị `APP_SECRET_KEY` mặc định chỉ dành cho phát triển local; hãy đặt secret riêng trước khi triển khai.
 
 Backend cũng tự đọc `sourcecode/backend/.env` khi khởi động. File này được Git bỏ qua; có thể đặt `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` và `APP_SECRET_KEY` tại đó để không phải khai báo lại trong mỗi cửa sổ PowerShell.
+
+Đặt `FRONTEND_BASE_URL` thành origin của giao diện và `TRUSTED_HOSTS` thành danh sách hostname backend được phép nhận, phân cách bằng dấu phẩy. Mặc định lần lượt là `http://localhost:5174` và `localhost,127.0.0.1`. Khi triển khai, dùng HTTPS và đặt `APP_SECRET_KEY` ngẫu nhiên riêng.
+
+Phiên đăng nhập cũ sẽ hết hiệu lực sau khi cập nhật. Khi liên kết Google, mật khẩu local chưa được xác minh và các phiên cũ bị thu hồi. Lần khởi động đầu tiên cũng xóa mật khẩu còn sót của tài khoản Google đã liên kết trước đây. Các tài khoản này có thể đăng nhập lại bằng Google. Đổi mật khẩu hoặc đăng xuất thu hồi mọi phiên của tài khoản.

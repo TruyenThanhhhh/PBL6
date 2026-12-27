@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import os
 import re
 import secrets
 import uuid
@@ -22,11 +23,13 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from starlette.responses import RedirectResponse
 from urllib.parse import urlsplit, urlunsplit
 
+import app.config as app_config
 from app.config import (
     APP_SECRET_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI,
-    SESSION_HTTPS_ONLY,
+    SESSION_HTTPS_ONLY, FRONTEND_BASE_URL,
 )
 from app.database import get_db_connection
+from app.services.concurrency_service import enforce_auth_rate_limit
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
@@ -51,8 +54,53 @@ PHONE_PATTERN = re.compile(r"^[0-9+\-\s().]{7,20}$")
 
 USER_SELECT_COLUMNS = (
     "id, email, first_name, last_name, name, phone, organization, "
-    "role_title, avatar_url, created_at, last_login_at"
+    "role_title, avatar_url, created_at, last_login_at, token_version, is_admin"
 )
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def _get_configured_admin_emails() -> set[str]:
+    env_raw = os.getenv("SYSTEM_ADMIN_EMAILS")
+    if env_raw is not None:
+        return {e.strip().lower() for e in env_raw.split(",") if e.strip()}
+    return set(app_config.SYSTEM_ADMIN_EMAILS)
+
+
+def _is_local_only_mode_enabled() -> bool:
+    env_raw = os.getenv("SYSTEM_LOCAL_ONLY_MODE")
+    if env_raw is not None:
+        return env_raw.strip().lower() == "true"
+    return bool(app_config.SYSTEM_LOCAL_ONLY_MODE)
+
+
+def _should_grant_admin_on_signup(conn, email: str) -> int:
+    """
+    Cấp quyền admin khi tạo tài khoản:
+    - Nếu cấu hình SYSTEM_ADMIN_EMAILS: chỉ email trong danh sách được cấp admin.
+    - Nếu không cấu hình (môi trường cài đặt cá nhân mới): chỉ tài khoản đầu tiên trong DB là admin.
+    """
+    admin_emails = _get_configured_admin_emails()
+    if admin_emails:
+        return 1 if email.strip().lower() in admin_emails else 0
+    existing = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+    return 1 if existing is None else 0
+
+
+def is_system_admin_user(user: Optional[Dict[str, Any]]) -> bool:
+    if not user:
+        return False
+    if bool(user.get("is_admin")):
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    return bool(email and email in _get_configured_admin_emails())
+
+
+def is_local_only_request(request: Request) -> bool:
+    """Chỉ cho phép chế độ local-only khi bật cờ SYSTEM_LOCAL_ONLY_MODE và kết nối gốc đi từ loopback."""
+    if not _is_local_only_mode_enabled():
+        return False
+    client_host = (request.client.host if request.client and request.client.host else "").strip().lower()
+    return client_host in _LOOPBACK_HOSTS
 
 
 class RegisterRequest(BaseModel):
@@ -104,6 +152,27 @@ def _verify_password(password: str, stored: Optional[str]) -> bool:
         return False
 
 
+def _valid_avatar_url(value: str) -> bool:
+    if not value:
+        return True
+    if any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+        return (
+            parsed.scheme.lower() in {"http", "https"} and bool(parsed.hostname)
+            and parsed.username is None and parsed.password is None
+        )
+    except ValueError:
+        return False
+
+
+def _frontend_redirect(*, error: Optional[str] = None, token: Optional[str] = None) -> RedirectResponse:
+    suffix = f"?auth_error={error}" if error else (f"#access_token={token}" if token else "")
+    return RedirectResponse(url=f"{FRONTEND_BASE_URL}/{suffix}", status_code=303)
+
+
 def _compose_names(
     first_name: str,
     last_name: str,
@@ -146,6 +215,7 @@ def _public_user(row) -> Dict[str, Any]:
         "role_title": (row["role_title"] if "role_title" in keys else "") or "",
         "avatar_url": (row["avatar_url"] if "avatar_url" in keys else "") or "",
         "created_at": (row["created_at"] if "created_at" in keys else "") or "",
+        "is_admin": bool(row["is_admin"]) if "is_admin" in keys else False,
     }
 
 
@@ -190,7 +260,7 @@ def _issue_session(row, remember_me: bool = True) -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     lifetime = TOKEN_LIFETIME_REMEMBER if remember_me else TOKEN_LIFETIME
     token = jwt.encode(
-        {"sub": row["id"], "iat": now, "exp": now + lifetime},
+        {"sub": row["id"], "ver": row["token_version"], "iat": now, "exp": now + lifetime},
         APP_SECRET_KEY,
         algorithm="HS256",
     )
@@ -207,8 +277,13 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dic
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Vui lòng đăng nhập")
     token = authorization[7:].strip()
     try:
-        payload = jwt.decode(token, APP_SECRET_KEY, algorithms=["HS256"])
+        payload = jwt.decode(
+            token, APP_SECRET_KEY, algorithms=["HS256"], options={"require": ["sub", "exp", "ver"]}
+        )
         user_id = payload.get("sub")
+        version = payload.get("ver")
+        if type(version) is not int:
+            raise jwt.InvalidTokenError("Invalid token version")
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn") from exc
     conn = get_db_connection()
@@ -219,37 +294,36 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dic
         ).fetchone()
     finally:
         conn.close()
-    if not user:
-        raise HTTPException(status_code=401, detail="Tài khoản không còn tồn tại")
+    if not user or user["token_version"] != version:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã bị thu hồi")
     return _public_user(user)
 
 
 def get_current_user_optional(authorization: Optional[str] = Header(default=None)) -> Optional[Dict[str, Any]]:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        return None
-    token = authorization[7:].strip()
     try:
-        payload = jwt.decode(token, APP_SECRET_KEY, algorithms=["HS256"])
-        user_id = payload.get("sub")
-        if not user_id:
-            return None
-    except Exception:
+        return get_current_user(authorization)
+    except HTTPException:
         return None
-    conn = get_db_connection()
-    try:
-        user = conn.execute(
-            f"SELECT {USER_SELECT_COLUMNS} FROM users WHERE id = ?",
-            (user_id,),
-        ).fetchone()
-        return _public_user(user) if user else None
-    except Exception:
-        return None
-    finally:
-        conn.close()
+
+
+def require_system_admin_or_local(
+    request: Request,
+    user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Chặn người dùng thường thay đổi cấu hình phần cứng toàn server hoặc ép giải phóng RAM/VRAM."""
+    if is_system_admin_user(user) or is_local_only_request(request):
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Chỉ quản trị viên hệ thống (hoặc chế độ local-only) mới có quyền thao tác cấu hình phần cứng và bộ nhớ AI.",
+    )
 
 
 @router.post("/register", status_code=201)
-def register(req: RegisterRequest):
+def register(
+    req: RegisterRequest,
+    _rate_limit: None = Depends(enforce_auth_rate_limit("auth_register")),
+):
     email = req.email.strip().lower()
     if not EMAIL_PATTERN.fullmatch(email):
         raise HTTPException(status_code=422, detail="Địa chỉ email không hợp lệ")
@@ -266,12 +340,13 @@ def register(req: RegisterRequest):
     user_id = str(uuid.uuid4())
     conn = get_db_connection()
     try:
+        is_admin = _should_grant_admin_on_signup(conn, email)
         conn.execute(
             """
             INSERT INTO users (
                 id, email, first_name, last_name, name,
-                phone, organization, role_title, password_hash, last_login_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                phone, organization, role_title, password_hash, is_admin, last_login_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             """,
             (
                 user_id,
@@ -283,6 +358,7 @@ def register(req: RegisterRequest):
                 organization,
                 role_title,
                 _hash_password(req.password),
+                is_admin,
             ),
         )
         _ensure_workspace(conn, user_id)
@@ -302,7 +378,10 @@ def register(req: RegisterRequest):
 
 
 @router.post("/login")
-def login(req: LoginRequest):
+def login(
+    req: LoginRequest,
+    _rate_limit: None = Depends(enforce_auth_rate_limit("auth_login")),
+):
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -346,6 +425,8 @@ def update_profile(req: ProfileUpdateRequest, user: Dict[str, Any] = Depends(get
         organization = req.organization.strip() if req.organization is not None else (current["organization"] or "")
         role_title = req.role_title.strip() if req.role_title is not None else (current["role_title"] or "")
         avatar_url = req.avatar_url.strip() if req.avatar_url is not None else (current["avatar_url"] or "")
+        if req.avatar_url is not None and not _valid_avatar_url(avatar_url):
+            raise HTTPException(status_code=422, detail="Avatar phải là URL HTTP hoặc HTTPS hợp lệ")
 
         if req.first_name is not None or req.last_name is not None or req.name is not None:
             first_name, last_name, full_name = _compose_names(
@@ -381,16 +462,28 @@ def change_password(req: ChangePasswordRequest, user: Dict[str, Any] = Depends(g
         row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
-        if row["password_hash"] and not _verify_password(req.current_password, row["password_hash"]):
+        if not row["password_hash"] or not _verify_password(req.current_password, row["password_hash"]):
             raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
         conn.execute(
-            "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            """UPDATE users SET password_hash = ?, token_version = token_version + 1,
+               updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
             (_hash_password(req.new_password), user["id"]),
         )
         conn.commit()
     finally:
         conn.close()
     return {"message": "Đã đổi mật khẩu thành công"}
+
+
+@router.post("/logout")
+def logout(user: Dict[str, Any] = Depends(get_current_user)):
+    conn = get_db_connection()
+    try:
+        conn.execute("UPDATE users SET token_version = token_version + 1 WHERE id = ?", (user["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"message": "Đã thu hồi các phiên đăng nhập"}
 
 
 @router.get("/google")
@@ -438,12 +531,12 @@ async def google_callback(request: Request):
             flow_data = google_state_signer.loads(signed_flow, max_age=600)
         except (BadSignature, SignatureExpired) as exc:
             logger.error("Google OAuth thiếu cookie state hợp lệ (%s)", type(exc).__name__)
-            response = RedirectResponse(url=f"{request.base_url}?auth_error=google_auth_failed", status_code=303)
+            response = _frontend_redirect(error="google_auth_failed")
             response.delete_cookie(GOOGLE_STATE_COOKIE, path=GOOGLE_STATE_COOKIE_PATH)
             return response
         if not state or not secrets.compare_digest(state, str(flow_data.get("state", ""))):
             logger.error("Google OAuth state trên callback không khớp state cookie")
-            response = RedirectResponse(url=f"{request.base_url}?auth_error=google_auth_failed", status_code=303)
+            response = _frontend_redirect(error="google_auth_failed")
             response.delete_cookie(GOOGLE_STATE_COOKIE, path=GOOGLE_STATE_COOKIE_PATH)
             return response
 
@@ -456,30 +549,41 @@ async def google_callback(request: Request):
         profile = token.get("userinfo") or await oauth.google.userinfo(token=token)
     except Exception as exc:
         logger.error("Google OAuth thất bại ở bước %s (%s)", stage, type(exc).__name__)
-        response = RedirectResponse(url=f"{request.base_url}?auth_error=google_auth_failed", status_code=303)
+        response = _frontend_redirect(error="google_auth_failed")
         response.delete_cookie(GOOGLE_STATE_COOKIE, path=GOOGLE_STATE_COOKIE_PATH)
         return response
-    email = str(profile.get("email", "")).strip().lower()
-    google_sub = str(profile.get("sub", ""))
-    if not email or not google_sub or not profile.get("email_verified"):
+    email = str(profile.get("email") or "").strip().lower()
+    google_sub = str(profile.get("sub") or "").strip()
+    if not EMAIL_PATTERN.fullmatch(email) or not google_sub or profile.get("email_verified") is not True:
         logger.warning("Google OAuth hoàn tất nhưng profile thiếu email/sub hoặc email chưa xác minh")
-        response = RedirectResponse(url=f"{request.base_url}?auth_error=google_profile_invalid", status_code=303)
+        response = _frontend_redirect(error="google_profile_invalid")
         response.delete_cookie(GOOGLE_STATE_COOKIE, path=GOOGLE_STATE_COOKIE_PATH)
         return response
 
     given_name = str(profile.get("given_name") or "").strip()
     family_name = str(profile.get("family_name") or "").strip()
     picture = str(profile.get("picture") or "").strip()
+    if not _valid_avatar_url(picture):
+        picture = ""
     first_name, last_name, full_name = _compose_names(
         given_name, family_name, profile.get("name"), email
     )
 
     conn = get_db_connection()
     try:
-        row = conn.execute(
-            "SELECT * FROM users WHERE google_sub = ? OR email = ? COLLATE NOCASE",
-            (google_sub, email),
-        ).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE google_sub = ?", (google_sub,)).fetchone()
+        if not row:
+            row = conn.execute("SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone()
+            if row and row["google_sub"] and row["google_sub"] != google_sub:
+                raise HTTPException(status_code=409, detail="Email đã liên kết với tài khoản Google khác")
+            if row:
+                # A local account may have been created by someone who does not own this email.
+                # Revoke its password and all previously issued sessions when linking.
+                conn.execute(
+                    """UPDATE users SET google_sub = ?, password_hash = NULL,
+                       token_version = token_version + 1 WHERE id = ?""",
+                    (google_sub, row["id"]),
+                )
         if row:
             conn.execute(
                 """
@@ -497,13 +601,14 @@ async def google_callback(request: Request):
             user_id = row["id"]
         else:
             user_id = str(uuid.uuid4())
+            is_admin = _should_grant_admin_on_signup(conn, email)
             conn.execute(
                 """
                 INSERT INTO users (
-                    id, email, first_name, last_name, name, avatar_url, google_sub, last_login_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    id, email, first_name, last_name, name, avatar_url, google_sub, is_admin, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 """,
-                (user_id, email, first_name, last_name, full_name, picture, google_sub),
+                (user_id, email, first_name, last_name, full_name, picture, google_sub, is_admin),
             )
         _ensure_workspace(conn, user_id)
         conn.commit()
@@ -517,6 +622,6 @@ async def google_callback(request: Request):
     finally:
         conn.close()
     session = _issue_session(row)
-    response = RedirectResponse(url=f"{request.base_url}#access_token={session['access_token']}")
+    response = _frontend_redirect(token=session["access_token"])
     response.delete_cookie(GOOGLE_STATE_COOKIE, path=GOOGLE_STATE_COOKIE_PATH)
     return response

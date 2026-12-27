@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from pypdf import PdfReader  # noqa: E402
 
 from app.main import app  # noqa: E402
+from app.api.auth import get_current_user  # noqa: E402
 
 SAMPLE_MARKDOWN = """# 📌 Tổng Quan Cốt Lõi
 
@@ -41,7 +42,10 @@ score = sum([50, 55, 60])
 
 class ExportServiceTestCase(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://localhost")
+        app.dependency_overrides[get_current_user] = lambda: {"id": "export-test-user"}
+        self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
+        self.addCleanup(self.client.close)
 
     def test_export_markdown(self):
         resp = self.client.post(

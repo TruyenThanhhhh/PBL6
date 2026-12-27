@@ -176,9 +176,10 @@ export function AppHeader() {
               variant="ghost"
               size="sm"
               className="h-8 gap-1.5 px-2 text-xs text-[#526B68] hover:bg-[#F1F8F6] hover:text-[#0B1716]"
-              onClick={() => {
-                logout()
+              onClick={async () => {
+                const revoked = await logout()
                 navigate("/login")
+                if (!revoked) toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
               }}
               aria-label="Đăng xuất"
             >

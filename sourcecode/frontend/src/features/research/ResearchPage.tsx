@@ -34,6 +34,7 @@ import {
   Textarea,
 } from "@/components/ui"
 import { ModeSelector } from "@/features/chat/ModeSelector"
+import { toSafeHttpUrl } from "@/utils/url"
 import {
   deleteResearchProjectApi,
   fetchResearchProjectsApi,
@@ -94,14 +95,15 @@ function renderReportTextWithCitations(
       if (!m) return <span key={`${idx}-${pIdx}`}>{part}</span>
       const refNum = Number(m[1])
       const cite = projectCitations?.find((c) => c.refId === refNum) ?? projectCitations?.[refNum - 1]
-      if (cite?.url && cite.sourceKind === "web") {
+      const safeWebUrl = cite?.sourceKind === "web" ? toSafeHttpUrl(cite.url) : null
+      if (safeWebUrl) {
         return (
           <a
             key={`${idx}-${pIdx}`}
-            href={cite.url}
+            href={safeWebUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title={`Mở nguồn web [${refNum}]: ${cite.documentName}`}
+            title={`Mở nguồn web [${refNum}]: ${cite?.documentName ?? "Nguồn Web"}`}
             className="citation-chip"
           >
             {refNum}
@@ -708,21 +710,32 @@ export function ResearchPage() {
                 </p>
                 {selected.citations && selected.citations.length > 0 ? (
                   <ul className="space-y-1.5">
-                    {selected.citations.map((cite) =>
-                      cite.sourceKind === "web" && cite.url ? (
-                        <li key={`cite-${cite.refId}`}>
-                          <a
-                            href={cite.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex w-full items-start gap-2 rounded-md border border-line bg-bg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-bg-hover"
-                          >
-                            <span className="font-semibold text-ink">[{cite.refId}]</span>
-                            <span className="min-w-0 flex-1 truncate text-ink">{cite.documentName}</span>
-                            <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted" />
-                          </a>
-                        </li>
-                      ) : (
+                    {selected.citations.map((cite) => {
+                      const safeWebUrl = cite.sourceKind === "web" ? toSafeHttpUrl(cite.url) : null
+                      if (cite.sourceKind === "web") {
+                        return (
+                          <li key={`cite-${cite.refId}`}>
+                            {safeWebUrl ? (
+                              <a
+                                href={safeWebUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex w-full items-start gap-2 rounded-md border border-line bg-bg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-bg-hover"
+                              >
+                                <span className="font-semibold text-ink">[{cite.refId}]</span>
+                                <span className="min-w-0 flex-1 truncate text-ink">{cite.documentName}</span>
+                                <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted" />
+                              </a>
+                            ) : (
+                              <div className="flex w-full items-start gap-2 rounded-md border border-line bg-bg px-2.5 py-1.5 text-left text-xs text-muted">
+                                <span className="font-semibold text-ink">[{cite.refId}]</span>
+                                <span className="min-w-0 flex-1 truncate">{cite.documentName}</span>
+                              </div>
+                            )}
+                          </li>
+                        )
+                      }
+                      return (
                         <li key={`cite-${cite.refId}`}>
                           <button
                             type="button"
@@ -743,8 +756,8 @@ export function ResearchPage() {
                             </div>
                           </button>
                         </li>
-                      ),
-                    )}
+                      )
+                    })}
                   </ul>
                 ) : projectDocs.length === 0 ? (
                   <p className="text-xs text-muted">Chưa gắn tài liệu cụ thể.</p>

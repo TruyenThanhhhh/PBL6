@@ -13,6 +13,7 @@ except ImportError:
 
 from app.config import DEFAULT_LLM_MODEL, EMBEDDING_MODEL
 from app.database import get_db_connection
+from app.services.concurrency_service import ollama_queue
 from app.services.embedding_service import embed_texts, pack_vector, unpack_vector
 from app.services.hardware_profile_service import get_active_profile_config
 from app.services.llm_service import call_ollama_json
@@ -499,15 +500,16 @@ async def generate_and_apply_workspace_metadata(
             "Trả về JSON object gồm description và category bằng tiếng Việt:"
         )
 
-    ai_res = await call_ollama_json(
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        model=model,
-        num_predict=180,
-        num_ctx=2048,
-        temperature=0.35,
-        timeout_sec=25.0,
-    )
+    async with ollama_queue.acquire():
+        ai_res = await call_ollama_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            model=model,
+            num_predict=180,
+            num_ctx=2048,
+            temperature=0.35,
+            timeout_sec=25.0,
+        )
 
     source = "ai"
     raw_data = ai_res.get("data") if ai_res.get("ok") else None

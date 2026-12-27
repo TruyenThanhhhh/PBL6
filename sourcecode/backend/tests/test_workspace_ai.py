@@ -58,7 +58,7 @@ class WorkspaceAITestCase(unittest.TestCase):
         doc_mod.UPLOAD_DIR = db_mod.UPLOAD_DIR
 
         db_mod.init_db()
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://localhost")
 
         self.user_a_headers = self._register_and_headers("usera@example.com", "Password123!", "User A")
         self.user_b_headers = self._register_and_headers("userb@example.com", "Password123!", "User B")
@@ -389,13 +389,20 @@ class WorkspaceAITestCase(unittest.TestCase):
     def test_study_summary_history_save_list_filter_and_delete(self):
         ws_id = self.client.post("/api/v1/workspaces", json={"name": "WS Summary"}, headers=self.user_a_headers).json()["workspace"]["id"]
 
-        # Lưu 1 bản tóm tắt (kể cả document_id không tồn tại phải fallback doc_id=None thay vì lỗi FK)
+        # Từ chối document_id không thuộc workspace.
+        invalid = self.client.post(
+            f"/api/v1/workspaces/{ws_id}/study-artifacts",
+            json={"artifact_type": "summary", "title": "Invalid", "document_id": "nonexistent_doc_id", "data": {}},
+            headers=self.user_a_headers,
+        )
+        self.assertEqual(invalid.status_code, 404)
+
+        # Lưu bản tóm tắt không gắn tài liệu.
         save_sum = self.client.post(
             f"/api/v1/workspaces/{ws_id}/study-artifacts",
             json={
                 "artifact_type": "summary",
                 "title": "Tóm tắt AI · Đề thi JLPT N3",
-                "document_id": "nonexistent_doc_id",
                 "data": {
                     "markdown": "# Tổng Quan\nĐề thi gồm Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu.",
                     "focusPrompt": "cấu trúc đề thi",

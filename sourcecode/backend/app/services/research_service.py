@@ -5,6 +5,7 @@ import uuid
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
 import httpx
+from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT
@@ -13,6 +14,7 @@ from app.services.hardware_profile_service import get_active_profile_config, get
 from app.services.llm_service import check_ollama_status, resolve_available_chat_model
 from app.services.retrieval_service import search_relevant_chunks
 from app.services.web_search_service import search_web
+from app.services.resource_scope import assert_workspace_references
 
 logger = logging.getLogger(__name__)
 
@@ -97,12 +99,14 @@ def update_research_project_record(
             """
             UPDATE research_projects
             SET title = ?, report_markdown = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND workspace_id = ?
             """,
-            (new_title, new_report, project_id),
+            (new_title, new_report, project_id, row["workspace_id"]),
         )
         conn.commit()
-        updated = conn.execute("SELECT * FROM research_projects WHERE id = ?", (project_id,)).fetchone()
+        updated = conn.execute(
+            "SELECT * FROM research_projects WHERE id = ? AND workspace_id = ?", (project_id, row["workspace_id"])
+        ).fetchone()
         return _serialize_project_row(updated) if updated else None
     finally:
         conn.close()
@@ -113,7 +117,7 @@ def delete_research_project_record(project_id: str, user_id: str) -> bool:
     try:
         row = conn.execute(
             """
-            SELECT r.id
+            SELECT r.id, r.workspace_id
             FROM research_projects r
             JOIN workspaces w ON w.id = r.workspace_id
             WHERE r.id = ? AND w.owner_user_id = ?
@@ -122,7 +126,7 @@ def delete_research_project_record(project_id: str, user_id: str) -> bool:
         ).fetchone()
         if not row:
             return False
-        conn.execute("DELETE FROM research_projects WHERE id = ?", (project_id,))
+        conn.execute("DELETE FROM research_projects WHERE id = ? AND workspace_id = ?", (project_id, row["workspace_id"]))
         conn.commit()
         return True
     finally:
@@ -190,8 +194,7 @@ def _select_target_documents(
         return chosen[:max_docs]
     if notebook_id:
         nb_docs = [d for d in docs if d.get("notebook_id") == notebook_id]
-        if nb_docs:
-            return nb_docs[:max_docs]
+        return nb_docs[:max_docs]
     return docs[:max_docs]
 
 
@@ -371,6 +374,15 @@ def _build_offline_evidence_report(
     )
 
 
+def assert_research_project_scope(conn, project_id: Optional[str], workspace_id: str) -> None:
+    # A new ID is allowed, but an existing ID must belong to this workspace.
+    if project_id and conn.execute(
+        "SELECT 1 FROM research_projects WHERE id = ? AND workspace_id != ?",
+        (project_id, workspace_id),
+    ).fetchone():
+        raise HTTPException(status_code=404, detail="Không tìm thấy dự án nghiên cứu trong workspace")
+
+
 def _upsert_project_start(
     project_id: str,
     workspace_id: str,
@@ -383,7 +395,11 @@ def _upsert_project_start(
 ) -> Dict[str, Any]:
     conn = get_db_connection()
     try:
-        exists = conn.execute("SELECT id FROM research_projects WHERE id = ?", (project_id,)).fetchone()
+        assert_workspace_references(conn, workspace_id, notebook_id=notebook_id, document_ids=document_ids)
+        assert_research_project_scope(conn, project_id, workspace_id)
+        exists = conn.execute(
+            "SELECT id FROM research_projects WHERE id = ? AND workspace_id = ?", (project_id, workspace_id)
+        ).fetchone()
         doc_ids_json = json.dumps(document_ids, ensure_ascii=False)
         if exists:
             conn.execute(
@@ -391,23 +407,28 @@ def _upsert_project_start(
                 UPDATE research_projects
                 SET notebook_id = ?, title = ?, question = ?, status = 'running',
                     selected_doc_ids = ?, mode = ?, allow_web = ?, step = 1, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
+                WHERE id = ? AND workspace_id = ?
                 """,
-                (notebook_id, title, question, doc_ids_json, mode, int(allow_web), project_id),
+                (notebook_id, title, question, doc_ids_json, mode, int(allow_web), project_id, workspace_id),
             )
         else:
-            conn.execute(
+            inserted = conn.execute(
                 """
                 INSERT INTO research_projects (
                     id, workspace_id, notebook_id, title, question, status,
                     selected_doc_ids, report_markdown, mode, allow_web, step
                 )
                 VALUES (?, ?, ?, ?, ?, 'running', ?, '', ?, ?, 1)
+                ON CONFLICT(id) DO NOTHING
                 """,
                 (project_id, workspace_id, notebook_id, title, question, doc_ids_json, mode, int(allow_web)),
             )
+            if inserted.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Không tìm thấy dự án nghiên cứu trong workspace")
         conn.commit()
-        row = conn.execute("SELECT * FROM research_projects WHERE id = ?", (project_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM research_projects WHERE id = ? AND workspace_id = ?", (project_id, workspace_id)
+        ).fetchone()
         return _serialize_project_row(row)
     finally:
         conn.close()
@@ -415,6 +436,7 @@ def _upsert_project_start(
 
 def _finalize_project_record(
     project_id: str,
+    workspace_id: str,
     report_markdown: str,
     citations: List[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
@@ -425,12 +447,14 @@ def _finalize_project_record(
             UPDATE research_projects
             SET status = 'completed', step = 5, report_markdown = ?, citations_json = ?,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND workspace_id = ?
             """,
-            (report_markdown, json.dumps(citations, ensure_ascii=False), project_id),
+            (report_markdown, json.dumps(citations, ensure_ascii=False), project_id, workspace_id),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM research_projects WHERE id = ?", (project_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM research_projects WHERE id = ? AND workspace_id = ?", (project_id, workspace_id)
+        ).fetchone()
         return _serialize_project_row(row) if row else None
     finally:
         conn.close()
@@ -452,6 +476,12 @@ async def stream_research_synthesis(
     """Pipeline 5 bước Nghiên cứu Sâu đa tài liệu kèm SSE streaming theo thời gian thực."""
     clean_q = (question or "").strip()
     proj_id = (project_id or "").strip() or f"rs_{uuid.uuid4().hex[:12]}"
+    conn = get_db_connection()
+    try:
+        assert_workspace_references(conn, workspace_id, notebook_id=notebook_id, document_ids=document_ids)
+        assert_research_project_scope(conn, proj_id, workspace_id)
+    finally:
+        conn.close()
     proj_title = (title or "").strip() or clean_q[:64]
     norm_mode = (mode or "local").strip().lower()
     use_web = bool(allow_web) or norm_mode in {"web", "hybrid"}
@@ -588,7 +618,7 @@ async def stream_research_synthesis(
                     async for raw_line in resp.aiter_lines():
                         if is_disconnected and await is_disconnected():
                             partial_md = "".join(collected_tokens).strip() or "Quá trình nghiên cứu đã bị ngắt kết nối bởi người dùng."
-                            await run_in_threadpool(_finalize_project_record, proj_id, partial_md, citations)
+                            await run_in_threadpool(_finalize_project_record, proj_id, workspace_id, partial_md, citations)
                             return
                         if not raw_line:
                             continue
@@ -627,6 +657,7 @@ async def stream_research_synthesis(
     final_project = await run_in_threadpool(
         _finalize_project_record,
         proj_id,
+        workspace_id,
         report_md,
         citations,
     )
