@@ -1,20 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui"
 
-/**
- * Danh sách ảo hóa (viewport virtualization) không phụ thuộc thư viện ngoài cho danh sách chunk dài
- * trong khung cuộn cố định (ví dụ sidebar điều hướng > 120–1000 chunks).
- */
-export function VirtualChunkList<T>({
-  items,
-  itemKey,
-  renderItem,
-  estimateItemHeight = 76,
-  overscan = 6,
-  maxHeight = 520,
-  className = "",
-  virtualizeThreshold = 30,
-}: {
+interface VirtualChunkListProps<T> {
   items: readonly T[]
   itemKey: (item: T) => string
   renderItem: (item: T, index: number) => ReactNode
@@ -23,9 +10,20 @@ export function VirtualChunkList<T>({
   maxHeight?: number
   className?: string
   virtualizeThreshold?: number
-}) {
+}
+
+function VirtualizedChunkViewport<T>({
+  items,
+  itemKey,
+  renderItem,
+  estimateItemHeight = 76,
+  overscan = 6,
+  maxHeight = 520,
+  className = "",
+}: Omit<VirtualChunkListProps<T>, "virtualizeThreshold">) {
   const [scrollTop, setScrollTop] = useState(0)
   const rafRef = useRef<number | null>(null)
+  const pendingScrollTopRef = useRef(0)
 
   useEffect(() => {
     return () => {
@@ -34,16 +32,6 @@ export function VirtualChunkList<T>({
       }
     }
   }, [])
-
-  if (items.length <= virtualizeThreshold) {
-    return (
-      <ul className={`space-y-1.5 overflow-y-auto pr-1 ${className}`} style={{ maxHeight }}>
-        {items.map((item, idx) => (
-          <li key={itemKey(item)}>{renderItem(item, idx)}</li>
-        ))}
-      </ul>
-    )
-  }
 
   const totalHeight = items.length * estimateItemHeight
   const clampedScrollTop = Math.min(scrollTop, Math.max(0, totalHeight - maxHeight))
@@ -54,15 +42,15 @@ export function VirtualChunkList<T>({
   const offsetY = startIdx * estimateItemHeight
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const nextTop = e.currentTarget.scrollTop
+    pendingScrollTopRef.current = e.currentTarget.scrollTop
     if (rafRef.current !== null) return
     if (typeof requestAnimationFrame === "function") {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = null
-        setScrollTop(nextTop)
+        setScrollTop(pendingScrollTopRef.current)
       })
     } else {
-      setScrollTop(nextTop)
+      setScrollTop(pendingScrollTopRef.current)
     }
   }
 
@@ -99,6 +87,43 @@ export function VirtualChunkList<T>({
         </ul>
       </div>
     </div>
+  )
+}
+
+/**
+ * Danh sách ảo hóa (viewport virtualization) không phụ thuộc thư viện ngoài cho danh sách chunk dài
+ * trong khung cuộn cố định (ví dụ sidebar điều hướng > 120–1000 chunks).
+ */
+export function VirtualChunkList<T>({
+  items,
+  itemKey,
+  renderItem,
+  estimateItemHeight = 76,
+  overscan = 6,
+  maxHeight = 520,
+  className = "",
+  virtualizeThreshold = 30,
+}: VirtualChunkListProps<T>) {
+  if (items.length <= virtualizeThreshold) {
+    return (
+      <ul className={`space-y-1.5 overflow-y-auto pr-1 ${className}`} style={{ maxHeight }}>
+        {items.map((item, idx) => (
+          <li key={itemKey(item)}>{renderItem(item, idx)}</li>
+        ))}
+      </ul>
+    )
+  }
+
+  return (
+    <VirtualizedChunkViewport
+      items={items}
+      itemKey={itemKey}
+      renderItem={renderItem}
+      estimateItemHeight={estimateItemHeight}
+      overscan={overscan}
+      maxHeight={maxHeight}
+      className={className}
+    />
   )
 }
 

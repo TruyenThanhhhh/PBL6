@@ -165,6 +165,88 @@ describe("Issue #51: SSE delta batching, React.memo historical messages & chunk 
     expect(screen.queryByText("Đoạn nội dung số 0")).toBeNull()
   })
 
+  it("VirtualChunkList captures the latest scrollTop during rapid same-frame scroll bursts and resets scrollTop after filter toggle", () => {
+    vi.useRealTimers()
+
+    const rafQueue: Array<FrameRequestCallback> = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+    const chunks = Array.from({ length: 180 }, (_, idx) => ({
+      id: `chunk-${idx}`,
+      index: idx,
+      text: `Đoạn nhanh số ${idx}`,
+    }))
+
+    const { container, rerender } = render(
+      <VirtualChunkList
+        items={chunks}
+        itemKey={(c) => c.id}
+        estimateItemHeight={60}
+        maxHeight={300}
+        overscan={4}
+        virtualizeThreshold={30}
+        renderItem={(c) => <div>{c.text}</div>}
+      />,
+    )
+
+    const region = container.querySelector("[data-virtualized='true']") as HTMLDivElement
+    expect(region).not.toBeNull()
+
+    // P1: Kéo nhanh nhiều sự kiện scroll trong cùng 1 frame 16ms trước khi rAF chạy
+    act(() => {
+      Object.defineProperty(region, "scrollTop", { value: 60, writable: true, configurable: true })
+      fireEvent.scroll(region)
+      Object.defineProperty(region, "scrollTop", { value: 3600, writable: true, configurable: true })
+      fireEvent.scroll(region)
+      Object.defineProperty(region, "scrollTop", { value: 150 * 60, writable: true, configurable: true })
+      fireEvent.scroll(region)
+    })
+
+    // Chỉ lên lịch 1 rAF và lấy đúng vị trí scrollTop cuối cùng (150 * 60)
+    expect(rafQueue).toHaveLength(1)
+    act(() => {
+      rafQueue.shift()?.(16)
+    })
+
+    expect(screen.getByText("Đoạn nhanh số 150")).toBeInTheDocument()
+    expect(screen.queryByText("Đoạn nhanh số 0")).toBeNull()
+
+    // P2: Lọc danh sách xuống <= virtualizeThreshold (5 items) rồi bỏ lọc về lại 180 items
+    rerender(
+      <VirtualChunkList
+        items={chunks.slice(0, 5)}
+        itemKey={(c) => c.id}
+        estimateItemHeight={60}
+        maxHeight={300}
+        overscan={4}
+        virtualizeThreshold={30}
+        renderItem={(c) => <div>{c.text}</div>}
+      />,
+    )
+    expect(container.querySelector("[data-virtualized='true']")).toBeNull()
+    expect(screen.getByText("Đoạn nhanh số 0")).toBeInTheDocument()
+
+    rerender(
+      <VirtualChunkList
+        items={chunks}
+        itemKey={(c) => c.id}
+        estimateItemHeight={60}
+        maxHeight={300}
+        overscan={4}
+        virtualizeThreshold={30}
+        renderItem={(c) => <div>{c.text}</div>}
+      />,
+    )
+    // Khi quay lại chế độ ảo hóa, scrollTop phải reset về 0 -> phần đầu danh sách hiển thị ngay không bị trống
+    expect(container.querySelector("[data-virtualized='true']")).not.toBeNull()
+    expect(screen.getByText("Đoạn nhanh số 0")).toBeInTheDocument()
+    expect(screen.queryByText("Đoạn nhanh số 150")).toBeNull()
+  })
+
   it("WindowedChunkFeed anchors directly around target chunk #120 in a 160-chunk document and expands on demand", () => {
     vi.useRealTimers()
 
