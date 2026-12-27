@@ -156,7 +156,7 @@ function mapBackendDocument(
 
 export async function fetchDocumentsPage(
   workspaceId: string,
-  options?: { limit?: number; offset?: number },
+  options?: { limit?: number; offset?: number; signal?: AbortSignal },
 ): Promise<PaginatedResult<KnowledgeDocument>> {
   const params = new URLSearchParams()
   if (options?.limit != null) params.set("limit", String(options.limit))
@@ -168,7 +168,9 @@ export async function fetchDocumentsPage(
     limit?: number
     offset?: number
     has_more?: boolean
-  }>(`/api/v1/workspaces/${workspaceId}/documents${qs}`)
+  }>(`/api/v1/workspaces/${workspaceId}/documents${qs}`, {
+    signal: options?.signal,
+  })
   const items = (data.documents ?? []).map((d) => mapBackendDocument(d, workspaceId))
   const offset = Number(data.offset ?? options?.offset ?? 0)
   const total = Number(data.total ?? offset + items.length)
@@ -177,8 +179,11 @@ export async function fetchDocumentsPage(
   return { items, total, limit, offset, hasMore }
 }
 
-export async function fetchDocuments(workspaceId: string): Promise<KnowledgeDocument[]> {
-  const page = await fetchDocumentsPage(workspaceId, { limit: 100, offset: 0 })
+export async function fetchDocuments(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<KnowledgeDocument[]> {
+  const page = await fetchDocumentsPage(workspaceId, { limit: 100, offset: 0, signal })
   return page.items
 }
 
@@ -238,25 +243,37 @@ export function uploadDocumentWithProgress(
     xhr.open("POST", `${API_BASE}/api/v1/workspaces/${workspaceId}/documents/upload`)
     Object.entries(authHeaders()).forEach(([key, value]) => xhr.setRequestHeader(key, value))
 
+    let settled = false
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      xhr.abort()
+      reject(new DOMException("Đã hủy tải lên.", "AbortError"))
+    }
+    const cleanup = () => {
+      options?.signal?.removeEventListener("abort", onAbort)
+    }
+
     if (options?.signal) {
       if (options.signal.aborted) {
-        reject(new Error("Đã hủy tải lên."))
+        reject(new DOMException("Đã hủy tải lên.", "AbortError"))
         return
       }
-      options.signal.addEventListener("abort", () => {
-        xhr.abort()
-        reject(new Error("Đã hủy tải lên."))
-      })
+      options.signal.addEventListener("abort", onAbort, { once: true })
     }
 
     xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && options?.onProgress) {
+      if (ev.lengthComputable && options?.onProgress && !options?.signal?.aborted) {
         const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100))
         options.onProgress(pct)
       }
     }
 
     xhr.onload = () => {
+      if (settled) return
+      settled = true
+      cleanup()
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           resolve(JSON.parse(xhr.responseText))
@@ -271,7 +288,19 @@ export function uploadDocumentWithProgress(
       }
     }
 
-    xhr.onerror = () => reject(new Error("Lỗi kết nối mạng khi tải tệp lên."))
+    xhr.onerror = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error("Lỗi kết nối mạng khi tải tệp lên."))
+    }
+
+    xhr.onabort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new DOMException("Đã hủy tải lên.", "AbortError"))
+    }
 
     const form = new FormData()
     form.append("file", file)
@@ -292,6 +321,24 @@ export function uploadDocumentWithProgress(
     }
     xhr.send(form)
   })
+}
+
+export async function updateDocumentApi(
+  documentId: string,
+  payload: { fileName?: string; workspaceId?: string; notebookId?: string | null },
+) {
+  const body: Record<string, unknown> = {}
+  if (payload.fileName !== undefined) body.file_name = payload.fileName
+  if (payload.workspaceId !== undefined) body.workspace_id = payload.workspaceId
+  if (payload.notebookId !== undefined) body.notebook_id = payload.notebookId
+  return request<{ message: string; document?: Record<string, unknown> }>(
+    `/api/v1/documents/${documentId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  )
 }
 
 export async function deleteDocumentApi(documentId: string) {
@@ -330,11 +377,12 @@ export interface DocumentChunksApiResponse {
 export async function fetchDocumentChunks(
   documentId: string,
   page?: number,
+  signal?: AbortSignal,
 ): Promise<DocumentChunksApiResponse> {
   const url = page != null && page > 0
     ? `/api/v1/documents/${documentId}/chunks?page=${page}`
     : `/api/v1/documents/${documentId}/chunks`
-  return request<DocumentChunksApiResponse>(url)
+  return request<DocumentChunksApiResponse>(url, { signal })
 }
 
 export async function fetchAllDocumentChunks(

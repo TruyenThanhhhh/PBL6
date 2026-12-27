@@ -17,7 +17,11 @@ export function useSystemStatus() {
   const replaceConversations = useAppStore((s) => s.replaceConversationsFromBackend)
   const replaceResearch = useAppStore((s) => s.replaceResearchFromBackend)
   const setCurrent = useAppStore((s) => s.setCurrentWorkspace)
-  const current = useAppStore((s) => s.currentWorkspaceId)
+  const currentWorkspaceId = useAppStore((s) => s.currentWorkspaceId)
+  const workspaces = useAppStore((s) => s.workspaces)
+  const backendOnline = useAppStore((s) => s.status.backendOnline)
+  const usingMock = useAppStore((s) => s.status.usingMock)
+  const hasAuthToken = Boolean(getAuthToken())
 
   useEffect(() => {
     const syncNet = () => {
@@ -32,8 +36,8 @@ export function useSystemStatus() {
     }
   }, [setStatus])
 
-  return useQuery({
-    queryKey: ["system-status", Boolean(getAuthToken())],
+  const systemStatusQuery = useQuery({
+    queryKey: ["system-status", hasAuthToken],
     queryFn: async () => {
       try {
         const status = await fetchSystemStatus()
@@ -57,17 +61,10 @@ export function useSystemStatus() {
         setStatus(status)
         const ws = await fetchWorkspaces()
         replaceWorkspaces(ws)
-        const target = ws.find((w) => w.id === current)?.id ?? ws[0]?.id
-        if (target) {
-          if (!ws.some((w) => w.id === current)) setCurrent(target)
-          const [docs, convs, resProjects] = await Promise.all([
-            fetchDocuments(target),
-            fetchConversations(target),
-            fetchResearchProjectsApi(target).catch(() => []),
-          ])
-          replaceDocs(docs)
-          replaceConversations(convs)
-          replaceResearch(target, resProjects)
+        const latestCurrent = useAppStore.getState().currentWorkspaceId
+        const target = ws.find((w) => w.id === latestCurrent)?.id ?? ws[0]?.id
+        if (target && !ws.some((w) => w.id === latestCurrent)) {
+          setCurrent(target)
         }
         return status
       } catch {
@@ -84,4 +81,46 @@ export function useSystemStatus() {
     },
     refetchInterval: 20000,
   })
+
+  const activeWorkspaceId =
+    workspaces.find((w) => w.id === currentWorkspaceId)?.id ?? workspaces[0]?.id ?? ""
+  const canSyncWorkspace = Boolean(
+    hasAuthToken && backendOnline && !usingMock && activeWorkspaceId,
+  )
+
+  useQuery({
+    queryKey: ["workspace-documents", activeWorkspaceId],
+    enabled: canSyncWorkspace,
+    queryFn: async ({ signal }) => {
+      const wsId = activeWorkspaceId
+      const docs = await fetchDocuments(wsId, signal)
+      if (signal.aborted || useAppStore.getState().currentWorkspaceId !== wsId) {
+        return docs
+      }
+      replaceDocs(docs, wsId)
+      return docs
+    },
+    refetchInterval: 20000,
+  })
+
+  useQuery({
+    queryKey: ["workspace-conversations", activeWorkspaceId],
+    enabled: canSyncWorkspace,
+    queryFn: async ({ signal }) => {
+      const wsId = activeWorkspaceId
+      const [convs, resProjects] = await Promise.all([
+        fetchConversations(wsId, signal),
+        fetchResearchProjectsApi(wsId, signal).catch(() => []),
+      ])
+      if (signal.aborted || useAppStore.getState().currentWorkspaceId !== wsId) {
+        return convs
+      }
+      replaceConversations(convs, wsId)
+      replaceResearch(wsId, resProjects)
+      return convs
+    },
+    refetchInterval: 20000,
+  })
+
+  return systemStatusQuery
 }

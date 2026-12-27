@@ -222,11 +222,15 @@ export interface StudyMindmapResponse {
   error?: string
 }
 
-export async function fetchAiMindmapApi(payload: StudyMindmapPayload): Promise<StudyMindmapResponse> {
+export async function fetchAiMindmapApi(
+  payload: StudyMindmapPayload,
+  signal?: AbortSignal,
+): Promise<StudyMindmapResponse> {
   return request<StudyMindmapResponse>("/api/v1/study/mindmap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -245,11 +249,15 @@ export interface StudyNotesResponse {
   error?: string
 }
 
-export async function fetchAiNotesApi(payload: StudyNotesPayload): Promise<StudyNotesResponse> {
+export async function fetchAiNotesApi(
+  payload: StudyNotesPayload,
+  signal?: AbortSignal,
+): Promise<StudyNotesResponse> {
   return request<StudyNotesResponse>("/api/v1/study/notes", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -275,11 +283,15 @@ export interface StudyPlanResponse {
   error?: string
 }
 
-export async function fetchAiPlanApi(payload: StudyPlanPayload): Promise<StudyPlanResponse> {
+export async function fetchAiPlanApi(
+  payload: StudyPlanPayload,
+  signal?: AbortSignal,
+): Promise<StudyPlanResponse> {
   return request<StudyPlanResponse>("/api/v1/study/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -296,7 +308,7 @@ export interface StudyArtifactRecord {
 export async function fetchStudyArtifactsApi(
   workspaceId: string,
   artifactType?: string,
-  options?: { limit?: number; offset?: number },
+  optionsOrSignal?: AbortSignal | { limit?: number; offset?: number; signal?: AbortSignal },
 ): Promise<{
   artifacts: StudyArtifactRecord[]
   total?: number
@@ -304,6 +316,14 @@ export async function fetchStudyArtifactsApi(
   offset?: number
   has_more?: boolean
 }> {
+  const isSignal =
+    optionsOrSignal != null &&
+    ((typeof AbortSignal !== "undefined" && optionsOrSignal instanceof AbortSignal) ||
+      "aborted" in optionsOrSignal)
+  const options = isSignal
+    ? { signal: optionsOrSignal as AbortSignal }
+    : (optionsOrSignal as { limit?: number; offset?: number; signal?: AbortSignal } | undefined)
+
   const params = new URLSearchParams()
   if (artifactType) params.set("artifact_type", artifactType)
   if (options?.limit != null) params.set("limit", String(options.limit))
@@ -315,7 +335,9 @@ export async function fetchStudyArtifactsApi(
     limit?: number
     offset?: number
     has_more?: boolean
-  }>(`/api/v1/workspaces/${workspaceId}/study-artifacts${qs}`)
+  }>(`/api/v1/workspaces/${workspaceId}/study-artifacts${qs}`, {
+    signal: options?.signal,
+  })
 }
 
 export async function saveStudyArtifactApi(

@@ -39,6 +39,7 @@ import {
   deleteDocumentApi,
   diffWorkspaceDocumentsApi,
   fetchDocumentsPage,
+  updateDocumentApi,
 } from "@/services/api"
 import { getAuthToken } from "@/services/auth-service"
 import { formatBytes, formatDate } from "@/utils/format"
@@ -229,36 +230,52 @@ export function DocumentsPage() {
     setMoveNbId(doc.notebookId ?? "")
   }
 
-  const handleConfirmMove = () => {
+  const handleConfirmMove = async () => {
     if (!moveDoc || !moveWsId) return
     const movedId = moveDoc.id
     const movedAway = moveWsId !== activeWsId
-    updateDocument(movedId, {
-      workspaceId: moveWsId,
-      notebookId: moveNbId || null,
-    })
-    if (movedAway) {
-      setDocPagination((prev) => {
-        if (!prev || prev.workspaceId !== activeWsId) return prev
-        const nextItems = prev.items.filter((d) => d.id !== movedId)
-        const removed = nextItems.length !== prev.items.length
-        if (!removed) return prev
-        const nextOffset = Math.max(0, prev.offset - 1)
-        const nextTotal = Math.max(0, prev.total - 1)
-        return {
-          ...prev,
-          items: nextItems,
-          offset: nextOffset,
-          total: nextTotal,
-          hasMore: nextOffset < nextTotal,
-        }
+    const nextNotebookId = moveNbId || null
+    try {
+      if (status.backendOnline && !moveDoc.mock) {
+        await updateDocumentApi(movedId, {
+          workspaceId: moveWsId,
+          notebookId: nextNotebookId,
+        })
+      }
+      updateDocument(movedId, {
+        workspaceId: moveWsId,
+        notebookId: nextNotebookId,
+      })
+      if (movedAway) {
+        setDocPagination((prev) => {
+          if (!prev || prev.workspaceId !== activeWsId) return prev
+          const nextItems = prev.items.filter((d) => d.id !== movedId)
+          const removed = nextItems.length !== prev.items.length
+          if (!removed) return prev
+          const nextOffset = Math.max(0, prev.offset - 1)
+          const nextTotal = Math.max(0, prev.total - 1)
+          return {
+            ...prev,
+            items: nextItems,
+            offset: nextOffset,
+            total: nextTotal,
+            hasMore: nextOffset < nextTotal,
+          }
+        })
+      }
+      toast({
+        title: "Đã chuyển vị trí tài liệu",
+        tone: "success",
+      })
+      setMoveDoc(null)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+      toast({
+        title: "Không thể chuyển vị trí tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
       })
     }
-    toast({
-      title: "Đã chuyển vị trí tài liệu",
-      tone: "success",
-    })
-    setMoveDoc(null)
   }
 
   const handleConfirmDelete = async () => {
@@ -268,8 +285,15 @@ export function DocumentsPage() {
       if (status.backendOnline && !targetDoc.mock) {
         await deleteDocumentApi(targetDoc.id)
       }
-    } catch {
-      // Giữ nguyên xóa client
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+      toast({
+        title: "Không thể xóa tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
+      })
+      setDeleteDoc(null)
+      return
     }
     deleteDocument(targetDoc.id)
     setDocPagination((prev) => {
@@ -516,9 +540,24 @@ export function DocumentsPage() {
                           ariaLabel="Tên tài liệu"
                           validate={(next) => (!next.trim() ? "Tên tệp không được để trống." : null)}
                           onSave={(next) => {
-                            if (next === d.fileName) return
-                            updateDocument(d.id, { fileName: next })
-                            toast({ title: "Đã đổi tên tài liệu", description: next, tone: "success" })
+                            const trimmed = next.trim()
+                            if (!trimmed || trimmed === d.fileName) return
+                            void (async () => {
+                              try {
+                                if (status.backendOnline && !d.mock) {
+                                  await updateDocumentApi(d.id, { fileName: trimmed })
+                                }
+                                updateDocument(d.id, { fileName: trimmed })
+                                toast({ title: "Đã đổi tên tài liệu", description: trimmed, tone: "success" })
+                              } catch (err) {
+                                const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+                                toast({
+                                  title: "Không thể đổi tên tài liệu trên máy chủ",
+                                  description: msg,
+                                  tone: "error",
+                                })
+                              }
+                            })()
                           }}
                           className="font-semibold text-ink hover:text-[#087F73] text-xs truncate"
                           inputClassName="text-xs font-semibold text-[#172B29]"

@@ -250,8 +250,20 @@ export function GlobalSearch() {
       setCurrentWorkspace(targetWsId)
       if (authenticated && status.backendOnline) {
         void Promise.all([
-          fetchDocuments(targetWsId).then(replaceDocs).catch(() => undefined),
-          fetchConversations(targetWsId).then(replaceConvs).catch(() => undefined),
+          fetchDocuments(targetWsId)
+            .then((docs) => {
+              if (useAppStore.getState().currentWorkspaceId === targetWsId) {
+                replaceDocs(docs, targetWsId)
+              }
+            })
+            .catch(() => undefined),
+          fetchConversations(targetWsId)
+            .then((convs) => {
+              if (useAppStore.getState().currentWorkspaceId === targetWsId) {
+                replaceConvs(convs, targetWsId)
+              }
+            })
+            .catch(() => undefined),
         ])
       }
     }

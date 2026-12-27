@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -71,17 +71,29 @@ export function CitationPanel({
   const [contextEvidence, setContextEvidence] = useState<EvidenceItem | null>(null)
   const [contextChunks, setContextChunks] = useState<DocumentChunkRecord[]>([])
   const [contextLoading, setContextLoading] = useState(false)
+  const readerReqIdRef = useRef(0)
+  const readerAbortRef = useRef<AbortController | null>(null)
   const readerDialogRef = useRef<HTMLDivElement>(null)
   const readerPrevFocusRef = useRef<HTMLElement | null>(null)
 
+  const closeInPlaceReader = useCallback(() => {
+    readerReqIdRef.current += 1
+    readerAbortRef.current?.abort()
+    readerAbortRef.current = null
+    setContextEvidence(null)
+    setContextLoading(false)
+  }, [])
+
   useEffect(() => {
     if (!contextEvidence) return
-    readerPrevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const panel = readerDialogRef.current
+    const active = document.activeElement
+    if (active instanceof HTMLElement && (!panel || !panel.contains(active))) {
+      readerPrevFocusRef.current = active
+    }
     const focusSelector =
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    const panel = readerDialogRef.current
-    if (panel) {
+    if (panel && (!active || !panel.contains(active))) {
       const focusables = Array.from(panel.querySelectorAll<HTMLElement>(focusSelector))
       ;(focusables[0] ?? panel).focus()
     }
@@ -89,7 +101,7 @@ export function CitationPanel({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
-        setContextEvidence(null)
+        closeInPlaceReader()
         return
       }
       if (e.key === "Tab" && readerDialogRef.current) {
@@ -129,15 +141,31 @@ export function CitationPanel({
         prev.focus()
       }
     }
-  }, [contextEvidence])
+  }, [contextEvidence, closeInPlaceReader])
 
   useEffect(() => {
     return () => {
+      readerAbortRef.current?.abort()
+      readerAbortRef.current = null
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel()
       }
     }
   }, [])
+
+  useEffect(() => {
+    const onStudioTab = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail
+      if (detail === "citations" || detail === "notes") {
+        if (onTabChange) onTabChange(detail)
+        setInternalTab(detail)
+      }
+    }
+    window.addEventListener("studio-context-tab", onStudioTab)
+    return () => {
+      window.removeEventListener("studio-context-tab", onStudioTab)
+    }
+  }, [onTabChange])
 
   const handleToggleSpeak = (key: string, text: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -220,17 +248,30 @@ export function CitationPanel({
 
   const handleOpenInPlaceReader = async (evidence: EvidenceItem) => {
     if (!evidence.citation.documentId) return
+    readerAbortRef.current?.abort()
+    const controller = new AbortController()
+    readerAbortRef.current = controller
+    const reqId = ++readerReqIdRef.current
+
     setContextEvidence(evidence)
     setContextLoading(true)
     setContextChunks([])
     try {
       const pageNum = evidence.pageNumber ?? undefined
-      const res = await fetchDocumentChunks(evidence.citation.documentId, pageNum)
+      const res = await fetchDocumentChunks(evidence.citation.documentId, pageNum, controller.signal)
+      if (reqId !== readerReqIdRef.current || controller.signal.aborted) return
       setContextChunks(res.chunks ?? [])
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      if (reqId !== readerReqIdRef.current) return
       setContextChunks([])
     } finally {
-      setContextLoading(false)
+      if (reqId === readerReqIdRef.current) {
+        if (readerAbortRef.current === controller) {
+          readerAbortRef.current = null
+        }
+        setContextLoading(false)
+      }
     }
   }
 
@@ -558,7 +599,7 @@ export function CitationPanel({
             type="button"
             tabIndex={-1}
             aria-label="Đóng khung đọc ngữ cảnh"
-            onClick={() => setContextEvidence(null)}
+            onClick={closeInPlaceReader}
             className="absolute inset-0 bg-[#172B29]/40 backdrop-blur-[1px]"
           />
           <div
@@ -593,7 +634,7 @@ export function CitationPanel({
                     variant="outline"
                     onClick={() => {
                       const url = buildSourceViewerHref(contextEvidence.citation)
-                      setContextEvidence(null)
+                      closeInPlaceReader()
                       if (url) navigate(url)
                     }}
                   >
@@ -603,7 +644,7 @@ export function CitationPanel({
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => setContextEvidence(null)}
+                  onClick={closeInPlaceReader}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#647C79] hover:bg-white hover:text-[#172B29]"
                   aria-label="Đóng khung đọc ngữ cảnh"
                 >

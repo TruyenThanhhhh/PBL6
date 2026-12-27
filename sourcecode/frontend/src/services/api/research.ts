@@ -23,9 +23,13 @@ function mapResearchProjectRecord(raw: Record<string, unknown>): ResearchProject
   }
 }
 
-export async function fetchResearchProjectsApi(workspaceId: string): Promise<ResearchProject[]> {
+export async function fetchResearchProjectsApi(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<ResearchProject[]> {
   const data = await request<{ projects?: Array<Record<string, unknown>> }>(
     `/api/v1/workspaces/${workspaceId}/research`,
+    { signal },
   )
   return (data.projects ?? []).map(mapResearchProjectRecord)
 }

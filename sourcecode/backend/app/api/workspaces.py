@@ -401,6 +401,109 @@ async def upload_document(
     }
 
 
+class DocumentUpdateRequest(BaseModel):
+    file_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    workspace_id: Optional[str] = None
+    notebook_id: Optional[str] = None
+
+
+@router.patch("/documents/{document_id}")
+async def update_document(
+    document_id: str,
+    req: DocumentUpdateRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Đổi tên tài liệu và/hoặc di chuyển sang workspace / notebook khác (đồng bộ SQLite + FTS5 + Vector Cache)."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            """SELECT d.id, d.workspace_id, d.notebook_id, d.file_name, d.file_type,
+                      d.file_size, d.total_pages, d.total_chunks, d.status, d.created_at
+               FROM documents d JOIN workspaces w ON w.id = d.workspace_id
+               WHERE d.id = ? AND w.owner_user_id = ?""",
+            (document_id, user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
+
+        old_ws_id = row["workspace_id"]
+        target_ws_id = (req.workspace_id or "").strip() or old_ws_id
+        moving_workspace = target_ws_id != old_ws_id
+
+        if moving_workspace:
+            _assert_workspace_owner(conn, target_ws_id, user["id"])
+
+        new_file_name = row["file_name"]
+        if req.file_name is not None:
+            cleaned_name = Path(req.file_name.strip()).name
+            if cleaned_name in {"", ".", ".."}:
+                raise HTTPException(status_code=400, detail="Tên tài liệu không hợp lệ")
+            new_file_name = cleaned_name
+        renamed = new_file_name != row["file_name"]
+
+        if "notebook_id" in req.model_fields_set:
+            new_notebook_id = (req.notebook_id or "").strip() or None
+        elif moving_workspace:
+            new_notebook_id = None
+        else:
+            new_notebook_id = row["notebook_id"]
+
+        if new_notebook_id:
+            assert_workspace_references(conn, target_ws_id, notebook_id=new_notebook_id)
+
+        conn.execute(
+            """UPDATE documents
+               SET file_name = ?, workspace_id = ?, notebook_id = ?
+               WHERE id = ? AND workspace_id = ?""",
+            (new_file_name, target_ws_id, new_notebook_id, document_id, old_ws_id),
+        )
+        if moving_workspace:
+            conn.execute(
+                "UPDATE document_chunks SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, document_id, old_ws_id),
+            )
+            conn.execute(
+                "UPDATE chunks_fts SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, document_id, old_ws_id),
+            )
+            conn.execute(
+                "UPDATE study_artifacts SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, document_id, old_ws_id),
+            )
+            conn.execute(
+                "UPDATE notes SET workspace_id = ?, notebook_id = ? WHERE document_id = ? AND workspace_id = ?",
+                (target_ws_id, new_notebook_id, document_id, old_ws_id),
+            )
+        conn.commit()
+        updated = conn.execute(
+            """SELECT id, workspace_id, notebook_id, file_name, file_type,
+                      file_size, total_pages, total_chunks, status, created_at
+               FROM documents WHERE id = ?""",
+            (document_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if moving_workspace or renamed:
+        try:
+            from app.services.retrieval_service import invalidate_workspace_vector_cache
+            invalidate_workspace_vector_cache(old_ws_id)
+            if moving_workspace:
+                invalidate_workspace_vector_cache(target_ws_id)
+        except Exception:
+            logger.warning(
+                "Failed to invalidate vector cache after updating document request_id=%s document_id=%s",
+                get_request_id(),
+                document_id,
+                exc_info=True,
+            )
+        await run_in_threadpool(upsert_workspace_embedding, old_ws_id)
+        if moving_workspace:
+            await run_in_threadpool(upsert_workspace_embedding, target_ws_id)
+
+    return {"document": dict(updated) if updated else None, "message": "Đã cập nhật tài liệu"}
+
+
 @router.delete("/documents/{document_id}")
 async def delete_document(document_id: str, user: Dict[str, Any] = Depends(get_current_user)):
     with closing(get_db_connection()) as conn:
