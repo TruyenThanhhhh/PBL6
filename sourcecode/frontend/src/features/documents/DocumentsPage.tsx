@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   Download,
@@ -35,11 +35,18 @@ import {
   TableRow,
 } from "@/components/ui"
 import { useAppStore } from "@/store/app-store"
-import { deleteDocumentApi, diffWorkspaceDocumentsApi } from "@/services/api"
+import {
+  deleteDocumentApi,
+  diffWorkspaceDocumentsApi,
+  fetchDocumentsPage,
+} from "@/services/api"
+import { getAuthToken } from "@/services/auth-service"
 import { formatBytes, formatDate } from "@/utils/format"
 import type { KnowledgeDocument } from "@/types"
 import { DocumentUploadPanel } from "./DocumentUploadPanel"
 import { downloadExtractedText } from "./document-utils"
+
+const DOCUMENTS_PAGE_SIZE = 20
 
 export function DocumentsPage() {
   const navigate = useNavigate()
@@ -51,11 +58,104 @@ export function DocumentsPage() {
   const setCurrentWorkspace = useAppStore((s) => s.setCurrentWorkspace)
   const updateDocument = useAppStore((s) => s.updateDocument)
   const deleteDocument = useAppStore((s) => s.deleteDocument)
+  const mergeWorkspaceDocumentsFromBackend = useAppStore(
+    (s) => s.mergeWorkspaceDocumentsFromBackend,
+  )
   const toast = useAppStore((s) => s.toast)
   const status = useAppStore((s) => s.status)
 
   const activeWs = workspaces.find((w) => w.id === currentWorkspaceId) ?? workspaces[0]
   const activeWsId = activeWs?.id ?? "ws_default"
+
+  const [docPagination, setDocPagination] = useState<{
+    workspaceId: string
+    items: KnowledgeDocument[]
+    total: number
+    hasMore: boolean
+    offset: number
+  } | null>(null)
+  const [loadingMoreDocs, setLoadingMoreDocs] = useState(false)
+
+  useEffect(() => {
+    if (!activeWsId || !getAuthToken()) return
+    let active = true
+    fetchDocumentsPage(activeWsId, { limit: DOCUMENTS_PAGE_SIZE, offset: 0 })
+      .then((page) => {
+        if (!active) return
+        // Upsert (replace=false) để KHÔNG cắt cụt Zustand store toàn cục của Chat/Study/Notebooks xuống 20 tài liệu
+        mergeWorkspaceDocumentsFromBackend(activeWsId, page.items, false)
+        setDocPagination({
+          workspaceId: activeWsId,
+          items: page.items,
+          total: page.total,
+          hasMore: page.hasMore,
+          offset: page.items.length,
+        })
+      })
+      .catch(() => {
+        // Giữ nguyên dữ liệu cục bộ nếu backend tạm thời không phản hồi
+      })
+    return () => {
+      active = false
+    }
+  }, [activeWsId, mergeWorkspaceDocumentsFromBackend])
+
+  const activeDocPagination =
+    docPagination && docPagination.workspaceId === activeWsId ? docPagination : null
+
+  const handleRefreshDocumentsAfterUpload = async (uploadedWsId: string) => {
+    if (uploadedWsId !== activeWsId || !getAuthToken()) return
+    const targetLimit = Math.max(
+      DOCUMENTS_PAGE_SIZE,
+      activeDocPagination ? activeDocPagination.items.length + 5 : DOCUMENTS_PAGE_SIZE,
+    )
+    try {
+      const page = await fetchDocumentsPage(activeWsId, {
+        limit: targetLimit,
+        offset: 0,
+      })
+      mergeWorkspaceDocumentsFromBackend(activeWsId, page.items, false)
+      setDocPagination({
+        workspaceId: activeWsId,
+        items: page.items,
+        total: page.total,
+        hasMore: page.hasMore,
+        offset: page.items.length,
+      })
+    } catch {
+      // Giữ nguyên trạng thái phân trang hiện tại nếu đồng bộ lỗi
+    }
+  }
+
+  const handleLoadMoreDocuments = async () => {
+    if (!activeDocPagination || !activeDocPagination.hasMore || loadingMoreDocs) return
+    setLoadingMoreDocs(true)
+    try {
+      const page = await fetchDocumentsPage(activeWsId, {
+        limit: DOCUMENTS_PAGE_SIZE,
+        offset: activeDocPagination.offset,
+      })
+      mergeWorkspaceDocumentsFromBackend(activeWsId, page.items, false)
+      setDocPagination((prev) => {
+        if (!prev || prev.workspaceId !== activeWsId) return prev
+        const existingIds = new Set(prev.items.map((d) => d.id))
+        const appended = page.items.filter((d) => !existingIds.has(d.id))
+        const nextItems = [...prev.items, ...appended]
+        const nextOffset = prev.offset + page.items.length
+        return {
+          workspaceId: activeWsId,
+          items: nextItems,
+          total: page.total,
+          hasMore: page.hasMore && nextOffset < page.total,
+          offset: nextOffset,
+        }
+      })
+    } catch {
+      toast({ title: "Không thể tải thêm tài liệu lúc này", tone: "error" })
+    } finally {
+      setLoadingMoreDocs(false)
+    }
+  }
 
   // Target notebook cho khu vực Upload
   const [uploadNotebookId, setUploadNotebookId] = useState<string>(
@@ -86,11 +186,16 @@ export function DocumentsPage() {
     return notebooks.filter((n) => n.workspaceId === moveWsId)
   }, [notebooks, moveWsId])
 
-  // Lọc nghiêm ngặt: chỉ tài liệu thuộc không gian hiện tại
-  const wsDocuments = useMemo(
-    () => documents.filter((d) => d.workspaceId === activeWsId),
-    [documents, activeWsId],
-  )
+  // Lọc nghiêm ngặt: ưu tiên danh sách đã phân trang riêng của DocumentsPage để không cắt cụt Zustand store toàn cục
+  const wsDocuments = useMemo(() => {
+    if (activeDocPagination) {
+      const storeById = new Map(documents.map((d) => [d.id, d]))
+      return activeDocPagination.items
+        .map((item) => storeById.get(item.id) ?? item)
+        .filter((d) => d.workspaceId === activeWsId)
+    }
+    return documents.filter((d) => d.workspaceId === activeWsId)
+  }, [activeDocPagination, documents, activeWsId])
 
   const list = useMemo(() => {
     let rows = [...wsDocuments]
@@ -126,10 +231,29 @@ export function DocumentsPage() {
 
   const handleConfirmMove = () => {
     if (!moveDoc || !moveWsId) return
-    updateDocument(moveDoc.id, {
+    const movedId = moveDoc.id
+    const movedAway = moveWsId !== activeWsId
+    updateDocument(movedId, {
       workspaceId: moveWsId,
       notebookId: moveNbId || null,
     })
+    if (movedAway) {
+      setDocPagination((prev) => {
+        if (!prev || prev.workspaceId !== activeWsId) return prev
+        const nextItems = prev.items.filter((d) => d.id !== movedId)
+        const removed = nextItems.length !== prev.items.length
+        if (!removed) return prev
+        const nextOffset = Math.max(0, prev.offset - 1)
+        const nextTotal = Math.max(0, prev.total - 1)
+        return {
+          ...prev,
+          items: nextItems,
+          offset: nextOffset,
+          total: nextTotal,
+          hasMore: nextOffset < nextTotal,
+        }
+      })
+    }
     toast({
       title: "Đã chuyển vị trí tài liệu",
       tone: "success",
@@ -139,17 +263,32 @@ export function DocumentsPage() {
 
   const handleConfirmDelete = async () => {
     if (!deleteDoc) return
+    const targetDoc = deleteDoc
     try {
-      if (status.backendOnline && !deleteDoc.mock) {
-        await deleteDocumentApi(deleteDoc.id)
+      if (status.backendOnline && !targetDoc.mock) {
+        await deleteDocumentApi(targetDoc.id)
       }
     } catch {
       // Giữ nguyên xóa client
     }
-    deleteDocument(deleteDoc.id)
+    deleteDocument(targetDoc.id)
+    setDocPagination((prev) => {
+      if (!prev || prev.workspaceId !== activeWsId) return prev
+      const nextItems = prev.items.filter((d) => d.id !== targetDoc.id)
+      const removed = nextItems.length !== prev.items.length
+      const nextOffset = removed ? Math.max(0, prev.offset - 1) : prev.offset
+      const nextTotal = removed ? Math.max(0, prev.total - 1) : prev.total
+      return {
+        ...prev,
+        items: nextItems,
+        offset: nextOffset,
+        total: nextTotal,
+        hasMore: nextOffset < nextTotal,
+      }
+    })
     toast({
       title: "Đã xóa tài liệu",
-      description: deleteDoc.fileName,
+      description: targetDoc.fileName,
       tone: "info",
     })
     setDeleteDoc(null)
@@ -283,6 +422,7 @@ export function DocumentsPage() {
         targetNotebookId={uploadNotebookId}
         onTargetWorkspaceChange={setCurrentWorkspace}
         onTargetNotebookChange={setUploadNotebookId}
+        onUploaded={(wsId) => void handleRefreshDocumentsAfterUpload(wsId)}
       />
 
       {/* 3. Bộ lọc tài liệu trong không gian hiện tại */}
@@ -423,6 +563,30 @@ export function DocumentsPage() {
               })}
             </TableBody>
           </Table>
+          {activeDocPagination ? (() => {
+            const remainingDocs = Math.max(0, activeDocPagination.total - wsDocuments.length)
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-bg-secondary/30 px-4 py-2.5 text-xs text-muted">
+                <span>
+                  Đang hiển thị <strong className="text-ink">{wsDocuments.length}</strong> /{" "}
+                  <strong className="text-ink">{Math.max(activeDocPagination.total, wsDocuments.length)}</strong>{" "}
+                  tài liệu
+                </span>
+                {activeDocPagination.hasMore && remainingDocs > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingMoreDocs}
+                    onClick={() => void handleLoadMoreDocuments()}
+                  >
+                    {loadingMoreDocs
+                      ? "Đang tải thêm..."
+                      : `Tải thêm tài liệu (còn ${remainingDocs})`}
+                  </Button>
+                ) : null}
+              </div>
+            )
+          })() : null}
         </div>
       )}
 
