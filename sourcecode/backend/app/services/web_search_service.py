@@ -359,18 +359,14 @@ _MAX_WEBPAGE_REDIRECTS = 3
 
 
 def _is_forbidden_ip_address(ip_obj: Any) -> bool:
-    return bool(
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_reserved
-        or ip_obj.is_multicast
-        or ip_obj.is_unspecified
-    )
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None and not mapped.is_global:
+        return True
+    return not bool(ip_obj.is_global)
 
 
 def _is_safe_public_http_url(url: str) -> bool:
-    """Chặn SSRF vào địa chỉ localhost / private IP / link-local / DNS nội bộ khi cào nội dung trang web."""
+    """Chặn SSRF vào địa chỉ localhost / private IP / link-local / CGNAT / DNS nội bộ khi cào nội dung trang web."""
     import ipaddress
     import socket
 
@@ -395,16 +391,19 @@ def _is_safe_public_http_url(url: str) -> bool:
         if "." not in host:
             return False
         try:
-            for info in socket.getaddrinfo(host, None):
-                addr_str = info[4][0].split("%")[0]
-                try:
-                    resolved_ip = ipaddress.ip_address(addr_str)
-                except ValueError:
-                    continue
-                if _is_forbidden_ip_address(resolved_ip):
-                    return False
+            infos = socket.getaddrinfo(host, None)
         except socket.gaierror:
-            pass
+            return False
+        if not infos:
+            return False
+        for info in infos:
+            addr_str = info[4][0].split("%")[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr_str)
+            except ValueError:
+                return False
+            if _is_forbidden_ip_address(resolved_ip):
+                return False
         return True
     except Exception:
         return False
@@ -418,7 +417,7 @@ async def _fetch_webpage_content(
     """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích (chống SSRF redirect & OOM)."""
     from urllib.parse import urljoin
 
-    if not url or not _is_safe_public_http_url(url):
+    if not url or not await asyncio.to_thread(_is_safe_public_http_url, url):
         return None, None
     headers = {
         'User-Agent': 'KnowledgeRAGBot/1.0 (https://github.com/TruyenThanhhhh/PBL6; contact@example.com) Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0',
@@ -429,7 +428,7 @@ async def _fetch_webpage_content(
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
             for _ in range(_MAX_WEBPAGE_REDIRECTS + 1):
-                if not _is_safe_public_http_url(current_url):
+                if not await asyncio.to_thread(_is_safe_public_http_url, current_url):
                     return None, None
                 async with client.stream("GET", current_url) as resp:
                     if resp.status_code in (301, 302, 303, 307, 308):
@@ -437,7 +436,7 @@ async def _fetch_webpage_content(
                         if not location:
                             return None, None
                         next_url = urljoin(current_url, location.strip())
-                        if not _is_safe_public_http_url(next_url):
+                        if not await asyncio.to_thread(_is_safe_public_http_url, next_url):
                             return None, None
                         current_url = next_url
                         continue

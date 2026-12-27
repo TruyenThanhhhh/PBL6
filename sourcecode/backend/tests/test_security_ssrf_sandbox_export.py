@@ -48,6 +48,14 @@ class SecuritySsrfSandboxExportTestCase(unittest.TestCase):
         ):
             self.assertFalse(web_mod._is_safe_public_http_url("http://metadata.example.com/latest"))
 
+        # Chặn dải CGNAT 100.64.0.0/10 và IPv4-mapped IPv6
+        self.assertFalse(web_mod._is_safe_public_http_url("http://100.64.0.1/status"))
+        self.assertFalse(web_mod._is_safe_public_http_url("http://[::ffff:127.0.0.1]/"))
+
+        # Fail-closed khi DNS lookup lỗi (socket.gaierror)
+        with patch.object(socket, "getaddrinfo", side_effect=socket.gaierror("DNS failed")):
+            self.assertFalse(web_mod._is_safe_public_http_url("https://nonexistent.invalid/page"))
+
         self.assertFalse(web_mod._is_safe_public_http_url("https://user:pass@example.com/"))
         self.assertFalse(web_mod._is_safe_public_http_url("http://intranet/secret"))
 
@@ -134,11 +142,17 @@ class SecuritySsrfSandboxExportTestCase(unittest.TestCase):
         res_semi = sandbox_mod.evaluate_python_sandbox({}, [stuffed])
         self.assertFalse(res_semi["ok"])
 
-        # 4. Unsafe solve_eq inputs blocked while valid equation succeeds
+        # 4. Unsafe solve_eq inputs blocked instantaneously while valid equation succeeds
         res_bad_eq = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("x**99 - 1 = 0", "x")'])
         self.assertFalse(res_bad_eq["ok"])
+        res_nested_deg = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("((x+1)**6 - 2)**6 - 1 = 0", "x")'])
+        self.assertFalse(res_nested_deg["ok"])
+        res_multi_eq = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("x = 1 = 2", "x")'])
+        self.assertFalse(res_multi_eq["ok"])
         res_bad_fn = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("factorial(999999)", "x")'])
         self.assertFalse(res_bad_fn["ok"])
+        res_bad_pow_fn = sandbox_mod.evaluate_python_sandbox({}, ["x = 10 ** 50", "y = pow(x, 50)"])
+        self.assertFalse(res_bad_pow_fn["ok"])
 
         res_good_eq = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("2x + 4 = 10", "x")'])
         self.assertTrue(res_good_eq["ok"])
