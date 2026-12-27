@@ -17,9 +17,12 @@ from app.services.document.extractor import (
 )
 from app.services.document.indexing import (
     _BG_EMBED_LOCK,
+    _chunk_hash,
     _index_chunk_vectors_in_batches,
     _invalidate_vector_cache_safe,
     _is_mocked_callable,
+    _lookup_reusable_chunk_embeddings,
+    _normalize_chunk_content,
     _schedule_background_chunk_embeddings,
     build_document_guide,
     process_and_index_document,
@@ -114,6 +117,9 @@ __all__ = [
     "_extract_pdf_pages_with_ocr_fallback",
     "_strip_repeated_pdf_headers_footers",
     "_BG_EMBED_LOCK",
+    "_chunk_hash",
+    "_normalize_chunk_content",
+    "_lookup_reusable_chunk_embeddings",
     "_is_mocked_callable",
     "_invalidate_vector_cache_safe",
     "_index_chunk_vectors_in_batches",

@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import re
+import sqlite3
 import threading
 import uuid
 from contextlib import suppress
@@ -29,8 +30,167 @@ logger = logging.getLogger(__name__)
 _BG_EMBED_LOCK = threading.Lock()
 
 
+def _normalize_chunk_content(content: str) -> str:
+    """Chuẩn hóa khoảng trắng và xuống dòng trước khi băm để tái sử dụng vector ổn định giữa v1 -> v2."""
+    text = (content or "").replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _chunk_hash(content: str) -> str:
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return hashlib.sha256(_normalize_chunk_content(content).encode("utf-8")).hexdigest()
+
+
+def _is_valid_packed_vector(dimensions: Any, vector_blob: Any) -> bool:
+    try:
+        dims = int(dimensions)
+    except (TypeError, ValueError):
+        return False
+    if dims <= 0 or not isinstance(vector_blob, (bytes, bytearray, memoryview)):
+        return False
+    return len(vector_blob) == dims * 4
+
+
+def _lookup_reusable_chunk_embeddings(
+    conn: sqlite3.Connection,
+    workspace_id: str,
+    chunk_hashes: List[str],
+    model: str = EMBEDDING_MODEL,
+    version_group_id: Optional[str] = None,
+    exclude_document_id: Optional[str] = None,
+    exclude_chunk_ids: Optional[set[str]] = None,
+) -> Dict[str, Tuple[int, bytes]]:
+    """
+    Tra cứu vector embedding đã tính trước đó theo `chunk_hash` và `model`:
+    1) Ưu tiên cùng `version_group_id` trong `workspace_id` (phiên bản mới nhất trước).
+    2) Dự phòng trong cùng `workspace_id` qua chỉ mục `idx_chunks_workspace_hash`.
+    """
+    unique_hashes = list(dict.fromkeys(h for h in chunk_hashes if h))
+    if not unique_hashes or not workspace_id:
+        return {}
+
+    reusable: Dict[str, Tuple[int, bytes]] = {}
+    excluded_chunks = exclude_chunk_ids or set()
+    batch_limit = 400
+
+    def _collect_rows(rows: List[Any]) -> None:
+        for row in rows:
+            h = row["chunk_hash"]
+            if not h or h in reusable:
+                continue
+            if excluded_chunks and row["chunk_id"] in excluded_chunks:
+                continue
+            dims = row["dimensions"]
+            blob = row["vector"]
+            if _is_valid_packed_vector(dims, blob):
+                reusable[h] = (int(dims), bytes(blob))
+
+    try:
+        # 1. Ưu tiên tra cứu trong cùng chuỗi phiên bản (version_group_id)
+        if version_group_id:
+            for start in range(0, len(unique_hashes), batch_limit):
+                sub = [h for h in unique_hashes[start : start + batch_limit] if h not in reusable]
+                if not sub:
+                    continue
+                placeholders = ",".join("?" for _ in sub)
+                params: List[Any] = [workspace_id, version_group_id, model, *sub]
+                exclude_sql = ""
+                if exclude_document_id:
+                    exclude_sql = " AND dc.document_id != ?"
+                    params.append(exclude_document_id)
+                rows = conn.execute(
+                    f"""
+                    SELECT dc.id AS chunk_id, dc.chunk_hash, ce.dimensions, ce.vector
+                    FROM document_chunks dc
+                    JOIN documents d ON d.id = dc.document_id
+                    JOIN chunk_embeddings ce ON ce.chunk_id = dc.id
+                    WHERE dc.workspace_id = ?
+                      AND d.version_group_id = ?
+                      AND ce.model = ?
+                      AND dc.chunk_hash IN ({placeholders})
+                      AND dc.chunk_hash != ''
+                      AND ce.vector IS NOT NULL
+                      {exclude_sql}
+                    ORDER BY COALESCE(d.version_number, 1) DESC, dc.chunk_index ASC
+                    """,
+                    params,
+                ).fetchall()
+                _collect_rows(rows)
+
+        # 2. Fallback: tra cứu các chunk trùng nội dung trong cùng workspace
+        remaining = [h for h in unique_hashes if h not in reusable]
+        for start in range(0, len(remaining), batch_limit):
+            sub = [h for h in remaining[start : start + batch_limit] if h not in reusable]
+            if not sub:
+                continue
+            placeholders = ",".join("?" for _ in sub)
+            params = [workspace_id, model, *sub]
+            exclude_sql = ""
+            if exclude_document_id:
+                exclude_sql = " AND dc.document_id != ?"
+                params.append(exclude_document_id)
+            rows = conn.execute(
+                f"""
+                SELECT dc.id AS chunk_id, dc.chunk_hash, ce.dimensions, ce.vector
+                FROM document_chunks dc
+                JOIN chunk_embeddings ce ON ce.chunk_id = dc.id
+                WHERE dc.workspace_id = ?
+                  AND ce.model = ?
+                  AND dc.chunk_hash IN ({placeholders})
+                  AND dc.chunk_hash != ''
+                  AND ce.vector IS NOT NULL
+                  {exclude_sql}
+                """,
+                params,
+            ).fetchall()
+            _collect_rows(rows)
+    except sqlite3.OperationalError:
+        # Tương thích các schema test tối giản thiếu cột mở rộng
+        logger.debug(
+            "Skipping chunk vector reuse lookup due to minimal schema workspace_id=%s",
+            workspace_id,
+            exc_info=True,
+        )
+        return {}
+
+    return reusable
+
+
+def _embed_missing_chunks(
+    missing_chunks: List[Dict[str, Any]],
+    embed_fn: Any,
+    **embed_kwargs: Any,
+) -> Tuple[List[Tuple[str, str, int, bytes]], int]:
+    """
+    Chỉ gọi `embed_fn` cho các `chunk_hash` duy nhất chưa có vector và trả về
+    (danh sách bản ghi `(chunk_id, model, dimensions, packed_blob)`, số vector duy nhất đã tính).
+    """
+    if not missing_chunks:
+        return [], 0
+
+    unique_pairs: List[Tuple[str, str]] = []
+    seen_hashes: set[str] = set()
+    for chunk in missing_chunks:
+        h = chunk.get("chunk_hash") or _chunk_hash(chunk["content"])
+        if h not in seen_hashes:
+            seen_hashes.add(h)
+            unique_pairs.append((h, chunk["content"]))
+
+    vectors = embed_fn([content for _, content in unique_pairs], **embed_kwargs)
+    if not vectors:
+        return [], 0
+
+    by_hash: Dict[str, Tuple[int, bytes]] = {}
+    for (h, _), vec in zip(unique_pairs, vectors):
+        by_hash[h] = (len(vec), pack_vector(vec))
+
+    rows: List[Tuple[str, str, int, bytes]] = []
+    for chunk in missing_chunks:
+        h = chunk.get("chunk_hash") or _chunk_hash(chunk["content"])
+        packed = by_hash.get(h)
+        if packed is not None:
+            dims, blob = packed
+            rows.append((chunk["id"], EMBEDDING_MODEL, dims, blob))
+    return rows, len(by_hash)
 
 
 def _is_mocked_callable(fn: Any) -> bool:
@@ -55,10 +215,11 @@ def _invalidate_vector_cache_safe(workspace_id: Optional[str] = None) -> None:
 
 
 def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: int = 24) -> int:
-    """Tính vector BGE-M3 theo từng lô và lưu ngay vào SQLite để không chặn luồng tải lên."""
+    """Tính vector BGE-M3 theo từng lô (có tái sử dụng theo chunk_hash) và lưu ngay vào SQLite."""
     if not chunks:
         return 0
     indexed_count = 0
+    model_computed_count = 0
     workspace_ids = {c.get("workspace_id") for c in chunks if c.get("workspace_id")}
     import time as _time
 
@@ -84,23 +245,64 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
                     f"SELECT id FROM document_chunks WHERE id IN ({placeholders})",
                     [c["id"] for c in batch],
                 )}
+                batch = [c for c in batch if c["id"] in live_ids]
+                if not batch:
+                    continue
+
+                reusable_by_ws: Dict[str, Dict[str, Tuple[int, bytes]]] = {}
+                batch_ids = {c["id"] for c in batch}
+                for c in batch:
+                    if not c.get("chunk_hash"):
+                        c["chunk_hash"] = _chunk_hash(c["content"])
+                for ws_id in {c["workspace_id"] for c in batch}:
+                    ws_hashes = [c["chunk_hash"] for c in batch if c["workspace_id"] == ws_id]
+                    reusable_by_ws[ws_id] = _lookup_reusable_chunk_embeddings(
+                        check,
+                        workspace_id=ws_id,
+                        chunk_hashes=ws_hashes,
+                        model=EMBEDDING_MODEL,
+                        exclude_chunk_ids=batch_ids,
+                    )
             finally:
                 check.close()
-            batch = [c for c in batch if c["id"] in live_ids]
-            if not batch:
+
+            to_store: List[Tuple[Dict[str, Any], int, bytes]] = []
+            need_embed: List[Dict[str, Any]] = []
+            for c in batch:
+                reused = reusable_by_ws.get(c["workspace_id"], {}).get(c["chunk_hash"])
+                if reused is not None:
+                    dims, blob = reused
+                    to_store.append((c, dims, blob))
+                else:
+                    need_embed.append(c)
+
+            if need_embed:
+                computed_rows, computed_unique = _embed_missing_chunks(
+                    need_embed,
+                    _get_embed_texts(),
+                    allow_unload=False,
+                )
+                if not computed_rows:
+                    if not to_store:
+                        break
+                else:
+                    model_computed_count += computed_unique
+                    chunk_by_id = {c["id"]: c for c in need_embed}
+                    for cid, _model, dims, blob in computed_rows:
+                        to_store.append((chunk_by_id[cid], dims, blob))
+
+            if not to_store:
                 continue
-            vectors = _get_embed_texts()([c["content"] for c in batch], allow_unload=False)
-            if not vectors:
-                break
+
             conn = get_db_connection()
             try:
                 count = 0
-                for chunk, vec in zip(batch, vectors):
+                for chunk, dims, blob in to_store:
                     count += conn.execute(
                         """INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model, dimensions, vector)
                            SELECT id, ?, ?, ? FROM document_chunks
                            WHERE id = ? AND (? IS NULL OR document_id = ?) AND workspace_id = ?""",
-                        (EMBEDDING_MODEL, len(vec), pack_vector(vec), chunk["id"],
+                        (EMBEDDING_MODEL, dims, blob, chunk["id"],
                          chunk.get("document_id"), chunk.get("document_id"), chunk["workspace_id"]),
                     ).rowcount
                 conn.commit()
@@ -110,11 +312,11 @@ def _index_chunk_vectors_in_batches(chunks: List[Dict[str, Any]], batch_size: in
                 logger.exception("Lỗi khi lưu lô vector embedding chạy nền")
             finally:
                 conn.close()
-            if eco_mode and start + batch_size < len(chunks):
+            if eco_mode and need_embed and start + batch_size < len(chunks):
                 _time.sleep(0.03)
     for ws_id in workspace_ids:
         _invalidate_vector_cache_safe(ws_id)
-    if indexed_count > 0:
+    if model_computed_count > 0:
         memory_coordinator.after_embedding_batch(reason="background_indexing")
     return indexed_count
 
@@ -276,6 +478,7 @@ def process_and_index_document(
             "page_number": 1,
             "token_count": max(1, len(outline_summary.split())),
             "content": outline_summary,
+            "chunk_hash": _chunk_hash(outline_summary),
         })
         chunk_index += 1
 
@@ -292,13 +495,46 @@ def process_and_index_document(
                 "page_number": p["page"],
                 "token_count": token_count,
                 "content": c,
+                "chunk_hash": _chunk_hash(c),
             })
             chunk_index += 1
 
-    # Chỉ chạy đồng bộ trong luồng HTTP nếu đang chạy unit test (mock) hoặc tài liệu rất nhỏ (<= 4 chunks)
+    # 2.5 Tái sử dụng vector đã tính từ v1 / cùng workspace theo chunk_hash + EMBEDDING_MODEL
+    reusable_map: Dict[str, Tuple[int, bytes]] = {}
+    if all_chunks:
+        conn_reuse = get_db_connection()
+        try:
+            reusable_map = _lookup_reusable_chunk_embeddings(
+                conn_reuse,
+                workspace_id=workspace_id,
+                chunk_hashes=[c["chunk_hash"] for c in all_chunks],
+                model=EMBEDDING_MODEL,
+                version_group_id=version_group_id,
+            )
+        finally:
+            conn_reuse.close()
+
+    reused_embedding_rows: List[Tuple[str, str, int, bytes]] = []
+    missing_chunks: List[Dict[str, Any]] = []
+    for chunk in all_chunks:
+        cached_vec = reusable_map.get(chunk["chunk_hash"])
+        if cached_vec is not None:
+            dims, blob = cached_vec
+            reused_embedding_rows.append((chunk["id"], EMBEDDING_MODEL, dims, blob))
+        else:
+            missing_chunks.append(chunk)
+
+    # Chỉ chạy đồng bộ trong luồng HTTP nếu đang chạy unit test (mock) hoặc số chunk cần embed mới <= 4
     embed_fn = _get_embed_texts()
-    run_sync_embed = _is_mocked_callable(embed_fn) or len(all_chunks) <= 4
-    vectors = embed_fn([chunk["content"] for chunk in all_chunks]) if run_sync_embed else None
+    run_sync_embed = _is_mocked_callable(embed_fn) or len(missing_chunks) <= 4
+    computed_embedding_rows: List[Tuple[str, str, int, bytes]] = []
+    computed_unique_count = 0
+    if run_sync_embed and missing_chunks:
+        computed_embedding_rows, computed_unique_count = _embed_missing_chunks(
+            missing_chunks, embed_fn
+        )
+
+    embedding_rows_to_insert = reused_embedding_rows + computed_embedding_rows
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -344,7 +580,7 @@ def process_and_index_document(
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], c["chunk_hash"],
                     )
                     for c in all_chunks
                 ],
@@ -361,13 +597,10 @@ def process_and_index_document(
                 ],
             )
 
-        if vectors:
+        if embedding_rows_to_insert:
             cursor.executemany(
                 "INSERT INTO chunk_embeddings (chunk_id, model, dimensions, vector) VALUES (?, ?, ?, ?)",
-                [
-                    (chunk["id"], EMBEDDING_MODEL, len(vector), pack_vector(vector))
-                    for chunk, vector in zip(all_chunks, vectors)
-                ],
+                embedding_rows_to_insert,
             )
 
         cursor.execute(
@@ -395,10 +628,14 @@ def process_and_index_document(
     _invalidate_vector_cache_safe(workspace_id)
 
     vector_pending = False
-    if not run_sync_embed and all_chunks:
-        vector_pending = _schedule_background_chunk_embeddings(all_chunks)
-    elif vectors:
+    if not run_sync_embed and missing_chunks:
+        vector_pending = _schedule_background_chunk_embeddings(missing_chunks)
+    elif computed_unique_count > 0:
         memory_coordinator.after_embedding_batch(reason="sync_upload_indexing")
+
+    fully_dense_indexed = bool(
+        all_chunks and not vector_pending and len(embedding_rows_to_insert) == len(all_chunks)
+    )
 
     return {
         "document_id": doc_id,
@@ -406,7 +643,9 @@ def process_and_index_document(
         "file_type": ext,
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
-        "dense_indexed": bool(vectors),
+        "reused_chunks": len(reused_embedding_rows),
+        "embedded_chunks": computed_unique_count,
+        "dense_indexed": fully_dense_indexed,
         "vector_pending": vector_pending,
         "status": "indexed",
         "version_group_id": version_group_id,
@@ -498,6 +737,7 @@ def rebuild_document_from_source(
             "page_number": 1,
             "token_count": max(1, len(outline_summary.split())),
             "content": outline_summary,
+            "chunk_hash": _chunk_hash(outline_summary),
         })
         chunk_index += 1
 
@@ -511,11 +751,33 @@ def rebuild_document_from_source(
                 "page_number": p["page"],
                 "token_count": max(1, len(c.split())),
                 "content": c,
+                "chunk_hash": _chunk_hash(c),
             })
             chunk_index += 1
 
     conn_w = get_db_connection()
+    reused_embedding_rows: List[Tuple[str, str, int, bytes]] = []
+    missing_chunks: List[Dict[str, Any]] = []
     try:
+        # Lưu tạm các vector có thể tái sử dụng trước khi xóa chunks/embeddings cũ của tài liệu
+        reusable_map = (
+            _lookup_reusable_chunk_embeddings(
+                conn_w,
+                workspace_id=workspace_id,
+                chunk_hashes=[c["chunk_hash"] for c in all_chunks],
+                model=EMBEDDING_MODEL,
+            )
+            if all_chunks
+            else {}
+        )
+        for c in all_chunks:
+            cached_vec = reusable_map.get(c["chunk_hash"])
+            if cached_vec is not None:
+                dims, blob = cached_vec
+                reused_embedding_rows.append((c["id"], EMBEDDING_MODEL, dims, blob))
+            else:
+                missing_chunks.append(c)
+
         cur = conn_w.cursor()
         cur.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document_id,))
         cur.execute(
@@ -535,7 +797,7 @@ def rebuild_document_from_source(
                 [
                     (
                         c["id"], c["document_id"], c["workspace_id"],
-                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], _chunk_hash(c["content"]),
+                        c["chunk_index"], c["page_number"], c["token_count"], c["content"], c["chunk_hash"],
                     )
                     for c in all_chunks
                 ],
@@ -547,6 +809,11 @@ def rebuild_document_from_source(
                     for c in all_chunks
                 ],
             )
+            if reused_embedding_rows:
+                cur.executemany(
+                    "INSERT INTO chunk_embeddings (chunk_id, model, dimensions, vector) VALUES (?, ?, ?, ?)",
+                    reused_embedding_rows,
+                )
         cur.execute(
             "UPDATE documents SET total_pages = ?, total_chunks = ?, status = 'indexed' WHERE id = ?",
             (total_pages, len(all_chunks), document_id),
@@ -559,19 +826,20 @@ def rebuild_document_from_source(
         conn_w.close()
 
     _invalidate_vector_cache_safe(workspace_id)
-    indexed_vectors = 0
+    indexed_vectors = len(reused_embedding_rows)
     vector_pending = False
-    if all_chunks:
+    if missing_chunks:
         if sync_vectors or _is_mocked_callable(_get_embed_texts()):
-            indexed_vectors = _index_chunk_vectors_in_batches(all_chunks, batch_size=24)
+            indexed_vectors += _index_chunk_vectors_in_batches(missing_chunks, batch_size=24)
         elif schedule_background:
-            vector_pending = _schedule_background_chunk_embeddings(all_chunks)
+            vector_pending = _schedule_background_chunk_embeddings(missing_chunks)
 
     return {
         "document_id": document_id,
         "file_name": file_name,
         "total_pages": total_pages,
         "total_chunks": len(all_chunks),
+        "reused_chunks": len(reused_embedding_rows),
         "dense_indexed": indexed_vectors,
         "vector_pending": vector_pending,
         "rebuilt": True,
