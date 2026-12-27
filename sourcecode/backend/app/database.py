@@ -365,10 +365,12 @@ def init_db() -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_version_group ON documents(workspace_id, version_group_id, version_number);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_docs_latest ON documents(workspace_id, is_latest);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_idx ON document_chunks(document_id, chunk_index);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON document_chunks(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_workspace_hash ON document_chunks(workspace_id, chunk_hash);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON chat_sessions(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_created ON chat_messages(session_id, created_at);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_workspace ON study_artifacts(workspace_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_research_workspace ON research_projects(workspace_id);")
@@ -385,6 +387,7 @@ def init_db() -> None:
 
 SCHEMA_MIGRATIONS: List[str] = [
     "2026.12.25_wal_composite_indexes_chunk_hash",
+    "2026.12.27_composite_indexes_chunks_messages",
 ]
 
 
