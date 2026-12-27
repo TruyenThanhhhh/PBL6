@@ -590,9 +590,15 @@ def export_pdf_bytes(title: str, content: str) -> bytes:
             pdf.ln(7.5)
 
         elif btype in ("bullet_item", "ordered_item"):
-            indent = base_margin + block["level"] * 5.0
-            marker = "•" if btype == "bullet_item" else block["marker"]
-            marker_width = 5.5 if btype == "bullet_item" else max(7.0, len(marker) * 2.4 + 2.0)
+            raw_marker = "•" if btype == "bullet_item" else str(block["marker"])
+            marker = raw_marker if len(raw_marker) <= 10 else f"{raw_marker[:9]}…"
+            marker_width = (
+                5.5
+                if btype == "bullet_item"
+                else min(24.0, max(7.0, len(marker) * 2.4 + 2.0))
+            )
+            max_indent = max(base_margin, pdf.w - pdf.r_margin - marker_width - 40.0)
+            indent = min(base_margin + int(block["level"]) * 5.0, base_margin + 30.0, max_indent)
 
             pdf.set_left_margin(base_margin)
             pdf.set_x(indent)

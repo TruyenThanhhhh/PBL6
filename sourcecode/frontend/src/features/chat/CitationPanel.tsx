@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -70,6 +70,65 @@ export function CitationPanel({
   const [contextEvidence, setContextEvidence] = useState<EvidenceItem | null>(null)
   const [contextChunks, setContextChunks] = useState<DocumentChunkRecord[]>([])
   const [contextLoading, setContextLoading] = useState(false)
+  const readerDialogRef = useRef<HTMLDivElement>(null)
+  const readerPrevFocusRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (!contextEvidence) return
+    readerPrevFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusSelector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    const panel = readerDialogRef.current
+    if (panel) {
+      const focusables = Array.from(panel.querySelectorAll<HTMLElement>(focusSelector))
+      ;(focusables[0] ?? panel).focus()
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        setContextEvidence(null)
+        return
+      }
+      if (e.key === "Tab" && readerDialogRef.current) {
+        const focusables = Array.from(
+          readerDialogRef.current.querySelectorAll<HTMLElement>(focusSelector),
+        )
+        if (focusables.length === 0) {
+          e.preventDefault()
+          readerDialogRef.current.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey) {
+          if (
+            document.activeElement === first ||
+            !readerDialogRef.current.contains(document.activeElement)
+          ) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (
+          document.activeElement === last ||
+          !readerDialogRef.current.contains(document.activeElement)
+        ) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      const prev = readerPrevFocusRef.current
+      if (prev && prev.isConnected) {
+        prev.focus()
+      }
+    }
+  }, [contextEvidence])
 
   useEffect(() => {
     return () => {
@@ -493,15 +552,29 @@ export function CitationPanel({
 
       {/* Modal In-Place Context Reader (Đọc nguyên trang/đoạn lân cận mà không rời Chat) */}
       {contextEvidence ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B29]/40 p-4 backdrop-blur-[1px]">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#DCE7E4] bg-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Đóng khung đọc ngữ cảnh"
+            onClick={() => setContextEvidence(null)}
+            className="absolute inset-0 bg-[#172B29]/40 backdrop-blur-[1px]"
+          />
+          <div
+            ref={readerDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="in-place-reader-title"
+            tabIndex={-1}
+            className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#DCE7E4] bg-white shadow-2xl focus:outline-none"
+          >
             <div className="flex items-center justify-between border-b border-[#DCE7E4] bg-[#F7FAF9] px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#087F73] text-[11px] font-bold text-white">
                     {contextEvidence.citation.refId}
                   </span>
-                  <h3 className="truncate text-sm font-semibold text-[#172B29]">
+                  <h3 id="in-place-reader-title" className="truncate text-sm font-semibold text-[#172B29]">
                     {contextEvidence.source.title}
                   </h3>
                 </div>

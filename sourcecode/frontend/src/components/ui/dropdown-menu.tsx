@@ -1,4 +1,15 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import { cn } from "@/utils/cn"
 
 const DropdownMenuContext = createContext<{ close: () => void }>({ close: () => {} })
@@ -19,17 +30,53 @@ export function DropdownMenu({
   fullWidth?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const menuId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
+  const triggerWrapRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const focusTrigger = () => {
+    const btn = triggerWrapRef.current?.querySelector<HTMLElement>(
+      'button, [href], [tabindex]:not([tabindex="-1"])',
+    )
+    btn?.focus()
+  }
 
   useEffect(() => {
     if (!open) return
+    const items = () =>
+      Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ??
+          [],
+      )
+
     const onMouseDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") {
+        e.preventDefault()
+        setOpen(false)
+        focusTrigger()
+        return
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        const list = items()
+        if (list.length === 0) return
+        e.preventDefault()
+        const idx = list.indexOf(document.activeElement as HTMLButtonElement)
+        if (e.key === "Home") {
+          list[0].focus()
+        } else if (e.key === "End") {
+          list[list.length - 1].focus()
+        } else if (e.key === "ArrowDown") {
+          list[(idx + 1) % list.length].focus()
+        } else {
+          list[(idx <= 0 ? list.length : idx) - 1].focus()
+        }
+      }
     }
     window.addEventListener("mousedown", onMouseDown)
     window.addEventListener("keydown", onKeyDown)
@@ -39,21 +86,46 @@ export function DropdownMenu({
     }
   }, [open])
 
+  const renderedTrigger = isValidElement(trigger)
+    ? cloneElement(trigger as ReactElement<Record<string, unknown>>, {
+        "aria-haspopup": "menu",
+        "aria-expanded": open,
+        "aria-controls": open ? menuId : undefined,
+      })
+    : trigger
+
   return (
-    <DropdownMenuContext.Provider value={{ close: () => setOpen(false) }}>
+    <DropdownMenuContext.Provider
+      value={{
+        close: () => {
+          setOpen(false)
+          focusTrigger()
+        },
+      }}
+    >
       <div
         ref={containerRef}
         className={cn("relative text-left", fullWidth ? "w-full block" : "inline-block")}
       >
         <div
+          ref={triggerWrapRef}
           onClick={() => setOpen((o) => !o)}
+          onKeyDown={(e) => {
+            if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              e.preventDefault()
+              setOpen(true)
+            }
+          }}
           className={cn(fullWidth ? "w-full flex" : "inline-flex")}
         >
-          {trigger}
+          {renderedTrigger}
         </div>
         {open ? (
           <div
+            ref={menuRef}
+            id={menuId}
             role="menu"
+            aria-orientation="vertical"
             className={cn(
               "absolute z-50 min-w-[200px] max-h-[380px] overflow-y-auto rounded-xl border border-[#DCE7E4] bg-white p-1 shadow-xl",
               side === "top" ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+4px)]",

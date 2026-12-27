@@ -340,17 +340,53 @@ export function WorkspaceHubPage() {
 
           {/* Right Controls: Ollama Status + New Workspace CTA + User Profile Dropdown */}
           <div className="flex items-center gap-3">
-            {/* Trạng thái AI Local */}
-            <div className="hidden items-center gap-2 rounded-full border border-[#CBE4DF] bg-[#F4FAF9] px-3 py-1.5 text-xs font-medium text-[#37524F] sm:flex">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
-              </span>
-              <span className="text-[11px] text-[#5C7875]">Ollama:</span>
-              <span className="font-mono text-[11px] font-semibold text-[#0B1716]">
-                {status.ollamaModels[0] || localLlmModel || "Llama-3.1 8B"}
-              </span>
-            </div>
+            {/* Trạng thái AI Local phản ánh đúng kết nối thực tế */}
+            {(() => {
+              const isOllamaOnline = Boolean(status.backendOnline && status.ollamaRunning)
+              const isBackendOnly = Boolean(status.backendOnline && !status.ollamaRunning)
+              const pillState = isOllamaOnline ? "online" : isBackendOnly ? "degraded" : "offline"
+              const label = isOllamaOnline
+                ? status.ollamaModels[0] || localLlmModel || "qwen2.5:3b"
+                : isBackendOnly
+                  ? "Chưa chạy"
+                  : "Ngoại tuyến"
+              return (
+                <button
+                  type="button"
+                  onClick={() => navigate("/settings?section=status")}
+                  data-ollama-state={pillState}
+                  aria-label={`Trạng thái Ollama: ${label}`}
+                  className={cn(
+                    "hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:flex",
+                    isOllamaOnline
+                      ? "border-[#CBE4DF] bg-[#F4FAF9] text-[#37524F] hover:border-[#0D9488]"
+                      : isBackendOnly
+                        ? "border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-400",
+                  )}
+                >
+                  <span className="relative flex h-2 w-2">
+                    {isOllamaOnline ? (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    ) : null}
+                    <span
+                      className={cn(
+                        "relative inline-flex h-2 w-2 rounded-full",
+                        isOllamaOnline
+                          ? "bg-[#10B981]"
+                          : isBackendOnly
+                            ? "bg-amber-500"
+                            : "bg-slate-400",
+                      )}
+                    />
+                  </span>
+                  <span className="text-[11px] opacity-80">Ollama:</span>
+                  <span className="font-mono text-[11px] font-semibold">
+                    {label}
+                  </span>
+                </button>
+              )
+            })()}
 
             {/* Nút tạo Workspace mới kiểu pill đen đặc trưng của Motivo */}
             <button
@@ -645,11 +681,21 @@ export function WorkspaceHubPage() {
             return (
               <article
                 key={w.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Mở không gian làm việc ${w.name}`}
                 onClick={() => handleEnterWorkspace(w, false)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault()
+                    handleEnterWorkspace(w, false)
+                  }
+                }}
                 className={cn(
                   "group relative flex cursor-pointer flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
                   "shadow-[0_4px_20px_-4px_rgba(11,25,23,0.06),0_1px_3px_rgba(11,25,23,0.03)]",
                   "transition-all duration-200 hover:z-20 focus-within:z-20 hover:-translate-y-1 hover:border-[#0F766E]/60 hover:shadow-[0_16px_36px_-10px_rgba(15,118,110,0.16)]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2",
                 )}
               >
                 <div>

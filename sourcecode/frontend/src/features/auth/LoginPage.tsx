@@ -452,10 +452,10 @@ export function LoginPage() {
                   />
                   <button
                     type="button"
-                    tabIndex={-1}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716]"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
                     aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    aria-pressed={showPassword}
                   >
                     {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -478,10 +478,10 @@ export function LoginPage() {
                     />
                     <button
                       type="button"
-                      tabIndex={-1}
                       onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716]"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
                       aria-label={showConfirmPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      aria-pressed={showConfirmPassword}
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="h-3.5 w-3.5" />
