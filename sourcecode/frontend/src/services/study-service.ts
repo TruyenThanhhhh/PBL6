@@ -287,23 +287,30 @@ export async function generateStudyMindmapAsync(
   ctx: StudySourceContext,
   focusPrompt?: string,
   maxDepth = 3,
+  signal?: AbortSignal,
 ): Promise<{ root: MindmapNode; isMock: boolean }> {
   try {
-    const res = await fetchAiMindmapApi({
-      workspace_id: ctx.workspaceId,
-      document_id: ctx.document?.id ?? null,
-      document_ids: !ctx.document && ctx.documentsInScope.length > 0
-        ? ctx.documentsInScope.map((d) => d.id)
-        : null,
-      focus_prompt: focusPrompt?.trim() || undefined,
-      max_depth: maxDepth,
-      model: getPreferredLlmModel(),
-    })
+    const res = await fetchAiMindmapApi(
+      {
+        workspace_id: ctx.workspaceId,
+        document_id: ctx.document?.id ?? null,
+        document_ids: !ctx.document && ctx.documentsInScope.length > 0
+          ? ctx.documentsInScope.map((d) => d.id)
+          : null,
+        focus_prompt: focusPrompt?.trim() || undefined,
+        max_depth: maxDepth,
+        model: getPreferredLlmModel(),
+      },
+      signal,
+    )
     if (res.root && res.root.label) {
       return { root: res.root as MindmapNode, isMock: res.is_mock }
     }
     console.warn("AI mindmap empty:", res.error)
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err
+    }
     console.warn("AI mindmap fallback:", err)
   }
   return { root: buildMindmapFromContext(ctx), isMock: true }
@@ -315,17 +322,21 @@ export async function generateStudyMindmapAsync(
 export async function generateStudyNotesAsync(
   ctx: StudySourceContext,
   focusPrompt?: string,
+  signal?: AbortSignal,
 ): Promise<{ title: string; markdown: string; isMock: boolean }> {
   try {
-    const res = await fetchAiNotesApi({
-      workspace_id: ctx.workspaceId,
-      document_id: ctx.document?.id ?? null,
-      document_ids: !ctx.document && ctx.documentsInScope.length > 0
-        ? ctx.documentsInScope.map((d) => d.id)
-        : null,
-      focus_prompt: focusPrompt?.trim() || undefined,
-      model: getPreferredLlmModel(),
-    })
+    const res = await fetchAiNotesApi(
+      {
+        workspace_id: ctx.workspaceId,
+        document_id: ctx.document?.id ?? null,
+        document_ids: !ctx.document && ctx.documentsInScope.length > 0
+          ? ctx.documentsInScope.map((d) => d.id)
+          : null,
+        focus_prompt: focusPrompt?.trim() || undefined,
+        model: getPreferredLlmModel(),
+      },
+      signal,
+    )
     if (res.markdown?.trim()) {
       return {
         title: res.title || "Ghi chú AI",
@@ -335,6 +346,9 @@ export async function generateStudyNotesAsync(
     }
     console.warn("AI notes empty:", res.error)
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err
+    }
     console.warn("AI notes fallback:", err)
   }
   const fallback = generateStudySummary(ctx, focusPrompt)
@@ -353,19 +367,23 @@ export async function generateStudyPlanAsync(
   startDate: string,
   daySpan = 7,
   focusPrompt?: string,
+  signal?: AbortSignal,
 ): Promise<{ tasks: StudyTask[]; isMock: boolean }> {
   try {
-    const res = await fetchAiPlanApi({
-      workspace_id: ctx.workspaceId,
-      document_id: ctx.document?.id ?? null,
-      document_ids: !ctx.document && ctx.documentsInScope.length > 0
-        ? ctx.documentsInScope.map((d) => d.id)
-        : null,
-      start_date: startDate,
-      day_span: daySpan,
-      focus_prompt: focusPrompt?.trim() || undefined,
-      model: getPreferredLlmModel(),
-    })
+    const res = await fetchAiPlanApi(
+      {
+        workspace_id: ctx.workspaceId,
+        document_id: ctx.document?.id ?? null,
+        document_ids: !ctx.document && ctx.documentsInScope.length > 0
+          ? ctx.documentsInScope.map((d) => d.id)
+          : null,
+        start_date: startDate,
+        day_span: daySpan,
+        focus_prompt: focusPrompt?.trim() || undefined,
+        model: getPreferredLlmModel(),
+      },
+      signal,
+    )
     if (res.tasks && res.tasks.length > 0) {
       return {
         tasks: res.tasks.map((task) => ({
@@ -382,6 +400,9 @@ export async function generateStudyPlanAsync(
     }
     console.warn("AI plan empty:", res.error)
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err
+    }
     console.warn("AI plan fallback:", err)
   }
   return { tasks: generateStudyPlanTasks(ctx), isMock: true }

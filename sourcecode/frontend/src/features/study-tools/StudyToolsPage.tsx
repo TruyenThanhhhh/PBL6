@@ -199,6 +199,11 @@ export function StudyToolsPage() {
 
   // Chọn nguồn tài liệu (rỗng = toàn bộ tài liệu trong workspace)
   const [selectedDocId, setSelectedDocId] = useState<string>("")
+  const [prevWsId, setPrevWsId] = useState<string>(wsId)
+  if (prevWsId !== wsId) {
+    setPrevWsId(wsId)
+    setSelectedDocId("")
+  }
 
   const activeDoc = useMemo(
     () => (selectedDocId ? wsDocs.find((d) => d.id === selectedDocId) ?? null : null),
@@ -240,31 +245,59 @@ export function StudyToolsPage() {
   const [summaryHistoryQuery, setSummaryHistoryQuery] = useState("")
   const [summaryToDelete, setSummaryToDelete] = useState<SavedSummary | null>(null)
   const summaryAbortRef = useRef<AbortController | null>(null)
+  const notesAbortRef = useRef<AbortController | null>(null)
+  const mindmapAbortRef = useRef<AbortController | null>(null)
+  const planAbortRef = useRef<AbortController | null>(null)
+  const activeWsIdRef = useRef<string>(wsId)
+  const mountedRef = useRef<boolean>(true)
   const summaryViewerRef = useRef<HTMLDivElement | null>(null)
   const summaryMarkdown = summaryWsId === wsId ? customSummary : null
 
+  const abortAllGenerators = () => {
+    summaryAbortRef.current?.abort()
+    summaryAbortRef.current = null
+    notesAbortRef.current?.abort()
+    notesAbortRef.current = null
+    mindmapAbortRef.current?.abort()
+    mindmapAbortRef.current = null
+    planAbortRef.current?.abort()
+    planAbortRef.current = null
+  }
+
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      summaryAbortRef.current?.abort()
+      mountedRef.current = false
+      abortAllGenerators()
     }
   }, [])
 
   useEffect(() => {
+    activeWsIdRef.current = wsId
+    return () => {
+      abortAllGenerators()
+    }
+  }, [wsId])
+
+  useEffect(() => {
     if (!useBackendHistory) return
     let active = true
-    fetchStudyArtifactsApi(wsId, "summary")
+    const controller = new AbortController()
+    const reqWsId = wsId
+    fetchStudyArtifactsApi(reqWsId, "summary", controller.signal)
       .then((res) => {
-        if (!active) return
+        if (!active || controller.signal.aborted || activeWsIdRef.current !== reqWsId) return
         const mapped = (res.artifacts ?? [])
           .map(mapArtifactToSavedSummary)
           .filter((item): item is SavedSummary => item !== null)
-        setBackendSummariesByWs((prev) => ({ ...prev, [wsId]: mapped }))
+        setBackendSummariesByWs((prev) => ({ ...prev, [reqWsId]: mapped }))
       })
       .catch(() => {
-        // Giữ nguyên state hiện có nếu kết nối tạm thời lỗi
+        // Giữ nguyên state hiện có nếu kết nối tạm thời lỗi hoặc bị hủy
       })
     return () => {
       active = false
+      controller.abort()
     }
   }, [wsId, useBackendHistory])
 
@@ -314,11 +347,13 @@ export function StudyToolsPage() {
 
   // 5. Mindmap State
   const [mindmapRoot, setMindmapRoot] = useState<MindmapNode | null>(null)
+  const [mindmapWsId, setMindmapWsId] = useState<string>("")
   const [mindmapIsMock, setMindmapIsMock] = useState(false)
   const [isGeneratingMindmap, setIsGeneratingMindmap] = useState(false)
   const [addBranchParentId, setAddBranchParentId] = useState<string | null>(null)
   const [branchLabel, setBranchLabel] = useState("")
   const [branchDetail, setBranchDetail] = useState("")
+  const activeMindmapRoot = mindmapWsId === wsId ? mindmapRoot : null
 
   // 6. Study Plan State
   const wsTasks = useMemo(
@@ -479,14 +514,14 @@ export function StudyToolsPage() {
         focusPrompt,
         controller.signal,
         (partialMarkdown, streamingTitle) => {
-          if (controller.signal.aborted) return
+          if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
           setSummaryWsId(reqWsId)
           setSummaryTitle(streamingTitle)
           setSummaryIsMock(false)
           setCustomSummary(partialMarkdown)
         },
       )
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
       setSummaryWsId(reqWsId)
       setCustomSummary(res.markdown)
       setSummaryTitle(res.title)
@@ -520,14 +555,20 @@ export function StudyToolsPage() {
   }
 
   const handleGenerateNotes = async () => {
+    notesAbortRef.current?.abort()
+    const controller = new AbortController()
+    notesAbortRef.current = controller
+    const reqWsId = wsId
+    const reqDocId = activeDoc?.id ?? null
     setIsGeneratingNotes(true)
     try {
-      const res = await generateStudyNotesAsync(sourceContext)
+      const res = await generateStudyNotesAsync(sourceContext, undefined, controller.signal)
+      if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
       setEditingNote({
         id: uid("note"),
-        workspaceId: wsId,
+        workspaceId: reqWsId,
         notebookId: null,
-        documentId: activeDoc?.id ?? null,
+        documentId: reqDocId,
         title: res.title,
         content: res.markdown,
         updatedAt: nowIso(),
@@ -539,10 +580,16 @@ export function StudyToolsPage() {
           : "Bạn có thể chỉnh sửa nội dung trước khi lưu.",
         tone: res.isMock ? "info" : "success",
       })
-    } catch {
-      toast({ title: "Không thể tạo ghi chú AI", tone: "error" })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      if (!controller.signal.aborted && mountedRef.current && activeWsIdRef.current === reqWsId) {
+        toast({ title: "Không thể tạo ghi chú AI", tone: "error" })
+      }
     } finally {
-      setIsGeneratingNotes(false)
+      if (notesAbortRef.current === controller) {
+        notesAbortRef.current = null
+        if (mountedRef.current) setIsGeneratingNotes(false)
+      }
     }
   }
 
@@ -566,12 +613,13 @@ export function StudyToolsPage() {
 
   const handleConfirmAddBranch = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!mindmapRoot || !addBranchParentId || !branchLabel.trim()) return
-    const nextTree = insertBranchIntoTree(mindmapRoot, addBranchParentId, {
+    if (!activeMindmapRoot || !addBranchParentId || !branchLabel.trim()) return
+    const nextTree = insertBranchIntoTree(activeMindmapRoot, addBranchParentId, {
       id: uid("mm"),
       label: branchLabel.trim(),
       detail: branchDetail.trim() || undefined,
     })
+    setMindmapWsId(wsId)
     setMindmapRoot(nextTree)
     setAddBranchParentId(null)
     setBranchLabel("")
@@ -596,29 +644,46 @@ export function StudyToolsPage() {
   }
 
   const handleGenerateMindmap = async () => {
+    mindmapAbortRef.current?.abort()
+    const controller = new AbortController()
+    mindmapAbortRef.current = controller
+    const reqWsId = wsId
     setIsGeneratingMindmap(true)
     try {
-      const res = await generateStudyMindmapAsync(sourceContext)
+      const res = await generateStudyMindmapAsync(sourceContext, undefined, 3, controller.signal)
+      if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
+      setMindmapWsId(reqWsId)
       setMindmapRoot(res.root)
       setMindmapIsMock(res.isMock)
       toast({
         title: res.isMock ? "Đã tạo Mindmap (Mô phỏng)" : "Đã tạo Mindmap bằng AI thành công",
         tone: res.isMock ? "info" : "success",
       })
-    } catch {
-      toast({ title: "Không thể tạo Mindmap", tone: "error" })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      if (!controller.signal.aborted && mountedRef.current && activeWsIdRef.current === reqWsId) {
+        toast({ title: "Không thể tạo Mindmap", tone: "error" })
+      }
     } finally {
-      setIsGeneratingMindmap(false)
+      if (mindmapAbortRef.current === controller) {
+        mindmapAbortRef.current = null
+        if (mountedRef.current) setIsGeneratingMindmap(false)
+      }
     }
   }
 
   const handleGenerateStudyPlan = async () => {
+    planAbortRef.current?.abort()
+    const controller = new AbortController()
+    planAbortRef.current = controller
+    const reqWsId = wsId
     setIsGeneratingPlan(true)
     try {
       const today = new Date().toISOString().slice(0, 10)
-      const res = await generateStudyPlanAsync(sourceContext, today, 7)
+      const res = await generateStudyPlanAsync(sourceContext, today, 7, undefined, controller.signal)
+      if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
       for (const item of res.tasks) {
-        addStudyTask(item)
+        addStudyTask({ ...item, workspaceId: reqWsId })
       }
       toast({
         title: res.isMock
@@ -626,10 +691,16 @@ export function StudyToolsPage() {
           : `Đã tạo ${res.tasks.length} nhiệm vụ học tập bằng AI`,
         tone: res.isMock ? "info" : "success",
       })
-    } catch {
-      toast({ title: "Không thể tạo lộ trình học tập", tone: "error" })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      if (!controller.signal.aborted && mountedRef.current && activeWsIdRef.current === reqWsId) {
+        toast({ title: "Không thể tạo lộ trình học tập", tone: "error" })
+      }
     } finally {
-      setIsGeneratingPlan(false)
+      if (planAbortRef.current === controller) {
+        planAbortRef.current = null
+        if (mountedRef.current) setIsGeneratingPlan(false)
+      }
     }
   }
 
@@ -673,7 +744,7 @@ export function StudyToolsPage() {
       label: "Sơ đồ tư duy",
       sublabel: "Phân cấp khái niệm",
       icon: GitFork,
-      badgeText: mindmapRoot ? "Sẵn sàng" : null,
+      badgeText: activeMindmapRoot ? "Sẵn sàng" : null,
     },
     {
       id: "plan",
@@ -1289,7 +1360,7 @@ export function StudyToolsPage() {
               </div>
 
               <div className="flex items-center gap-2">
-                {mindmapRoot ? (
+                {activeMindmapRoot ? (
                   mindmapIsMock ? (
                     <Badge tone="neutral">Mô phỏng</Badge>
                   ) : (
@@ -1308,7 +1379,7 @@ export function StudyToolsPage() {
               </div>
             </div>
 
-            {!mindmapRoot ? (
+            {!activeMindmapRoot ? (
               <EmptyState
                 compact
                 icon={<GitFork className="h-5 w-5 text-[#087F73]" />}
@@ -1328,7 +1399,7 @@ export function StudyToolsPage() {
             ) : (
               <div className="rounded-xl border border-[#DCE7E4] bg-[#FBFDFC] p-4 sm:p-5">
                 <MindmapTreeItem
-                  node={mindmapRoot}
+                  node={activeMindmapRoot}
                   onAddChild={(parentId) => setAddBranchParentId(parentId)}
                 />
               </div>

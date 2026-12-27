@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AlertCircle, CheckCircle2, FileUp, Loader2, Trash2, Upload, X } from "lucide-react"
 import { Alert, Badge, Button } from "@/components/ui"
 import { buildUploadedDocument, useAppStore } from "@/store/app-store"
@@ -40,7 +40,44 @@ export function DocumentUploadPanel({
   const [updatingMetadata, setUpdatingMetadata] = useState(false)
   const [ocrWarnings, setOcrWarnings] = useState<string[]>([])
   const abortRef = useRef<AbortController | null>(null)
+  const stageTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const cleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const clearStageTimer = () => {
+    if (stageTimerRef.current !== null) {
+      clearInterval(stageTimerRef.current)
+      stageTimerRef.current = null
+    }
+  }
+
+  const clearCleanupTimer = () => {
+    if (cleanupTimerRef.current !== null) {
+      clearTimeout(cleanupTimerRef.current)
+      cleanupTimerRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearStageTimer()
+      clearCleanupTimer()
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      clearStageTimer()
+      clearCleanupTimer()
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
+  }, [targetWorkspaceId])
 
   const wsDocs = documents.filter((d) => d.workspaceId === targetWorkspaceId)
 
@@ -76,9 +113,13 @@ export function DocumentUploadPanel({
 
   const handleStartUpload = async () => {
     if (!validItems.length || uploading) return
+    clearStageTimer()
+    clearCleanupTimer()
     setUploading(true)
     const controller = new AbortController()
     abortRef.current = controller
+    const reqWorkspaceId = targetWorkspaceId
+    const reqNotebookId = targetNotebookId || null
 
     let successCount = 0
     const isBatchUpload = validItems.length > 1
@@ -87,7 +128,7 @@ export function DocumentUploadPanel({
     setOcrWarnings([])
 
     for (const item of validItems) {
-      if (controller.signal.aborted) break
+      if (controller.signal.aborted || !mountedRef.current) break
 
       setQueue((prev) =>
         prev.map((q) =>
@@ -103,16 +144,15 @@ export function DocumentUploadPanel({
         ),
       )
 
-      let stageTimer: ReturnType<typeof setInterval> | null = null
-
       try {
         if (status.backendOnline) {
-          const uploadPromise = uploadDocumentWithProgress(targetWorkspaceId, item.file, {
-            notebookId: targetNotebookId || null,
+          const uploadPromise = uploadDocumentWithProgress(reqWorkspaceId, item.file, {
+            notebookId: reqNotebookId,
             deferMetadata: true,
             replaceDocumentId: item.updateAsNewVersion ? item.replaceDocumentId : undefined,
             signal: controller.signal,
             onProgress: (pct) => {
+              if (controller.signal.aborted || !mountedRef.current) return
               // Mạng upload chiếm 5% - 25%
               const networkProgress = Math.round(5 + (pct / 100) * 20)
               setQueue((prev) =>
@@ -135,9 +175,13 @@ export function DocumentUploadPanel({
               )
 
               // Khi file vừa chuyển hết lên máy chủ qua mạng (pct >= 100), kích hoạt tiến trình mô phỏng các bước AI phía backend
-              if (pct >= 100 && !stageTimer) {
+              if (pct >= 100 && stageTimerRef.current === null) {
                 let currentSim = 26
-                stageTimer = setInterval(() => {
+                stageTimerRef.current = setInterval(() => {
+                  if (controller.signal.aborted || !mountedRef.current) {
+                    clearStageTimer()
+                    return
+                  }
                   currentSim += Math.floor(Math.random() * 3) + 2
                   if (currentSim > 95) currentSim = 95
 
@@ -173,13 +217,11 @@ export function DocumentUploadPanel({
           })
 
           const res = await uploadPromise
+          clearStageTimer()
+          if (controller.signal.aborted || !mountedRef.current) break
+
           if (!isBatchUpload && res?.workspace) {
             updatedWorkspace = mapBackendWorkspace(res.workspace)
-          }
-
-          if (stageTimer) {
-            clearInterval(stageTimer)
-            stageTimer = null
           }
 
           const docMeta = res?.document as Record<string, unknown> | undefined
@@ -217,10 +259,11 @@ export function DocumentUploadPanel({
           // Chế độ mô phỏng cục bộ: không tự tạo tiến trình giả hay tuyên bố đã lưu lên server
           const localDoc = buildUploadedDocument(
             item.file,
-            targetWorkspaceId,
-            targetNotebookId || null,
+            reqWorkspaceId,
+            reqNotebookId,
           )
           const plain = await readPlainTextIfPossible(item.file)
+          if (controller.signal.aborted || !mountedRef.current) break
           if (plain) {
             localDoc.extractedText = plain
             localDoc.pageCount = Math.max(1, Math.ceil(plain.length / 1200))
@@ -246,10 +289,8 @@ export function DocumentUploadPanel({
           successCount += 1
         }
       } catch (err) {
-        if (stageTimer) {
-          clearInterval(stageTimer)
-          stageTimer = null
-        }
+        clearStageTimer()
+        if (!mountedRef.current) break
         const msg = err instanceof Error ? err.message : String(err)
         setQueue((prev) =>
           prev.map((q) =>
@@ -263,20 +304,24 @@ export function DocumentUploadPanel({
               : q,
           ),
         )
+      } finally {
+        clearStageTimer()
       }
     }
 
     if (status.backendOnline && successCount > 0) {
       try {
-        const refreshed = await fetchDocuments(targetWorkspaceId)
-        replaceDocs(refreshed)
+        const refreshed = await fetchDocuments(reqWorkspaceId, controller.signal)
+        if (!controller.signal.aborted) {
+          replaceDocs(refreshed, reqWorkspaceId)
+        }
       } catch {
         // Giữ nguyên danh sách nếu gọi lại lỗi
       }
 
-      if (isBatchUpload || !updatedWorkspace) {
+      if ((isBatchUpload || !updatedWorkspace) && mountedRef.current && !controller.signal.aborted) {
         setUpdatingMetadata(true)
-        void generateWorkspaceMetadataApi(targetWorkspaceId)
+        void generateWorkspaceMetadataApi(reqWorkspaceId)
           .then((metaRes) => {
             if (metaRes.workspace) {
               mergeWorkspaces([metaRes.workspace])
@@ -286,7 +331,9 @@ export function DocumentUploadPanel({
             // Không làm gián đoạn trạng thái upload thành công nếu sinh metadata lỗi
           })
           .finally(() => {
-            setUpdatingMetadata(false)
+            if (mountedRef.current) {
+              setUpdatingMetadata(false)
+            }
           })
       }
 
@@ -294,23 +341,25 @@ export function DocumentUploadPanel({
         mergeWorkspaces([updatedWorkspace])
       }
 
-      if (collectedWarnings.length > 0) {
-        setOcrWarnings(collectedWarnings)
+      if (mountedRef.current && !controller.signal.aborted) {
+        if (collectedWarnings.length > 0) {
+          setOcrWarnings(collectedWarnings)
+          toast({
+            title: "Cảnh báo OCR tiếng Việt (PDF scan)",
+            description: collectedWarnings[0],
+            tone: "warning",
+          })
+        }
+
         toast({
-          title: "Cảnh báo OCR tiếng Việt (PDF scan)",
-          description: collectedWarnings[0],
-          tone: "warning",
+          title: `Đã xử lý & lập chỉ mục ${successCount} tài liệu thành công`,
+          description: updatedWorkspace
+            ? `Đã cập nhật workspace "${updatedWorkspace.name}".`
+            : "Các đoạn văn bản đã được lập chỉ mục FTS5 & đang đồng bộ vector ngữ nghĩa.",
+          tone: "success",
         })
       }
-
-      toast({
-        title: `Đã xử lý & lập chỉ mục ${successCount} tài liệu thành công`,
-        description: updatedWorkspace
-          ? `Đã cập nhật workspace "${updatedWorkspace.name}".`
-          : "Các đoạn văn bản đã được lập chỉ mục FTS5 & đang đồng bộ vector ngữ nghĩa.",
-        tone: "success",
-      })
-    } else if (!status.backendOnline && successCount > 0) {
+    } else if (!status.backendOnline && successCount > 0 && mountedRef.current && !controller.signal.aborted) {
       toast({
         title: `Đã thêm ${successCount} tệp vào danh sách mô phỏng cục bộ`,
         description: "Backend chưa kết nối — tệp chỉ lưu tạm trên trình duyệt, chưa được lập chỉ mục thật.",
@@ -318,12 +367,20 @@ export function DocumentUploadPanel({
       })
     }
 
-    setUploading(false)
-    abortRef.current = null
-    // Cho người dùng xem trạng thái hoàn tất 100% trong 1.5 giây trước khi tự dọn dẹp hàng đợi
-    setTimeout(() => {
-      setQueue((prev) => prev.filter((q) => q.uploadState !== "done"))
-    }, 1500)
+    if (abortRef.current === controller) {
+      abortRef.current = null
+    }
+    if (mountedRef.current) {
+      setUploading(false)
+      // Cho người dùng xem trạng thái hoàn tất 100% trong 1.5 giây trước khi tự dọn dẹp hàng đợi
+      clearCleanupTimer()
+      cleanupTimerRef.current = setTimeout(() => {
+        cleanupTimerRef.current = null
+        if (mountedRef.current) {
+          setQueue((prev) => prev.filter((q) => q.uploadState !== "done"))
+        }
+      }, 1500)
+    }
   }
 
   return (

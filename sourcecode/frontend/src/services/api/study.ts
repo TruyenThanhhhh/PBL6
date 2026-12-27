@@ -222,11 +222,15 @@ export interface StudyMindmapResponse {
   error?: string
 }
 
-export async function fetchAiMindmapApi(payload: StudyMindmapPayload): Promise<StudyMindmapResponse> {
+export async function fetchAiMindmapApi(
+  payload: StudyMindmapPayload,
+  signal?: AbortSignal,
+): Promise<StudyMindmapResponse> {
   return request<StudyMindmapResponse>("/api/v1/study/mindmap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -245,11 +249,15 @@ export interface StudyNotesResponse {
   error?: string
 }
 
-export async function fetchAiNotesApi(payload: StudyNotesPayload): Promise<StudyNotesResponse> {
+export async function fetchAiNotesApi(
+  payload: StudyNotesPayload,
+  signal?: AbortSignal,
+): Promise<StudyNotesResponse> {
   return request<StudyNotesResponse>("/api/v1/study/notes", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -275,11 +283,15 @@ export interface StudyPlanResponse {
   error?: string
 }
 
-export async function fetchAiPlanApi(payload: StudyPlanPayload): Promise<StudyPlanResponse> {
+export async function fetchAiPlanApi(
+  payload: StudyPlanPayload,
+  signal?: AbortSignal,
+): Promise<StudyPlanResponse> {
   return request<StudyPlanResponse>("/api/v1/study/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
@@ -296,10 +308,12 @@ export interface StudyArtifactRecord {
 export async function fetchStudyArtifactsApi(
   workspaceId: string,
   artifactType?: string,
+  signal?: AbortSignal,
 ): Promise<{ artifacts: StudyArtifactRecord[] }> {
   const qs = artifactType ? `?artifact_type=${encodeURIComponent(artifactType)}` : ""
   return request<{ artifacts: StudyArtifactRecord[] }>(
     `/api/v1/workspaces/${workspaceId}/study-artifacts${qs}`,
+    { signal },
   )
 }
 

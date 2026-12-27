@@ -8,9 +8,13 @@ import { MOCK_ANSWER } from "@/store/app-store"
 import { nowIso, uid } from "@/utils/format"
 import { request } from "./client"
 
-export async function fetchConversations(workspaceId: string): Promise<Conversation[]> {
+export async function fetchConversations(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<Conversation[]> {
   const data = await request<{ conversations: Array<Record<string, unknown>> }>(
     `/api/v1/workspaces/${workspaceId}/conversations`,
+    { signal },
   )
   return (data.conversations ?? []).map((c) => ({
     id: String(c.id),
@@ -46,9 +50,13 @@ export async function createConversationApi(
   }
 }
 
-export async function fetchConversationMessages(conversationId: string): Promise<ChatMessage[]> {
+export async function fetchConversationMessages(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
   const data = await request<{ messages: Array<Record<string, unknown>> }>(
     `/api/v1/conversations/${conversationId}/messages`,
+    { signal },
   )
   return (data.messages ?? []).map((m) => ({
     id: String(m.id),

@@ -90,6 +90,15 @@ export function ChatPage() {
   const currentWorkspace = workspaces.find((w) => w.id === currentWs) ?? workspaces[0]
   const currentWsId = currentWorkspace?.id ?? "ws_default"
 
+  // Reset trạng thái tài liệu / notebook đính kèm khi người dùng chuyển Workspace
+  const [prevWsId, setPrevWsId] = useState(currentWsId)
+  if (prevWsId !== currentWsId) {
+    setPrevWsId(currentWsId)
+    setAttachedDocIds([])
+    setSelectedNotebookId(null)
+    setAttachedImage(null)
+  }
+
   const workspaceNotebooks = useMemo(
     () => notebooks.filter((n) => n.workspaceId === currentWsId),
     [notebooks, currentWsId],
@@ -124,17 +133,19 @@ export function ChatPage() {
     }
 
     let active = true
+    const controller = new AbortController()
     Promise.resolve().then(() => {
       if (active) setLoadingConvId(convId)
     })
-    fetchConversationMessages(convId)
+    fetchConversationMessages(convId, controller.signal)
       .then((msgs) => {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           loadedConvIdsRef.current.add(convId)
           setConversationMessages(convId, msgs)
         }
       })
       .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return
         console.error("Failed to load conversation messages:", err)
       })
       .finally(() => {
@@ -143,6 +154,7 @@ export function ChatPage() {
 
     return () => {
       active = false
+      controller.abort()
     }
   }, [conversation?.id, conversation?.messages.length, setConversationMessages])
 
@@ -165,6 +177,13 @@ export function ChatPage() {
     () => attachedDocIds.filter((id) => workspaceDocuments.some((d) => d.id === id)),
     [attachedDocIds, workspaceDocuments],
   )
+  const scopedNotebookId = useMemo(
+    () =>
+      selectedNotebookId && workspaceNotebooks.some((n) => n.id === selectedNotebookId)
+        ? selectedNotebookId
+        : null,
+    [selectedNotebookId, workspaceNotebooks],
+  )
 
   const handleRenameConversation = async (convId: string, newTitle: string) => {
     renameConversation(convId, newTitle)
@@ -181,8 +200,7 @@ export function ChatPage() {
     currentWsId,
     conversation,
     workspaceDocuments,
-    selectedNotebookId,
-    attachedDocIds,
+    selectedNotebookId: scopedNotebookId,
     scopedAttachedDocIds,
     attachedImage,
     reasoningMode,
@@ -295,7 +313,7 @@ export function ChatPage() {
     conversation,
     workspaceNotebooks,
     workspaceDocuments,
-    selectedNotebookId,
+    selectedNotebookId: scopedNotebookId,
     scopedAttachedDocIds,
     backendOnline: status.backendOnline,
     findPrecedingUserPrompt: getPrecedingUserPrompt,
@@ -339,7 +357,7 @@ export function ChatPage() {
       <ChatSourcesSidePane
         open={sourcesOpen}
         workspaceId={currentWsId}
-        notebookId={selectedNotebookId}
+        notebookId={scopedNotebookId}
         documents={workspaceDocuments}
         attachedDocIds={scopedAttachedDocIds}
         busy={busy}
@@ -416,8 +434,8 @@ export function ChatPage() {
                       saveNote({
                         id: uid("note"),
                         workspaceId: currentWsId,
-                        notebookId: selectedNotebookId,
-                        documentId: attachedDocIds[0] ?? null,
+                        notebookId: scopedNotebookId,
+                        documentId: scopedAttachedDocIds[0] ?? null,
                         title,
                         content,
                         updatedAt: nowIso(),
@@ -447,7 +465,7 @@ export function ChatPage() {
             onModelChange={handleModelChange}
             currentWorkspace={currentWorkspace}
             notebooks={workspaceNotebooks}
-            selectedNotebookId={selectedNotebookId}
+            selectedNotebookId={scopedNotebookId}
             onSelectNotebook={setSelectedNotebookId}
             workspaceDocuments={workspaceDocuments}
             attachedDocIds={scopedAttachedDocIds}
