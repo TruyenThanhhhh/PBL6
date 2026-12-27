@@ -1,3 +1,4 @@
+import { memo } from "react"
 import {
   ArrowUpRight,
   BookOpen,
@@ -33,29 +34,12 @@ import { formatDate } from "@/utils/format"
 import { parseMessageSuggestions, type StudyFromMessageKind } from "./chat-utils"
 import { ChatMessageActionCards } from "./ChatMessageActionCards"
 
-export function ChatMessageItem({
-  message,
-  documents,
-  notebooks,
-  busy,
-  copiedMsgId,
-  isPinned,
-  vote,
-  onSelectCitation,
-  onRetry,
-  onAskSuggestion,
-  onPinToNote,
-  onCopy,
-  onFeedback,
-  onCreateStudy,
-  onOpenStudyTab,
-  onSaveComposedNote,
-}: {
+export interface ChatMessageItemProps {
   message: ChatMessage
   documents: KnowledgeDocument[]
   notebooks: Notebook[]
   busy: boolean
-  copiedMsgId: string | null
+  isCopied: boolean
   isPinned: boolean
   vote: "up" | "down" | undefined
   onSelectCitation: (refId: number) => void
@@ -67,7 +51,26 @@ export function ChatMessageItem({
   onCreateStudy: (msg: ChatMessage, kind: StudyFromMessageKind) => void
   onOpenStudyTab: (studyTab: string) => void
   onSaveComposedNote: (title: string, content: string) => void
-}) {
+}
+
+export const ChatMessageItem = memo(function ChatMessageItem({
+  message,
+  documents,
+  notebooks,
+  busy,
+  isCopied,
+  isPinned,
+  vote,
+  onSelectCitation,
+  onRetry,
+  onAskSuggestion,
+  onPinToNote,
+  onCopy,
+  onFeedback,
+  onCreateStudy,
+  onOpenStudyTab,
+  onSaveComposedNote,
+}: ChatMessageItemProps) {
   const isUser = message.role === "user"
   const { mainContent, suggestions } = isUser
     ? { mainContent: message.content, suggestions: [] }
@@ -292,13 +295,13 @@ export function ChatMessageItem({
                 onClick={() => onCopy(message)}
                 className="inline-flex h-6.5 items-center gap-1 rounded px-1.5 text-xs text-[#647C79] transition-colors hover:bg-[#F1F6F5] hover:text-[#172B29]"
               >
-                {copiedMsgId === message.id ? (
+                {isCopied ? (
                   <Check className="h-3 w-3 text-[#087F73]" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
                 <span className="text-[11px]">
-                  {copiedMsgId === message.id ? "Đã chép" : "Copy"}
+                  {isCopied ? "Đã chép" : "Copy"}
                 </span>
               </button>
 
@@ -412,4 +415,4 @@ export function ChatMessageItem({
       ) : null}
     </article>
   )
-}
+})

@@ -294,5 +294,84 @@ describe("Issue #65: Workspace race conditions & AbortController cleanup", () =>
 
     expect(useAppStore.getState().studyTasks).toHaveLength(0)
     expect(useAppStore.getState().toasts).toHaveLength(0)
+
+    // P1: Nút Tạo lộ trình AI ở Workspace B KHÔNG bị kẹt trạng thái loading sau khi đổi workspace
+    const buttonsInWsB = screen.getAllByRole("button", { name: /Tạo lộ trình AI/i })
+    expect(buttonsInWsB[0]).not.toBeDisabled()
+  })
+
+  it("P2: useChatSendQuery resets busy on workspace switch and late-settling aborted request A does not clear busy of request B", async () => {
+    let rejectA!: (err: unknown) => void
+    let callCount = 0
+
+    vi.spyOn(chatService, "sendChatMessageService").mockImplementation(() => {
+      callCount += 1
+      if (callCount === 1) {
+        return new Promise((_, reject) => {
+          rejectA = reject
+        })
+      }
+      return new Promise(() => {})
+    })
+
+    function BusyHarness({ wsId }: { wsId: string }) {
+      const { busy, sendQuery } = useChatSendQuery({
+        currentWsId: wsId,
+        conversation: wsId === "ws_a" ? convA : convB,
+        workspaceDocuments: wsId === "ws_a" ? [docA] : [docB],
+        selectedNotebookId: null,
+        scopedAttachedDocIds: [],
+        attachedImage: null,
+        reasoningMode: "auto",
+        aiMode: "local",
+        localLlmModel: "qwen2.5:3b",
+        backendOnline: true,
+        webSearchEnabled: false,
+        confirmBeforeExternal: false,
+        onClearComposer: vi.fn(),
+        onRenameConversation: vi.fn().mockResolvedValue(undefined),
+      })
+      return (
+        <div>
+          <span data-testid="busy-state">{String(busy)}</span>
+          <button type="button" onClick={() => void sendQuery(`Hỏi ${wsId}`)}>
+            Send
+          </button>
+        </div>
+      )
+    }
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <BusyHarness wsId="ws_a" />
+      </MemoryRouter>,
+    )
+
+    // Bắt đầu stream A ở ws_a -> busy = true
+    fireEvent.click(screen.getByText("Send"))
+    await waitFor(() => {
+      expect(screen.getByTestId("busy-state")).toHaveTextContent("true")
+    })
+
+    // Đổi sang ws_b -> busy tự reset về false để có thể gửi ngay stream B
+    rerender(
+      <MemoryRouter>
+        <BusyHarness wsId="ws_b" />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId("busy-state")).toHaveTextContent("false")
+
+    // Gửi stream B trước khi stream A kịp reject
+    fireEvent.click(screen.getByText("Send"))
+    await waitFor(() => {
+      expect(screen.getByTestId("busy-state")).toHaveTextContent("true")
+    })
+
+    // Stream A reject trễ -> KHÔNG được làm mất trạng thái busy của stream B
+    await act(async () => {
+      rejectA(new DOMException("Aborted", "AbortError"))
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId("busy-state")).toHaveTextContent("true")
   })
 })

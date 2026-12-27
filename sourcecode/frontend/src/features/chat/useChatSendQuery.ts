@@ -15,6 +15,7 @@ import type {
   ReasoningStepTrace,
 } from "@/types"
 import { nowIso, uid } from "@/utils/format"
+import { createStreamDeltaBatcher } from "@/utils/stream-batcher"
 
 export function useChatSendQuery({
   currentWsId,
@@ -58,6 +59,11 @@ export function useChatSendQuery({
   const toast = useAppStore((s) => s.toast)
 
   const [busy, setBusy] = useState(false)
+  const [prevWsId, setPrevWsId] = useState(currentWsId)
+  if (prevWsId !== currentWsId) {
+    setPrevWsId(currentWsId)
+    setBusy(false)
+  }
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   const activeWsIdRef = useRef(currentWsId)
@@ -193,6 +199,10 @@ export function useChatSendQuery({
     const collectedSteps: ReasoningStepTrace[] = []
     const isStale = () =>
       controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId
+    const streamBatcher = createStreamDeltaBatcher<string>((batchedPartial) => {
+      if (isStale()) return
+      updateMessage(convId, assistantId, { content: batchedPartial, streaming: true })
+    }, 50)
 
     try {
       const { message } = await sendChatMessageService({
@@ -224,9 +234,10 @@ export function useChatSendQuery({
         },
         onStreamChunk: (partial) => {
           if (isStale()) return
-          updateMessage(convId, assistantId, { content: partial, streaming: true })
+          streamBatcher.push(partial)
         },
       })
+      streamBatcher.flushNow()
 
       if (isStale()) return
 
@@ -281,6 +292,7 @@ export function useChatSendQuery({
         setCitationOpen(true)
       }
     } catch (err) {
+      streamBatcher.cancel()
       const isAbort = err instanceof DOMException && err.name === "AbortError"
       if (isAbort || controller.signal.aborted) {
         if (cancelledByUserRef.current && mountedRef.current && activeWsIdRef.current === reqWsId) {
@@ -303,11 +315,12 @@ export function useChatSendQuery({
         toast({ title: "Lỗi khi tạo câu trả lời", description: errMsg, tone: "error" })
       }
     } finally {
+      streamBatcher.cancel()
       if (abortRef.current === controller) {
         abortRef.current = null
-      }
-      if (mountedRef.current) {
-        setBusy(false)
+        if (mountedRef.current) {
+          setBusy(false)
+        }
       }
     }
   }

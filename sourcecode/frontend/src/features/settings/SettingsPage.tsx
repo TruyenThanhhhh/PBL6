@@ -1066,20 +1066,112 @@ export function SettingsPage() {
                       })}
                     </div>
 
+                    {currentStatus.hardwareProfile.memoryStatus ? (() => {
+                      const ms = currentStatus.hardwareProfile.memoryStatus
+                      const clampedPct = Math.max(0, Math.min(100, Math.round(ms.usedPercent)))
+                      const pressureTone =
+                        ms.pressure === "low"
+                          ? "warning"
+                          : ms.pressure === "abundant"
+                            ? "success"
+                            : "neutral"
+                      const pressureLabel =
+                        ms.pressure === "low"
+                          ? `RAM thấp (< ${ms.lowRamThresholdGb} GB) · Tự giải phóng BGE-M3`
+                          : ms.pressure === "abundant"
+                            ? "RAM dồi dào · Giữ Ollama lâu"
+                            : "Ổn định · Điều phối cân bằng"
+                      return (
+                        <div className="space-y-3 rounded-lg border border-line bg-bg-secondary/30 p-3.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold text-ink">
+                              Điều phối vòng đời RAM / VRAM (Memory Coordinator)
+                            </div>
+                            <Badge tone={pressureTone}>{pressureLabel}</Badge>
+                          </div>
+
+                          <div>
+                            <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
+                              <span>
+                                Đã dùng {ms.usedRamGb} / {ms.totalRamGb} GB ({clampedPct}%)
+                              </span>
+                              <span className="font-medium text-ink">
+                                Còn trống {ms.availableRamGb} GB
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-line/70">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  ms.pressure === "low"
+                                    ? "bg-amber-500"
+                                    : ms.pressure === "abundant"
+                                      ? "bg-emerald-600"
+                                      : "bg-[#087F73]"
+                                }`}
+                                style={{ width: `${clampedPct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
+                              <div className="text-[11px] text-muted">BGE-M3 Embedding</div>
+                              <div className="mt-1">
+                                <Badge tone={ms.embeddingLoaded ? "warning" : "success"}>
+                                  {ms.embeddingLoaded ? "Đang nạp trong RAM" : "Đã giải phóng"}
+                                </Badge>
+                              </div>
+                            </div>
+                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
+                              <div className="text-[11px] text-muted">Cross-Encoder Reranker</div>
+                              <div className="mt-1">
+                                <Badge tone={ms.rerankerLoaded ? "warning" : "success"}>
+                                  {ms.rerankerLoaded ? "Đang nạp trong RAM" : "Đã giải phóng"}
+                                </Badge>
+                              </div>
+                            </div>
+                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
+                              <div className="text-[11px] text-muted">Ollama keep_alive (tự động)</div>
+                              <div className="mt-1 flex items-center gap-2 font-mono text-xs font-semibold text-ink">
+                                <span>{ms.recommendedKeepAlive}</span>
+                                {ms.autoEvictCount > 0 ? (
+                                  <span className="font-sans text-[11px] font-normal text-muted">
+                                    · {ms.autoEvictCount} lần tự giải phóng
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })() : null}
+
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-bg-secondary/30 px-3 py-2.5 text-xs">
                       <span className="text-muted">
-                        Hệ thống tự động giải phóng Embedding / Reranker sau khi nhàn rỗi và điều chỉnh `keep_alive` Ollama. Nếu máy đang gần đầy RAM, bạn có thể dọn ngay:
+                        Khi RAM trống dưới {currentStatus.hardwareProfile.memoryStatus?.lowRamThresholdGb ?? 4.5} GB, hệ thống chủ động giải phóng BGE-M3 sau lúc lập chỉ mục và trước khi gọi Ollama, đồng thời hạ <code>keep_alive</code> xuống <code>2m</code>.
                       </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        loading={freeingRam}
-                        leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-                        onClick={() => void handleFreeAiMemory()}
-                      >
-                        Giải phóng RAM AI ngay
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          loading={checking}
+                          leftIcon={<Activity className="h-3.5 w-3.5" />}
+                          onClick={() => void checkBackend()}
+                        >
+                          Làm mới
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          loading={freeingRam}
+                          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                          onClick={() => void handleFreeAiMemory()}
+                        >
+                          Giải phóng RAM AI ngay
+                        </Button>
+                      </div>
                     </div>
                   </>
                 ) : (
@@ -1285,6 +1377,35 @@ export function SettingsPage() {
                       : "Mock data"}
                   </Badge>
                 </div>
+
+                {currentStatus.hardwareProfile?.memoryStatus ? (
+                  <div className="flex items-center justify-between px-4 py-3 text-xs">
+                    <div>
+                      <div className="font-medium text-ink">Điều phối RAM / VRAM AI</div>
+                      <div className="text-[11px] text-muted">
+                        RAM trống {currentStatus.hardwareProfile.memoryStatus.availableRamGb} /{" "}
+                        {currentStatus.hardwareProfile.memoryStatus.totalRamGb} GB · keep_alive:{" "}
+                        {currentStatus.hardwareProfile.memoryStatus.recommendedKeepAlive} · BGE-M3:{" "}
+                        {currentStatus.hardwareProfile.memoryStatus.embeddingLoaded
+                          ? "Đang nạp"
+                          : "Đã giải phóng"}
+                      </div>
+                    </div>
+                    <Badge
+                      tone={
+                        currentStatus.hardwareProfile.memoryStatus.pressure === "low"
+                          ? "warning"
+                          : "success"
+                      }
+                    >
+                      {currentStatus.hardwareProfile.memoryStatus.pressure === "low"
+                        ? "RAM thấp · Tự giải phóng"
+                        : currentStatus.hardwareProfile.memoryStatus.pressure === "abundant"
+                          ? "RAM dồi dào"
+                          : "Ổn định"}
+                    </Badge>
+                  </div>
+                ) : null}
 
                 <div className="flex items-center justify-between px-4 py-3 text-xs">
                   <div>

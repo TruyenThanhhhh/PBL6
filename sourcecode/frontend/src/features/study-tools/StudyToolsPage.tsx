@@ -199,11 +199,6 @@ export function StudyToolsPage() {
 
   // Chọn nguồn tài liệu (rỗng = toàn bộ tài liệu trong workspace)
   const [selectedDocId, setSelectedDocId] = useState<string>("")
-  const [prevWsId, setPrevWsId] = useState<string>(wsId)
-  if (prevWsId !== wsId) {
-    setPrevWsId(wsId)
-    setSelectedDocId("")
-  }
 
   const activeDoc = useMemo(
     () => (selectedDocId ? wsDocs.find((d) => d.id === selectedDocId) ?? null : null),
@@ -365,6 +360,17 @@ export function StudyToolsPage() {
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false)
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [editingTaskTitle, setEditingTaskTitle] = useState("")
+
+  // Reset bộ chọn nguồn và toàn bộ cờ loading khi người dùng chuyển Workspace (tránh kẹt loading sau abortAllGenerators)
+  const [prevWsId, setPrevWsId] = useState<string>(wsId)
+  if (prevWsId !== wsId) {
+    setPrevWsId(wsId)
+    setSelectedDocId("")
+    setIsGeneratingSummary(false)
+    setIsGeneratingNotes(false)
+    setIsGeneratingMindmap(false)
+    setIsGeneratingPlan(false)
+  }
 
   // Handlers
   const handleSaveSummaryAsNote = () => {
