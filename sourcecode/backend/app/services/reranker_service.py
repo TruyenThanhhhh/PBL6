@@ -9,6 +9,7 @@ from app.config import (
     RERANK_ENABLED,
     RERANK_MODEL,
 )
+from app.observability import get_request_id
 from app.services.hardware_profile_service import get_memory_gb, trim_process_memory
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,11 @@ def rerank_documents(
             profile_cap = raw_cap
         avail_ram = float((profile.get("specs") or {}).get("available_ram_gb") or avail_ram)
     except Exception:
-        pass
+        logger.warning(
+            "Failed to read hardware profile for reranker request_id=%s",
+            get_request_id(),
+            exc_info=True,
+        )
 
     # Bảo vệ RAM: nếu chưa nạp Reranker và RAM khả dụng < 4.0 GB, giữ thứ tự Hybrid RRF thay vì nạp thêm ~1.35 GB ONNX
     if _RERANK_MODEL is None and not _is_mocked(_get_model) and avail_ram < 4.0:

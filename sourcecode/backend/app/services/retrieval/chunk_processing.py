@@ -2,11 +2,13 @@
 import logging
 import math
 import re
+import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import RERANK_MAX_CANDIDATES
 from app.database import get_db_connection
+from app.observability import record_stage_latency
 from app.services.hardware_profile_service import get_active_profile_config
 from app.services.retrieval.common import _get_rerank_documents
 from app.services.retrieval.intent_lookup import _contains_cjk
@@ -413,4 +415,8 @@ def _smart_rerank(
 
     profile_cap = int(profile.get("rerank_max_candidates") or RERANK_MAX_CANDIDATES)
     cap = min(max_candidates or RERANK_MAX_CANDIDATES, profile_cap)
-    return _get_rerank_documents()(query, docs, limit, max_candidates=cap)
+    t0 = time.perf_counter()
+    try:
+        return _get_rerank_documents()(query, docs, limit, max_candidates=cap)
+    finally:
+        record_stage_latency("rerank_ms", (time.perf_counter() - t0) * 1000.0)
