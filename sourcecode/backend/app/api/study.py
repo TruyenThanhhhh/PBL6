@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import get_current_user
 from app.config import DEFAULT_LLM_MODEL
@@ -337,7 +338,8 @@ async def export_study_document(
         raise HTTPException(status_code=400, detail="Không có nội dung để xuất file.")
 
     try:
-        payload_bytes, media_type, ascii_name, utf8_name = build_export_payload(
+        payload_bytes, media_type, ascii_name, utf8_name = await run_in_threadpool(
+            build_export_payload,
             title=req.title,
             content=req.content,
             fmt=req.format,

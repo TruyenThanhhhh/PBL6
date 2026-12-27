@@ -45,10 +45,15 @@ export function AppHeader() {
     (d) => d.status !== "ready" && d.status !== "failed",
   ).length
 
-  const activeModelName =
-    !localLlmModel || localLlmModel === "auto"
-      ? "Tự động (Smart)"
-      : localLlmModel || status.ollamaModels[0] || "qwen2.5:3b"
+  const isOllamaOnline = Boolean(status.backendOnline && status.ollamaRunning)
+  const isBackendOnly = Boolean(status.backendOnline && !status.ollamaRunning)
+  const activeModelName = !status.backendOnline
+    ? "Ngoại tuyến"
+    : !status.ollamaRunning
+      ? "Ollama chưa chạy"
+      : !localLlmModel || localLlmModel === "auto"
+        ? "Tự động (Smart)"
+        : localLlmModel || status.ollamaModels[0] || "qwen2.5:3b"
 
   const validateWorkspaceName = (name: string) =>
     hasDuplicateName(
@@ -153,13 +158,32 @@ export function AppHeader() {
 
       {/* Right: Trạng thái Ollama/LLM + Tài khoản (Đã xóa 2 icon Cài đặt và Menu MoreHorizontal) */}
       <div className="flex shrink-0 items-center gap-2">
-        <Tooltip content="Trạng thái mô hình LLM. Bấm để cấu hình." side="bottom">
+        <Tooltip
+          content={
+            isOllamaOnline
+              ? "Ollama đang hoạt động. Bấm để cấu hình."
+              : isBackendOnly
+                ? "Backend trực tuyến nhưng Ollama chưa chạy. Bấm để kiểm tra."
+                : "Backend đang ngoại tuyến (chế độ mô phỏng). Bấm để kiểm tra."
+          }
+          side="bottom"
+        >
           <button
             type="button"
             onClick={() => navigate("/settings?section=status")}
+            data-ollama-state={isOllamaOnline ? "online" : isBackendOnly ? "degraded" : "offline"}
             className="hidden items-center gap-1.5 rounded-lg border border-[#D4E2DF] bg-[#F5F8F7] px-2.5 py-1 text-xs text-[#647C79] transition-colors hover:border-[#087F73] hover:text-[#172B29] sm:inline-flex"
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-[#087F73]" />
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                isOllamaOnline
+                  ? "bg-[#087F73]"
+                  : isBackendOnly
+                    ? "bg-amber-500"
+                    : "bg-slate-400",
+              )}
+            />
             <span className="font-mono text-[11px] font-semibold text-[#172B29]">
               {activeModelName}
             </span>

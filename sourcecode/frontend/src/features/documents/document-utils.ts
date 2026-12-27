@@ -154,7 +154,11 @@ export function downloadExtractedText(doc: KnowledgeDocument): boolean {
   const a = document.createElement("a")
   a.href = url
   a.download = `${baseName}-extracted.${ext}`
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  document.body.removeChild(a)
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, 1000)
   return true
 }

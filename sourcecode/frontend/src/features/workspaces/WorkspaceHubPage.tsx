@@ -340,17 +340,54 @@ export function WorkspaceHubPage() {
 
           {/* Right Controls: Ollama Status + New Workspace CTA + User Profile Dropdown */}
           <div className="flex items-center gap-3">
-            {/* Trạng thái AI Local */}
-            <div className="hidden items-center gap-2 rounded-full border border-[#CBE4DF] bg-[#F4FAF9] px-3 py-1.5 text-xs font-medium text-[#37524F] sm:flex">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
-              </span>
-              <span className="text-[11px] text-[#5C7875]">Ollama:</span>
-              <span className="font-mono text-[11px] font-semibold text-[#0B1716]">
-                {status.ollamaModels[0] || localLlmModel || "Llama-3.1 8B"}
-              </span>
-            </div>
+            {/* Trạng thái AI Local phản ánh đúng kết nối thực tế */}
+            {(() => {
+              const isOllamaOnline = Boolean(status.backendOnline && status.ollamaRunning)
+              const isBackendOnly = Boolean(status.backendOnline && !status.ollamaRunning)
+              const pillState = isOllamaOnline ? "online" : isBackendOnly ? "degraded" : "offline"
+              const label = isOllamaOnline
+                ? status.ollamaModels[0] ||
+                  (!localLlmModel || localLlmModel === "auto" ? "Tự động (Smart)" : localLlmModel)
+                : isBackendOnly
+                  ? "Chưa chạy"
+                  : "Ngoại tuyến"
+              return (
+                <button
+                  type="button"
+                  onClick={() => navigate("/settings?section=status")}
+                  data-ollama-state={pillState}
+                  aria-label={`Trạng thái Ollama: ${label}`}
+                  className={cn(
+                    "hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:flex",
+                    isOllamaOnline
+                      ? "border-[#CBE4DF] bg-[#F4FAF9] text-[#37524F] hover:border-[#0D9488]"
+                      : isBackendOnly
+                        ? "border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-400",
+                  )}
+                >
+                  <span className="relative flex h-2 w-2">
+                    {isOllamaOnline ? (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    ) : null}
+                    <span
+                      className={cn(
+                        "relative inline-flex h-2 w-2 rounded-full",
+                        isOllamaOnline
+                          ? "bg-[#10B981]"
+                          : isBackendOnly
+                            ? "bg-amber-500"
+                            : "bg-slate-400",
+                      )}
+                    />
+                  </span>
+                  <span className="text-[11px] opacity-80">Ollama:</span>
+                  <span className="font-mono text-[11px] font-semibold">
+                    {label}
+                  </span>
+                </button>
+              )
+            })()}
 
             {/* Nút tạo Workspace mới kiểu pill đen đặc trưng của Motivo */}
             <button
@@ -645,11 +682,11 @@ export function WorkspaceHubPage() {
             return (
               <article
                 key={w.id}
-                onClick={() => handleEnterWorkspace(w, false)}
                 className={cn(
-                  "group relative flex cursor-pointer flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
+                  "group relative flex flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
                   "shadow-[0_4px_20px_-4px_rgba(11,25,23,0.06),0_1px_3px_rgba(11,25,23,0.03)]",
                   "transition-all duration-200 hover:z-20 focus-within:z-20 hover:-translate-y-1 hover:border-[#0F766E]/60 hover:shadow-[0_16px_36px_-10px_rgba(15,118,110,0.16)]",
+                  "focus-within:ring-2 focus-within:ring-[#0F766E]/40",
                 )}
               >
                 <div>
@@ -661,10 +698,17 @@ export function WorkspaceHubPage() {
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <h3 className="truncate text-[15px] sm:text-[16px] leading-snug font-bold tracking-[-0.01em] text-[#0B1716] transition-colors group-hover:text-[#0F766E]">
-                            {w.name}
+                          <h3 className="min-w-0 truncate text-[15px] sm:text-[16px] leading-snug font-bold tracking-[-0.01em] text-[#0B1716] transition-colors group-hover:text-[#0F766E]">
+                            <button
+                              type="button"
+                              onClick={() => handleEnterWorkspace(w, false)}
+                              aria-label={`Mở không gian làm việc ${w.name}`}
+                              className="max-w-full cursor-pointer truncate text-left focus:outline-none focus-visible:underline after:absolute after:inset-0 after:z-0 after:rounded-2xl after:content-['']"
+                            >
+                              {w.name}
+                            </button>
                           </h3>
-                          <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
+                          <span className="relative z-10 inline-flex shrink-0">
                             <Tooltip
                               side="bottom"
                               content={
@@ -689,7 +733,7 @@ export function WorkspaceHubPage() {
                       </div>
                     </div>
 
-                    <div onClick={(e) => e.stopPropagation()}>
+                    <div className="relative z-10">
                       <DropdownMenu
                         align="end"
                         trigger={
@@ -787,11 +831,8 @@ export function WorkspaceHubPage() {
 
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleEnterWorkspace(w, false)
-                    }}
-                    className="group/btn inline-flex items-center gap-1.5 rounded-full bg-[#0B1315] px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:bg-[#0F766E]"
+                    onClick={() => handleEnterWorkspace(w, false)}
+                    className="group/btn relative z-10 inline-flex items-center gap-1.5 rounded-full bg-[#0B1315] px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:bg-[#0F766E]"
                   >
                     <span>Mở</span>
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />
