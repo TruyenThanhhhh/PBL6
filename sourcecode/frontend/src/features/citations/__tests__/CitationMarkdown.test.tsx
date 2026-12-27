@@ -86,4 +86,32 @@ describe("CitationMarkdown", () => {
     fireEvent.click(copyBtn)
     expect(writeText).toHaveBeenCalledWith("print('hello')")
   })
+
+  it("preserves {id}, item_1, x^2, and [1] verbatim inside fenced code blocks and inline code", () => {
+    const md = [
+      "Biến `item_1`, `{id}` và `arr[1]` không bị đổi, nhưng trích dẫn [1] ngoài code vẫn hoạt động.",
+      "",
+      "```ts",
+      "const obj = {id};",
+      "const item_1 = arr[1] + x^2;",
+      "```",
+    ].join("\n")
+
+    render(<CitationMarkdown content={md} citationCount={2} />)
+
+    expect(screen.getByRole("button", { name: "Mở nguồn trích dẫn 1" })).toBeInTheDocument()
+    expect(screen.getByText("item_1")).toBeInTheDocument()
+    expect(screen.getByText("{id}")).toBeInTheDocument()
+    expect(screen.getByText("arr[1]")).toBeInTheDocument()
+    expect(screen.getByText(/const obj = \{id\};/)).toBeInTheDocument()
+    expect(screen.getByText(/const item_1 = arr\[1\] \+ x\^2;/)).toBeInTheDocument()
+  })
+
+  it("closes CRLF (\\r\\n) fenced code blocks cleanly without swallowing following citation prose", () => {
+    const crlfMd = "```js\r\nconst item_1 = [1];\r\n```\r\n\r\nĐoạn văn sau code có trích dẫn [1]."
+    render(<CitationMarkdown content={crlfMd} citationCount={2} />)
+
+    expect(screen.getByText(/const item_1 = \[1\];/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Mở nguồn trích dẫn 1" })).toBeInTheDocument()
+  })
 })

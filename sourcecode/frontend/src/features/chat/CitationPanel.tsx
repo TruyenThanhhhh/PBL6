@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -71,14 +71,40 @@ export function CitationPanel({
   const [contextEvidence, setContextEvidence] = useState<EvidenceItem | null>(null)
   const [contextChunks, setContextChunks] = useState<DocumentChunkRecord[]>([])
   const [contextLoading, setContextLoading] = useState(false)
+  const readerReqIdRef = useRef(0)
+  const readerAbortRef = useRef<AbortController | null>(null)
+
+  const closeInPlaceReader = () => {
+    readerReqIdRef.current += 1
+    readerAbortRef.current?.abort()
+    readerAbortRef.current = null
+    setContextEvidence(null)
+    setContextLoading(false)
+  }
 
   useEffect(() => {
     return () => {
+      readerAbortRef.current?.abort()
+      readerAbortRef.current = null
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel()
       }
     }
   }, [])
+
+  useEffect(() => {
+    const onStudioTab = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail
+      if (detail === "citations" || detail === "notes") {
+        if (onTabChange) onTabChange(detail)
+        setInternalTab(detail)
+      }
+    }
+    window.addEventListener("studio-context-tab", onStudioTab)
+    return () => {
+      window.removeEventListener("studio-context-tab", onStudioTab)
+    }
+  }, [onTabChange])
 
   const handleToggleSpeak = (key: string, text: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -161,17 +187,30 @@ export function CitationPanel({
 
   const handleOpenInPlaceReader = async (evidence: EvidenceItem) => {
     if (!evidence.citation.documentId) return
+    readerAbortRef.current?.abort()
+    const controller = new AbortController()
+    readerAbortRef.current = controller
+    const reqId = ++readerReqIdRef.current
+
     setContextEvidence(evidence)
     setContextLoading(true)
     setContextChunks([])
     try {
       const pageNum = evidence.pageNumber ?? undefined
-      const res = await fetchDocumentChunks(evidence.citation.documentId, pageNum)
+      const res = await fetchDocumentChunks(evidence.citation.documentId, pageNum, controller.signal)
+      if (reqId !== readerReqIdRef.current || controller.signal.aborted) return
       setContextChunks(res.chunks ?? [])
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      if (reqId !== readerReqIdRef.current) return
       setContextChunks([])
     } finally {
-      setContextLoading(false)
+      if (reqId === readerReqIdRef.current) {
+        if (readerAbortRef.current === controller) {
+          readerAbortRef.current = null
+        }
+        setContextLoading(false)
+      }
     }
   }
 
@@ -520,7 +559,7 @@ export function CitationPanel({
                     variant="outline"
                     onClick={() => {
                       const url = buildSourceViewerHref(contextEvidence.citation)
-                      setContextEvidence(null)
+                      closeInPlaceReader()
                       if (url) navigate(url)
                     }}
                   >
@@ -530,7 +569,7 @@ export function CitationPanel({
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => setContextEvidence(null)}
+                  onClick={closeInPlaceReader}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#647C79] hover:bg-white hover:text-[#172B29]"
                   aria-label="Đóng khung đọc ngữ cảnh"
                 >

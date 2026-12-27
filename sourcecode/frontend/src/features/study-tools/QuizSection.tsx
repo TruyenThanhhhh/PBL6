@@ -179,6 +179,7 @@ export function QuizSection({
   }
 
   const autoSubmitRef = useRef<() => void>(() => {})
+  const autoSubmittedQuizIdRef = useRef<string | null>(null)
   useEffect(() => {
     autoSubmitRef.current = () => {
       if (activeQuiz && !activeQuiz.submitted) {
@@ -188,22 +189,31 @@ export function QuizSection({
     }
   })
 
-  // Bộ đếm thời gian làm bài
+  const resolvedQuizId = activeQuiz?.id ?? null
+  const isActiveQuizSubmitted = Boolean(activeQuiz?.submitted)
+  const isDrilling = Boolean(drillState)
+
+  // Bộ đếm thời gian làm bài (chỉ phụ thuộc trạng thái kích hoạt ổn định, không reset mỗi lần click đáp án)
   useEffect(() => {
-    if (!activeQuiz || activeQuiz.submitted || drillState) return
+    if (!resolvedQuizId || isActiveQuizSubmitted || isDrilling) return
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1)
-      setSecondsLeft((prev) => {
-        if (prev === null) return null
-        if (prev <= 1) {
-          autoSubmitRef.current()
-          return 0
-        }
-        return prev - 1
-      })
+      setSecondsLeft((prev) => (prev === null ? null : Math.max(0, prev - 1)))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [activeQuiz, drillState])
+  }, [resolvedQuizId, isActiveQuizSubmitted, isDrilling])
+
+  // Tách side-effect auto-submit ra khỏi state updater để không bị gọi 2 lần dưới React StrictMode
+  useEffect(() => {
+    if (secondsLeft !== 0) {
+      autoSubmittedQuizIdRef.current = null
+      return
+    }
+    if (!resolvedQuizId || isActiveQuizSubmitted || isDrilling) return
+    if (autoSubmittedQuizIdRef.current === resolvedQuizId) return
+    autoSubmittedQuizIdRef.current = resolvedQuizId
+    autoSubmitRef.current()
+  }, [secondsLeft, resolvedQuizId, isActiveQuizSubmitted, isDrilling])
 
   const runGenerateQuiz = async (customFocus?: string) => {
     const usedFocus = customFocus !== undefined ? customFocus : focusPrompt
