@@ -20,6 +20,48 @@ class AuthSessionExpiredError extends Error {
   }
 }
 
+export class BackendHttpError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = "BackendHttpError"
+    this.status = status
+  }
+}
+
+async function parseBackendHttpError(res: Response): Promise<string> {
+  let rawText = ""
+  try {
+    rawText = (await res.text()).trim()
+  } catch {
+    rawText = ""
+  }
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText) as { detail?: unknown; message?: unknown }
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail.trim()
+      }
+      if (Array.isArray(parsed.detail)) {
+        const joined = parsed.detail
+          .map((item) =>
+            typeof item === "object" && item && "msg" in item ? String(item.msg) : String(item),
+          )
+          .filter(Boolean)
+          .join("; ")
+        if (joined) return joined
+      }
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim()
+      }
+    } catch {
+      // Phản hồi lỗi không phải JSON — giữ nguyên chuỗi lỗi thật từ backend
+    }
+    return rawText
+  }
+  return `Lỗi máy chủ AI (HTTP ${res.status})`
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ""
 
 /**
@@ -254,112 +296,131 @@ export function getModeDescriptor(mode: AIMode): AIModeDescriptor {
 async function tryStreamOrQueryBackend(
   req: SendChatRequest,
 ): Promise<{ result: ChatResult & { action_result?: ChatActionArtifact | null; reasoning_steps?: ReasoningStepTrace[] }; streamed: boolean }> {
-  try {
-    const res = await fetch(`${API_BASE}/api/v1/chat/stream`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream, application/x-ndjson, application/json",
-        ...authHeaders(),
-      },
-      body: JSON.stringify({
-        conversation_id: req.conversationId,
-        workspace_id: req.workspaceId,
-        notebook_id: req.notebookScopeId ?? undefined,
-        document_ids: req.attachedDocumentIds?.length ? req.attachedDocumentIds : undefined,
-        query: req.query,
-        model: req.modelId,
-        mode: req.mode,
-        reasoning_mode: req.reasoningMode ?? "auto",
-        selected_document_id: req.selectedDocumentId ?? undefined,
-        history: req.history?.length ? req.history.slice(-10) : undefined,
-        image_base64: req.imageBase64 ?? undefined,
-        image_mime_type: req.imageMimeType ?? undefined,
-      }),
-      signal: req.signal,
-    })
+  const res = await fetch(`${API_BASE}/api/v1/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/x-ndjson, application/json",
+      ...authHeaders(),
+    },
+    body: JSON.stringify({
+      conversation_id: req.conversationId,
+      workspace_id: req.workspaceId,
+      notebook_id: req.notebookScopeId ?? undefined,
+      document_ids: req.attachedDocumentIds?.length ? req.attachedDocumentIds : undefined,
+      query: req.query,
+      model: req.modelId,
+      mode: req.mode,
+      reasoning_mode: req.reasoningMode ?? "auto",
+      selected_document_id: req.selectedDocumentId ?? undefined,
+      history: req.history?.length ? req.history.slice(-10) : undefined,
+      image_base64: req.imageBase64 ?? undefined,
+      image_mime_type: req.imageMimeType ?? undefined,
+    }),
+    signal: req.signal,
+  })
 
-    if (res.status === 401) {
-      clearSession()
-      throw new AuthSessionExpiredError()
-    }
+  if (res.status === 401) {
+    clearSession()
+    throw new AuthSessionExpiredError()
+  }
 
-    const contentType = res.headers.get("content-type") ?? ""
-    if (
-      res.ok &&
-      res.body &&
-      (contentType.includes("text/event-stream") || contentType.includes("application/x-ndjson"))
-    ) {
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let accumulated = ""
-      let lineBuffer = ""
-      let citations: ChatResult["citations"] = []
-      let actionResult: ChatActionArtifact | null = null
-      const reasoningSteps: ReasoningStepTrace[] = []
-      let engine = "backend_stream"
-      let modelUsed = req.modelId
-      let latencySeconds: number | undefined
+  // Chỉ fallback sang /api/v1/chat/query khi endpoint /stream chưa tồn tại (404/405).
+  // Mọi lỗi 4xx/5xx khác (400, 403, 422, 429, 500...) phải báo thẳng để tránh double-submit LLM.
+  if (!res.ok && res.status !== 404 && res.status !== 405) {
+    throw new BackendHttpError(await parseBackendHttpError(res), res.status)
+  }
 
-      const processSseLine = (rawLine: string) => {
-        const trimmed = rawLine.trim()
-        if (!trimmed) return
-        const cleaned = trimmed.startsWith("data:") ? trimmed.slice(5).trim() : trimmed
-        if (!cleaned || cleaned === "[DONE]") return
-        try {
-          const parsed = JSON.parse(cleaned) as {
-            delta?: string
-            answer?: string
-            citations?: ChatResult["citations"]
-            engine?: string
-            model_used?: string
-            latency_seconds?: number
-            stage?: string
-            stage_label?: string
-            reasoning_step?: ReasoningStepTrace
-            action_result?: ChatActionArtifact | null
-          }
-          let hasProgress = false
-          if (Array.isArray(parsed.citations)) {
-            citations = parsed.citations
-            hasProgress = true
-          }
-          if (parsed.reasoning_step) {
-            reasoningSteps.push(parsed.reasoning_step)
-            hasProgress = true
-          }
-          if (parsed.action_result) {
-            actionResult = parsed.action_result
-            hasProgress = true
-          }
-          if (parsed.stage || parsed.stage_label) {
-            hasProgress = true
-          }
-          if (hasProgress) {
-            req.onStreamProgress?.({
-              stage: parsed.stage,
-              stageLabel: parsed.stage_label,
-              citations: Array.isArray(parsed.citations) ? mapBackendCitations(parsed.citations) : undefined,
-              reasoningStep: parsed.reasoning_step,
-              actionArtifact: parsed.action_result ?? undefined,
-            })
-          }
-          if (typeof parsed.delta === "string") {
-            accumulated += parsed.delta
-            req.onStreamChunk?.(accumulated)
-          } else if (typeof parsed.answer === "string") {
-            accumulated = parsed.answer
-            req.onStreamChunk?.(accumulated)
-          }
-          if (parsed.engine) engine = parsed.engine
-          if (parsed.model_used) modelUsed = parsed.model_used
-          if (typeof parsed.latency_seconds === "number") latencySeconds = parsed.latency_seconds
-        } catch {
-          accumulated += cleaned
-          req.onStreamChunk?.(accumulated)
-        }
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase()
+  const isSse = contentType.includes("text/event-stream")
+  const isNdjson = contentType.includes("application/x-ndjson")
+
+  if (res.ok && res.body && (isSse || isNdjson)) {
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let accumulated = ""
+    let lineBuffer = ""
+    let citations: ChatResult["citations"] = []
+    let actionResult: ChatActionArtifact | null = null
+    const reasoningSteps: ReasoningStepTrace[] = []
+    let engine = "backend_stream"
+    let modelUsed = req.modelId
+    let latencySeconds: number | undefined
+
+    const processSseLine = (rawLine: string) => {
+      const trimmed = rawLine.trim()
+      if (!trimmed || trimmed.startsWith(":")) return
+      let cleaned = trimmed
+      if (isSse) {
+        if (!trimmed.startsWith("data:")) return
+        cleaned = trimmed.slice(5).trim()
+      } else if (trimmed.startsWith("data:")) {
+        cleaned = trimmed.slice(5).trim()
+      }
+      if (!cleaned || cleaned === "[DONE]") return
+
+      let parsed: {
+        delta?: string
+        answer?: string
+        error?: string
+        citations?: ChatResult["citations"]
+        engine?: string
+        model_used?: string
+        latency_seconds?: number
+        stage?: string
+        stage_label?: string
+        reasoning_step?: ReasoningStepTrace
+        action_result?: ChatActionArtifact | null
+      }
+      try {
+        parsed = JSON.parse(cleaned)
+      } catch {
+        // Bỏ qua dòng SSE/JSON không hợp lệ — tuyệt đối không nối rác giao thức vào câu trả lời AI
+        return
       }
 
+      if (typeof parsed.error === "string" && parsed.error.trim() && !accumulated) {
+        throw new BackendHttpError(parsed.error.trim(), 500)
+      }
+
+      let hasProgress = false
+      if (Array.isArray(parsed.citations)) {
+        citations = parsed.citations
+        hasProgress = true
+      }
+      if (parsed.reasoning_step) {
+        reasoningSteps.push(parsed.reasoning_step)
+        hasProgress = true
+      }
+      if (parsed.action_result) {
+        actionResult = parsed.action_result
+        hasProgress = true
+      }
+      if (parsed.stage || parsed.stage_label) {
+        hasProgress = true
+      }
+      if (hasProgress) {
+        req.onStreamProgress?.({
+          stage: parsed.stage,
+          stageLabel: parsed.stage_label,
+          citations: Array.isArray(parsed.citations) ? mapBackendCitations(parsed.citations) : undefined,
+          reasoningStep: parsed.reasoning_step,
+          actionArtifact: parsed.action_result ?? undefined,
+        })
+      }
+      if (typeof parsed.delta === "string") {
+        accumulated += parsed.delta
+        req.onStreamChunk?.(accumulated)
+      } else if (typeof parsed.answer === "string") {
+        accumulated = parsed.answer
+        req.onStreamChunk?.(accumulated)
+      }
+      if (parsed.engine) engine = parsed.engine
+      if (parsed.model_used) modelUsed = parsed.model_used
+      if (typeof parsed.latency_seconds === "number") latencySeconds = parsed.latency_seconds
+    }
+
+    try {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
@@ -372,37 +433,38 @@ async function tryStreamOrQueryBackend(
       }
       lineBuffer += decoder.decode()
       if (lineBuffer.trim()) {
-        processSseLine(lineBuffer)
+        for (const tailLine of lineBuffer.split("\n")) {
+          processSseLine(tailLine)
+        }
       }
+    } finally {
+      reader.releaseLock()
+    }
 
-      return {
-        result: {
-          answer: accumulated,
-          citations,
-          engine,
-          model_used: modelUsed,
-          latency_seconds: latencySeconds,
-          action_result: actionResult,
-          reasoning_steps: reasoningSteps,
-        },
-        streamed: true,
-      }
+    return {
+      result: {
+        answer: accumulated,
+        citations,
+        engine,
+        model_used: modelUsed,
+        latency_seconds: latencySeconds,
+        action_result: actionResult,
+        reasoning_steps: reasoningSteps,
+      },
+      streamed: true,
     }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw err
-    }
-    if (err instanceof AuthSessionExpiredError) {
-      throw err
-    }
-    // Nếu endpoint /stream chưa được backend cung cấp, chuyển sang /api/v1/chat/query chuẩn
+  }
+
+  if (res.ok && contentType.includes("application/json")) {
+    const data = (await res.json()) as ChatResult
+    return { result: data, streamed: false }
   }
 
   if (req.signal?.aborted) {
     throw new DOMException("Đã hủy yêu cầu.", "AbortError")
   }
 
-  const res = await fetch(`${API_BASE}/api/v1/chat/query`, {
+  const queryRes = await fetch(`${API_BASE}/api/v1/chat/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
@@ -421,17 +483,16 @@ async function tryStreamOrQueryBackend(
     signal: req.signal,
   })
 
-  if (res.status === 401) {
+  if (queryRes.status === 401) {
     clearSession()
     throw new AuthSessionExpiredError()
   }
 
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || `HTTP ${res.status}`)
+  if (!queryRes.ok) {
+    throw new BackendHttpError(await parseBackendHttpError(queryRes), queryRes.status)
   }
 
-  const data = (await res.json()) as ChatResult
+  const data = (await queryRes.json()) as ChatResult
   return { result: data, streamed: false }
 }
 
@@ -706,14 +767,17 @@ export async function sendChatMessageService(req: SendChatRequest): Promise<Send
         notebookScopeId: req.notebookScopeId ?? null,
       },
     }
-  } catch (backendError: any) {
+  } catch (backendError: unknown) {
     if (backendError instanceof DOMException && backendError.name === "AbortError") {
       throw backendError
     }
     if (backendError instanceof AuthSessionExpiredError) {
       throw backendError
     }
-    // Nếu backend đang offline, báo lỗi rõ ràng thay vì giả mạo dữ liệu mẫu gây hiểu lầm
+    if (backendError instanceof BackendHttpError) {
+      throw backendError
+    }
+    // Chỉ hiển thị lỗi mất kết nối khi thực sự gặp lỗi mạng (backend offline)
     throw new Error(
       "Không thể kết nối đến máy chủ AI (Backend cổng 8000). Vui lòng đảm bảo server backend đang chạy."
     )

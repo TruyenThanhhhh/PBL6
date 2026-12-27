@@ -51,45 +51,59 @@ export async function streamAiSummaryApi(
   let isMock = false
   let errorMsg: string | undefined
 
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim()
+    if (!line || line.startsWith(":") || !line.startsWith("data:")) return
+    const jsonStr = line.slice(5).trim()
+    if (!jsonStr || jsonStr === "[DONE]") return
+    try {
+      const evt = JSON.parse(jsonStr) as {
+        type?: string
+        title?: string
+        content?: string
+        markdown?: string
+        error?: string
+        is_mock?: boolean
+      }
+      if (evt.title) title = evt.title
+      if (typeof evt.is_mock === "boolean") isMock = evt.is_mock
+      if (evt.type === "token" && evt.content) {
+        markdown += evt.content
+        onProgress?.(markdown, title)
+      } else if (evt.type === "done") {
+        if (typeof evt.markdown === "string") {
+          markdown = evt.markdown
+        }
+        onProgress?.(markdown, title)
+      } else if (evt.type === "error") {
+        errorMsg = evt.error || "Quá trình sinh tóm tắt gặp lỗi."
+        isMock = true
+      }
+    } catch {
+      // Bỏ qua dòng SSE không hợp lệ
+    }
+  }
 
-    for (const rawLine of lines) {
-      const line = rawLine.trim()
-      if (!line.startsWith("data:")) continue
-      const jsonStr = line.slice(5).trim()
-      if (!jsonStr) continue
-      try {
-        const evt = JSON.parse(jsonStr) as {
-          type?: string
-          title?: string
-          content?: string
-          markdown?: string
-          error?: string
-          is_mock?: boolean
-        }
-        if (evt.title) title = evt.title
-        if (typeof evt.is_mock === "boolean") isMock = evt.is_mock
-        if (evt.type === "token" && evt.content) {
-          markdown += evt.content
-          onProgress?.(markdown, title)
-        } else if (evt.type === "done") {
-          if (typeof evt.markdown === "string") {
-            markdown = evt.markdown
-          }
-          onProgress?.(markdown, title)
-        } else if (evt.type === "error") {
-          errorMsg = evt.error || "Quá trình sinh tóm tắt gặp lỗi."
-          isMock = true
-        }
-      } catch {
-        // Bỏ qua dòng SSE không hợp lệ
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split("\n")
+      buffer = lines.pop() ?? ""
+
+      for (const rawLine of lines) {
+        processLine(rawLine)
       }
     }
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      for (const tailLine of buffer.split("\n")) {
+        processLine(tailLine)
+      }
+    }
+  } finally {
+    reader.releaseLock()
   }
 
   return {
