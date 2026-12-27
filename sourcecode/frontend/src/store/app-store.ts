@@ -87,6 +87,10 @@ interface AppState {
   notes: Note[]
   savedSummaries: SavedSummary[]
   conversations: Conversation[]
+  conversationMessagePagination: Record<
+    string,
+    { total: number; hasMore: boolean; offset: number }
+  >
   researchProjects: ResearchProject[]
   quizzes: Quiz[]
   flashcards: Flashcard[]
@@ -163,6 +167,10 @@ interface AppState {
   replaceConversationsFromBackend: (convs: Conversation[]) => void
   setConversationMessages: (convId: string, messages: ChatMessage[]) => void
   prependConversationMessages: (convId: string, olderMessages: ChatMessage[]) => void
+  setConversationMessagePagination: (
+    convId: string,
+    meta: { total: number; hasMore: boolean; offset: number },
+  ) => void
   appendMessage: (conversationId: string, message: ChatMessage) => void
   updateMessage: (conversationId: string, messageId: string, patch: Partial<ChatMessage>) => void
 
@@ -227,6 +235,7 @@ export const useAppStore = create<AppState>()(
       notes: seedNotes,
       savedSummaries: [],
       conversations: seedConversations,
+      conversationMessagePagination: {},
       researchProjects: seedResearch,
       quizzes: seedQuizzes,
       flashcards: seedFlashcards,
@@ -432,7 +441,14 @@ export const useAppStore = create<AppState>()(
           conversations: get().conversations.map((c) => (c.id === id ? { ...c, title } : c)),
         }),
       deleteConversation: (id) =>
-        set({ conversations: get().conversations.filter((c) => c.id !== id) }),
+        set((state) => {
+          const restPagination = { ...state.conversationMessagePagination }
+          delete restPagination[id]
+          return {
+            conversations: state.conversations.filter((c) => c.id !== id),
+            conversationMessagePagination: restPagination,
+          }
+        }),
       replaceConversationsFromBackend: (rows) => {
         const existingMap = new Map(get().conversations.map((c) => [c.id, c.messages]))
         const updated = rows.map((r) => ({
@@ -456,13 +472,33 @@ export const useAppStore = create<AppState>()(
             return { ...c, messages: [...uniqueOlder, ...c.messages] }
           }),
         }),
+      setConversationMessagePagination: (convId, meta) =>
+        set((state) => ({
+          conversationMessagePagination: {
+            ...state.conversationMessagePagination,
+            [convId]: meta,
+          },
+        })),
       appendMessage: (conversationId, message) =>
-        set({
-          conversations: get().conversations.map((c) =>
-            c.id === conversationId
-              ? { ...c, updatedAt: nowIso(), messages: [...c.messages, message] }
-              : c,
-          ),
+        set((state) => {
+          const prevMeta = state.conversationMessagePagination[conversationId]
+          return {
+            conversations: state.conversations.map((c) =>
+              c.id === conversationId
+                ? { ...c, updatedAt: nowIso(), messages: [...c.messages, message] }
+                : c,
+            ),
+            conversationMessagePagination: prevMeta
+              ? {
+                  ...state.conversationMessagePagination,
+                  [conversationId]: {
+                    ...prevMeta,
+                    total: prevMeta.total + 1,
+                    offset: prevMeta.offset + 1,
+                  },
+                }
+              : state.conversationMessagePagination,
+          }
         }),
       updateMessage: (conversationId, messageId, patch) =>
         set({

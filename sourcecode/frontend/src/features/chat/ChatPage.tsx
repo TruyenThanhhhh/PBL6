@@ -54,6 +54,8 @@ export function ChatPage() {
   const deleteConversation = useAppStore((s) => s.deleteConversation)
   const setConversationMessages = useAppStore((s) => s.setConversationMessages)
   const prependConversationMessages = useAppStore((s) => s.prependConversationMessages)
+  const messagePagination = useAppStore((s) => s.conversationMessagePagination)
+  const setConversationMessagePagination = useAppStore((s) => s.setConversationMessagePagination)
 
   const saveNote = useAppStore((s) => s.saveNote)
   const notes = useAppStore((s) => s.notes)
@@ -89,9 +91,6 @@ export function ChatPage() {
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
   const [loadingConvId, setLoadingConvId] = useState<string | null>(null)
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
-  const [messagePagination, setMessagePagination] = useState<
-    Record<string, { total: number; hasMore: boolean; offset: number }>
-  >({})
   const loadedConvIdsRef = useRef<Set<string>>(new Set())
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -122,19 +121,25 @@ export function ChatPage() {
     return wsConversations[0] ?? null
   }, [wsConversations, conversationId])
 
+  const activeMsgPagination = conversation?.id ? messagePagination[conversation.id] : undefined
+
   useEffect(() => {
     const convId = conversation?.id
     if (!convId || !getAuthToken()) return
-    if (loadedConvIdsRef.current.has(convId)) return
-    if (conversation.messages.length > 0) {
+    const hasPaginationMeta = Boolean(messagePagination[convId])
+    if (loadedConvIdsRef.current.has(convId) && hasPaginationMeta) return
+    if (conversation.messages.length > 0 && hasPaginationMeta) {
       loadedConvIdsRef.current.add(convId)
       return
     }
 
     let active = true
-    Promise.resolve().then(() => {
-      if (active) setLoadingConvId(convId)
-    })
+    const alreadyHasMessages = conversation.messages.length > 0
+    if (!alreadyHasMessages) {
+      Promise.resolve().then(() => {
+        if (active) setLoadingConvId(convId)
+      })
+    }
     fetchConversationMessagesPage(convId, {
       limit: MESSAGES_PAGE_SIZE,
       offset: 0,
@@ -143,15 +148,17 @@ export function ChatPage() {
       .then((page) => {
         if (active) {
           loadedConvIdsRef.current.add(convId)
-          setConversationMessages(convId, page.items)
-          setMessagePagination((prev) => ({
-            ...prev,
-            [convId]: {
-              total: page.total,
-              hasMore: page.hasMore,
-              offset: page.items.length,
-            },
-          }))
+          if (!alreadyHasMessages) {
+            setConversationMessages(convId, page.items)
+          }
+          const loadedCount = alreadyHasMessages
+            ? Math.max(conversation.messages.length, page.items.length)
+            : page.items.length
+          setConversationMessagePagination(convId, {
+            total: page.total,
+            hasMore: loadedCount < page.total,
+            offset: loadedCount,
+          })
           setLoadingConvId((cur) => (cur === convId ? null : cur))
         }
       })
@@ -164,9 +171,13 @@ export function ChatPage() {
       active = false
       setLoadingConvId((cur) => (cur === convId ? null : cur))
     }
-  }, [conversation?.id, conversation?.messages.length, setConversationMessages])
-
-  const activeMsgPagination = conversation?.id ? messagePagination[conversation.id] : undefined
+  }, [
+    conversation?.id,
+    conversation?.messages.length,
+    messagePagination,
+    setConversationMessages,
+    setConversationMessagePagination,
+  ])
 
   const handleLoadOlderMessages = async () => {
     const convId = conversation?.id
@@ -180,14 +191,12 @@ export function ChatPage() {
         order: "desc",
       })
       prependConversationMessages(convId, page.items)
-      setMessagePagination((prev) => ({
-        ...prev,
-        [convId]: {
-          total: page.total,
-          hasMore: page.hasMore,
-          offset: nextOffset + page.items.length,
-        },
-      }))
+      const nextLoaded = nextOffset + page.items.length
+      setConversationMessagePagination(convId, {
+        total: page.total,
+        hasMore: page.hasMore && nextLoaded < page.total,
+        offset: nextLoaded,
+      })
     } catch {
       toast({ title: "Không thể tải thêm tin nhắn cũ hơn lúc này", tone: "error" })
     } finally {
@@ -247,9 +256,15 @@ export function ChatPage() {
     onRenameConversation: handleRenameConversation,
   })
 
+  const lastMessageId =
+    conversation && conversation.messages.length > 0
+      ? conversation.messages[conversation.messages.length - 1].id
+      : null
+
   useEffect(() => {
+    if (!lastMessageId && !busy) return
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [conversation?.messages.length, busy])
+  }, [lastMessageId, busy])
 
   const lastAssistant = useMemo(
     () => [...(conversation?.messages ?? [])].reverse().find((m) => m.role === "assistant"),

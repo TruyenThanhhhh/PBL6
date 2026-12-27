@@ -12,7 +12,7 @@ from app.services.resource_scope import assert_workspace_references
 from app.services.research_service import (
     assert_research_project_scope,
     delete_research_project_record,
-    list_workspace_research_projects,
+    list_workspace_research_projects_page,
     stream_research_synthesis,
     synthesize_research_project_sync,
     update_research_project_record,
@@ -60,18 +60,10 @@ def get_workspace_research_projects(
     offset: int = Query(default=0, ge=0),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    projects = list_workspace_research_projects(workspace_id, user["id"])
-    if projects is None:
+    page = list_workspace_research_projects_page(workspace_id, user["id"], limit=limit, offset=offset)
+    if page is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy workspace")
-    total = len(projects)
-    paged = projects[offset : offset + limit]
-    return {
-        "projects": paged,
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-        "has_more": (offset + len(paged)) < total,
-    }
+    return page
 
 
 @router.post("/workspaces/{workspace_id}/research/stream")
