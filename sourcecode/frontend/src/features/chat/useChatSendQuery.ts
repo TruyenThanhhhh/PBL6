@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { createConversationApi } from "@/services/api"
 import { getAuthToken } from "@/services/auth-service"
@@ -22,7 +22,6 @@ export function useChatSendQuery({
   conversation,
   workspaceDocuments,
   selectedNotebookId,
-  attachedDocIds,
   scopedAttachedDocIds,
   attachedImage,
   reasoningMode,
@@ -38,7 +37,6 @@ export function useChatSendQuery({
   conversation: Conversation | null
   workspaceDocuments: KnowledgeDocument[]
   selectedNotebookId: string | null
-  attachedDocIds: string[]
   scopedAttachedDocIds: string[]
   attachedImage: ChatImageAttachment | null
   reasoningMode: ReasoningMode
@@ -61,10 +59,42 @@ export function useChatSendQuery({
   const toast = useAppStore((s) => s.toast)
 
   const [busy, setBusy] = useState(false)
+  const [prevWsId, setPrevWsId] = useState(currentWsId)
+  if (prevWsId !== currentWsId) {
+    setPrevWsId(currentWsId)
+    setBusy(false)
+  }
   const abortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+  const activeWsIdRef = useRef(currentWsId)
+  const cancelledByUserRef = useRef(false)
+
+  useEffect(() => {
+    activeWsIdRef.current = currentWsId
+    return () => {
+      if (abortRef.current) {
+        cancelledByUserRef.current = false
+        abortRef.current.abort()
+        abortRef.current = null
+      }
+    }
+  }, [currentWsId])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (abortRef.current) {
+        cancelledByUserRef.current = false
+        abortRef.current.abort()
+        abortRef.current = null
+      }
+    }
+  }, [])
 
   const handleCancelRequest = () => {
     if (abortRef.current) {
+      cancelledByUserRef.current = true
       abortRef.current.abort()
       abortRef.current = null
     }
@@ -161,20 +191,25 @@ export function useChatSendQuery({
       })
     }
 
+    const reqWsId = currentWsId
     setBusy(true)
     const controller = new AbortController()
     abortRef.current = controller
+    cancelledByUserRef.current = false
     const collectedSteps: ReasoningStepTrace[] = []
+    const isStale = () =>
+      controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId
     const streamBatcher = createStreamDeltaBatcher<string>((batchedPartial) => {
+      if (isStale()) return
       updateMessage(convId, assistantId, { content: batchedPartial, streaming: true })
     }, 50)
 
     try {
       const { message } = await sendChatMessageService({
         conversationId: convId,
-        workspaceId: currentWsId,
+        workspaceId: reqWsId,
         notebookScopeId: selectedNotebookId,
-        attachedDocumentIds: attachedDocIds,
+        attachedDocumentIds: scopedAttachedDocIds,
         query: effectiveQuery,
         mode,
         reasoningMode,
@@ -186,6 +221,7 @@ export function useChatSendQuery({
         imageMimeType: currentImage?.mimeType,
         signal: controller.signal,
         onStreamProgress: ({ stage, stageLabel, citations: earlyCitations, reasoningStep, actionArtifact }) => {
+          if (isStale()) return
           if (reasoningStep) collectedSteps.push(reasoningStep)
           updateMessage(convId, assistantId, {
             ...(earlyCitations ? { citations: earlyCitations } : {}),
@@ -197,16 +233,19 @@ export function useChatSendQuery({
           })
         },
         onStreamChunk: (partial) => {
+          if (isStale()) return
           streamBatcher.push(partial)
         },
       })
       streamBatcher.flushNow()
 
+      if (isStale()) return
+
       if (message.actionArtifact?.action_type === "create_quiz" && message.actionArtifact.quiz) {
         const qData = message.actionArtifact.quiz
         upsertQuiz({
           id: String(qData.id ?? message.actionArtifact.artifact_id ?? uid("quiz")),
-          workspaceId: currentWsId,
+          workspaceId: reqWsId,
           documentId: (qData.documentId as string | null) ?? null,
           documentName: (qData.documentName as string | null) ?? null,
           title: String(qData.title ?? message.actionArtifact.title ?? "Quiz AI"),
@@ -225,7 +264,7 @@ export function useChatSendQuery({
         const nowTime = nowIso()
         upsertFlashcardDeck({
           id: String(dData.id ?? message.actionArtifact.artifact_id ?? uid("deck")),
-          workspaceId: currentWsId,
+          workspaceId: reqWsId,
           documentId: (dData.documentId as string | null) ?? null,
           documentName: (dData.documentName as string | null) ?? null,
           title: String(dData.title ?? message.actionArtifact.title ?? "Flashcards AI"),
@@ -254,13 +293,19 @@ export function useChatSendQuery({
       }
     } catch (err) {
       streamBatcher.cancel()
-      if (err instanceof DOMException && err.name === "AbortError") {
-        updateMessage(convId, assistantId, {
-          content: "*(Đã dừng tạo câu trả lời)*",
-          streaming: false,
-          isMock: !backendOnline,
-        })
-      } else {
+      const isAbort = err instanceof DOMException && err.name === "AbortError"
+      if (isAbort || controller.signal.aborted) {
+        if (cancelledByUserRef.current && mountedRef.current && activeWsIdRef.current === reqWsId) {
+          updateMessage(convId, assistantId, {
+            content: "*(Đã dừng tạo câu trả lời)*",
+            streaming: false,
+            isMock: !backendOnline,
+          })
+        } else {
+          // Chuyển trang hoặc đổi workspace: dừng trạng thái streaming mà không bật toast hay ghi đè nội dung
+          updateMessage(convId, assistantId, { streaming: false })
+        }
+      } else if (mountedRef.current && activeWsIdRef.current === reqWsId) {
         const errMsg = err instanceof Error ? err.message : String(err)
         updateMessage(convId, assistantId, {
           content: "",
@@ -271,8 +316,12 @@ export function useChatSendQuery({
       }
     } finally {
       streamBatcher.cancel()
-      setBusy(false)
-      abortRef.current = null
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        if (mountedRef.current) {
+          setBusy(false)
+        }
+      }
     }
   }
 

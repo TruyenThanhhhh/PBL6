@@ -10,7 +10,7 @@ import { request, type PaginatedResult } from "./client"
 
 export async function fetchConversationsPage(
   workspaceId: string,
-  options?: { limit?: number; offset?: number },
+  options?: { limit?: number; offset?: number; signal?: AbortSignal },
 ): Promise<PaginatedResult<Conversation>> {
   const params = new URLSearchParams()
   if (options?.limit != null) params.set("limit", String(options.limit))
@@ -22,7 +22,9 @@ export async function fetchConversationsPage(
     limit?: number
     offset?: number
     has_more?: boolean
-  }>(`/api/v1/workspaces/${workspaceId}/conversations${qs}`)
+  }>(`/api/v1/workspaces/${workspaceId}/conversations${qs}`, {
+    signal: options?.signal,
+  })
   const items = (data.conversations ?? []).map((c) => ({
     id: String(c.id),
     workspaceId: String(c.workspaceId ?? workspaceId),
@@ -38,8 +40,11 @@ export async function fetchConversationsPage(
   return { items, total, limit, offset, hasMore }
 }
 
-export async function fetchConversations(workspaceId: string): Promise<Conversation[]> {
-  const page = await fetchConversationsPage(workspaceId, { limit: 100, offset: 0 })
+export async function fetchConversations(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<Conversation[]> {
+  const page = await fetchConversationsPage(workspaceId, { limit: 100, offset: 0, signal })
   return page.items
 }
 
@@ -69,7 +74,7 @@ export async function createConversationApi(
 
 export async function fetchConversationMessagesPage(
   conversationId: string,
-  options?: { limit?: number; offset?: number; order?: "asc" | "desc" },
+  options?: { limit?: number; offset?: number; order?: "asc" | "desc"; signal?: AbortSignal },
 ): Promise<PaginatedResult<ChatMessage>> {
   const params = new URLSearchParams()
   if (options?.limit != null) params.set("limit", String(options.limit))
@@ -82,7 +87,9 @@ export async function fetchConversationMessagesPage(
     limit?: number
     offset?: number
     has_more?: boolean
-  }>(`/api/v1/conversations/${conversationId}/messages${qs}`)
+  }>(`/api/v1/conversations/${conversationId}/messages${qs}`, {
+    signal: options?.signal,
+  })
   const items = (data.messages ?? []).map((m) => ({
     id: String(m.id),
     role: (m.role as "user" | "assistant") || "user",
@@ -103,8 +110,15 @@ export async function fetchConversationMessagesPage(
   return { items, total, limit, offset, hasMore }
 }
 
-export async function fetchConversationMessages(conversationId: string): Promise<ChatMessage[]> {
-  const page = await fetchConversationMessagesPage(conversationId, { limit: 100, offset: 0 })
+export async function fetchConversationMessages(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  const page = await fetchConversationMessagesPage(conversationId, {
+    limit: 100,
+    offset: 0,
+    signal,
+  })
   return page.items
 }
 

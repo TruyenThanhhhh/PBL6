@@ -146,7 +146,7 @@ interface AppState {
   addDocument: (doc: KnowledgeDocument) => void
   updateDocument: (id: string, patch: Partial<KnowledgeDocument>) => void
   deleteDocument: (id: string) => void
-  replaceDocumentsFromBackend: (docs: KnowledgeDocument[]) => void
+  replaceDocumentsFromBackend: (docs: KnowledgeDocument[], workspaceId?: string) => void
   mergeWorkspaceDocumentsFromBackend: (
     workspaceId: string,
     docs: KnowledgeDocument[],
@@ -164,7 +164,7 @@ interface AppState {
   createConversation: (workspaceId: string, title?: string) => Conversation
   renameConversation: (id: string, title: string) => void
   deleteConversation: (id: string) => void
-  replaceConversationsFromBackend: (convs: Conversation[]) => void
+  replaceConversationsFromBackend: (convs: Conversation[], workspaceId?: string) => void
   setConversationMessages: (convId: string, messages: ChatMessage[]) => void
   prependConversationMessages: (convId: string, olderMessages: ChatMessage[]) => void
   setConversationMessagePagination: (
@@ -371,7 +371,15 @@ export const useAppStore = create<AppState>()(
         })
         get().log("Đã xóa một tài liệu", "document")
       },
-      replaceDocumentsFromBackend: (docs) => set({ documents: docs }),
+      replaceDocumentsFromBackend: (docs, workspaceId) =>
+        set({
+          documents: workspaceId
+            ? [
+                ...docs,
+                ...get().documents.filter((d) => d.workspaceId !== workspaceId && !d.mock),
+              ]
+            : docs,
+        }),
       mergeWorkspaceDocumentsFromBackend: (workspaceId, docs, replace = false) => {
         const current = get().documents
         const otherWsDocs = current.filter((d) => d.workspaceId !== workspaceId)
@@ -449,13 +457,24 @@ export const useAppStore = create<AppState>()(
             conversationMessagePagination: restPagination,
           }
         }),
-      replaceConversationsFromBackend: (rows) => {
-        const existingMap = new Map(get().conversations.map((c) => [c.id, c.messages]))
+      replaceConversationsFromBackend: (rows, workspaceId) => {
+        const currentList = get().conversations
+        const existingMap = new Map(currentList.map((c) => [c.id, c.messages]))
         const updated = rows.map((r) => ({
           ...r,
           messages: (existingMap.get(r.id)?.length ?? 0) > 0 ? existingMap.get(r.id)! : r.messages,
         }))
-        set({ conversations: updated })
+        if (!workspaceId) {
+          set({ conversations: updated })
+          return
+        }
+        const validWsIds = new Set(get().workspaces.map((w) => w.id))
+        const others = currentList.filter(
+          (c) =>
+            c.workspaceId !== workspaceId &&
+            (validWsIds.size === 0 || validWsIds.has(c.workspaceId)),
+        )
+        set({ conversations: [...updated, ...others] })
       },
       setConversationMessages: (convId, messages) =>
         set({

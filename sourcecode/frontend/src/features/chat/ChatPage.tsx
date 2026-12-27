@@ -97,6 +97,15 @@ export function ChatPage() {
   const currentWorkspace = workspaces.find((w) => w.id === currentWs) ?? workspaces[0]
   const currentWsId = currentWorkspace?.id ?? "ws_default"
 
+  // Reset trạng thái tài liệu / notebook đính kèm khi người dùng chuyển Workspace
+  const [prevWsId, setPrevWsId] = useState(currentWsId)
+  if (prevWsId !== currentWsId) {
+    setPrevWsId(currentWsId)
+    setAttachedDocIds([])
+    setSelectedNotebookId(null)
+    setAttachedImage(null)
+  }
+
   const workspaceNotebooks = useMemo(
     () => notebooks.filter((n) => n.workspaceId === currentWsId),
     [notebooks, currentWsId],
@@ -134,6 +143,7 @@ export function ChatPage() {
     }
 
     let active = true
+    const controller = new AbortController()
     const alreadyHasMessages = conversation.messages.length > 0
     if (!alreadyHasMessages) {
       Promise.resolve().then(() => {
@@ -144,9 +154,10 @@ export function ChatPage() {
       limit: MESSAGES_PAGE_SIZE,
       offset: 0,
       order: "desc",
+      signal: controller.signal,
     })
       .then((page) => {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           loadedConvIdsRef.current.add(convId)
           if (!alreadyHasMessages) {
             setConversationMessages(convId, page.items)
@@ -163,12 +174,14 @@ export function ChatPage() {
         }
       })
       .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return
         console.error("Failed to load conversation messages:", err)
         if (active) setLoadingConvId((cur) => (cur === convId ? null : cur))
       })
 
     return () => {
       active = false
+      controller.abort()
       setLoadingConvId((cur) => (cur === convId ? null : cur))
     }
   }, [
@@ -223,6 +236,13 @@ export function ChatPage() {
     () => attachedDocIds.filter((id) => workspaceDocuments.some((d) => d.id === id)),
     [attachedDocIds, workspaceDocuments],
   )
+  const scopedNotebookId = useMemo(
+    () =>
+      selectedNotebookId && workspaceNotebooks.some((n) => n.id === selectedNotebookId)
+        ? selectedNotebookId
+        : null,
+    [selectedNotebookId, workspaceNotebooks],
+  )
 
   const handleRenameConversation = async (convId: string, newTitle: string) => {
     renameConversation(convId, newTitle)
@@ -239,8 +259,7 @@ export function ChatPage() {
     currentWsId,
     conversation,
     workspaceDocuments,
-    selectedNotebookId,
-    attachedDocIds,
+    selectedNotebookId: scopedNotebookId,
     scopedAttachedDocIds,
     attachedImage,
     reasoningMode,
@@ -365,7 +384,7 @@ export function ChatPage() {
     conversation,
     workspaceNotebooks,
     workspaceDocuments,
-    selectedNotebookId,
+    selectedNotebookId: scopedNotebookId,
     scopedAttachedDocIds,
     backendOnline: status.backendOnline,
     findPrecedingUserPrompt: getPrecedingUserPrompt,
@@ -386,8 +405,8 @@ export function ChatPage() {
     saveNote,
     toast,
     currentWsId,
-    selectedNotebookId,
-    attachedDocIds,
+    scopedNotebookId,
+    scopedAttachedDocIds,
   })
   useEffect(() => {
     stableHandlersRef.current = {
@@ -398,8 +417,8 @@ export function ChatPage() {
       saveNote,
       toast,
       currentWsId,
-      selectedNotebookId,
-      attachedDocIds,
+      scopedNotebookId,
+      scopedAttachedDocIds,
     }
   })
 
@@ -442,8 +461,8 @@ export function ChatPage() {
     cur.saveNote({
       id: uid("note"),
       workspaceId: cur.currentWsId,
-      notebookId: cur.selectedNotebookId,
-      documentId: cur.attachedDocIds[0] ?? null,
+      notebookId: cur.scopedNotebookId,
+      documentId: cur.scopedAttachedDocIds[0] ?? null,
       title,
       content,
       updatedAt: nowIso(),
@@ -484,7 +503,7 @@ export function ChatPage() {
       <ChatSourcesSidePane
         open={sourcesOpen}
         workspaceId={currentWsId}
-        notebookId={selectedNotebookId}
+        notebookId={scopedNotebookId}
         documents={workspaceDocuments}
         attachedDocIds={scopedAttachedDocIds}
         busy={busy}
@@ -592,7 +611,7 @@ export function ChatPage() {
             onModelChange={handleModelChange}
             currentWorkspace={currentWorkspace}
             notebooks={workspaceNotebooks}
-            selectedNotebookId={selectedNotebookId}
+            selectedNotebookId={scopedNotebookId}
             onSelectNotebook={setSelectedNotebookId}
             workspaceDocuments={workspaceDocuments}
             attachedDocIds={scopedAttachedDocIds}
