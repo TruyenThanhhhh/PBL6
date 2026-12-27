@@ -346,7 +346,8 @@ export function WorkspaceHubPage() {
               const isBackendOnly = Boolean(status.backendOnline && !status.ollamaRunning)
               const pillState = isOllamaOnline ? "online" : isBackendOnly ? "degraded" : "offline"
               const label = isOllamaOnline
-                ? status.ollamaModels[0] || localLlmModel || "qwen2.5:3b"
+                ? status.ollamaModels[0] ||
+                  (!localLlmModel || localLlmModel === "auto" ? "Tự động (Smart)" : localLlmModel)
                 : isBackendOnly
                   ? "Chưa chạy"
                   : "Ngoại tuyến"
@@ -681,21 +682,11 @@ export function WorkspaceHubPage() {
             return (
               <article
                 key={w.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`Mở không gian làm việc ${w.name}`}
-                onClick={() => handleEnterWorkspace(w, false)}
-                onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                    e.preventDefault()
-                    handleEnterWorkspace(w, false)
-                  }
-                }}
                 className={cn(
-                  "group relative flex cursor-pointer flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
+                  "group relative flex flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
                   "shadow-[0_4px_20px_-4px_rgba(11,25,23,0.06),0_1px_3px_rgba(11,25,23,0.03)]",
                   "transition-all duration-200 hover:z-20 focus-within:z-20 hover:-translate-y-1 hover:border-[#0F766E]/60 hover:shadow-[0_16px_36px_-10px_rgba(15,118,110,0.16)]",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2",
+                  "focus-within:ring-2 focus-within:ring-[#0F766E]/40",
                 )}
               >
                 <div>
@@ -707,10 +698,17 @@ export function WorkspaceHubPage() {
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <h3 className="truncate text-[15px] sm:text-[16px] leading-snug font-bold tracking-[-0.01em] text-[#0B1716] transition-colors group-hover:text-[#0F766E]">
-                            {w.name}
+                          <h3 className="min-w-0 truncate text-[15px] sm:text-[16px] leading-snug font-bold tracking-[-0.01em] text-[#0B1716] transition-colors group-hover:text-[#0F766E]">
+                            <button
+                              type="button"
+                              onClick={() => handleEnterWorkspace(w, false)}
+                              aria-label={`Mở không gian làm việc ${w.name}`}
+                              className="max-w-full cursor-pointer truncate text-left focus:outline-none focus-visible:underline after:absolute after:inset-0 after:z-0 after:rounded-2xl after:content-['']"
+                            >
+                              {w.name}
+                            </button>
                           </h3>
-                          <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
+                          <span className="relative z-10 inline-flex shrink-0">
                             <Tooltip
                               side="bottom"
                               content={
@@ -735,7 +733,7 @@ export function WorkspaceHubPage() {
                       </div>
                     </div>
 
-                    <div onClick={(e) => e.stopPropagation()}>
+                    <div className="relative z-10">
                       <DropdownMenu
                         align="end"
                         trigger={
@@ -833,11 +831,8 @@ export function WorkspaceHubPage() {
 
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleEnterWorkspace(w, false)
-                    }}
-                    className="group/btn inline-flex items-center gap-1.5 rounded-full bg-[#0B1315] px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:bg-[#0F766E]"
+                    onClick={() => handleEnterWorkspace(w, false)}
+                    className="group/btn relative z-10 inline-flex items-center gap-1.5 rounded-full bg-[#0B1315] px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:bg-[#0F766E]"
                   >
                     <span>Mở</span>
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />

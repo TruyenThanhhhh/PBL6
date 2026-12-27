@@ -139,6 +139,28 @@ describe("Issue #68: Deferred ObjectURL revoke, live Ollama badge & A11y improve
       </QueryClientProvider>,
     )
     expect(document.querySelectorAll("[data-ollama-state='online']").length).toBe(2)
+
+    // P2: khi localLlmModel === "auto" và ollamaModels rỗng -> hiển thị "Tự động (Smart)" đồng nhất ở cả Header & Hub
+    useAppStore.setState({
+      localLlmModel: "auto",
+      status: {
+        backendOnline: true,
+        ollamaRunning: true,
+        ollamaModels: [],
+        internetOnline: true,
+        usingMock: false,
+        message: "OK",
+      },
+    })
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AppHeader />
+          <WorkspaceHubPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getAllByText("Tự động (Smart)").length).toBe(2)
   })
 
   it("Dialog traps focus, sets type='button' on backdrop, closes on Escape and restores previous focus", () => {
@@ -182,7 +204,35 @@ describe("Issue #68: Deferred ObjectURL revoke, live Ollama badge & A11y improve
     expect(document.activeElement).toBe(opener)
   })
 
-  it("DropdownMenu exposes ARIA attributes, supports ArrowDown navigation and Escape focus restore", () => {
+  it("Dialog preserves autoFocus on inner Input and still restores focus to opener on Escape", () => {
+    function AutoFocusDialogHarness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Đổi tên
+          </button>
+          <Dialog open={open} title="Đổi tên mục" onClose={() => setOpen(false)}>
+            <input autoFocus aria-label="Tên mới" />
+          </Dialog>
+        </div>
+      )
+    }
+
+    render(<AutoFocusDialogHarness />)
+    const opener = screen.getByRole("button", { name: "Đổi tên" })
+    opener.focus()
+    fireEvent.click(opener)
+
+    const input = screen.getByLabelText("Tên mới")
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it("DropdownMenu exposes ARIA attributes, focuses first/last item on ArrowDown/ArrowUp from closed trigger, and restores focus on Escape", () => {
     render(
       <DropdownMenu trigger={<button type="button">Mở menu</button>}>
         <DropdownMenuItem onClick={vi.fn()}>Mục 1</DropdownMenuItem>
@@ -194,11 +244,11 @@ describe("Issue #68: Deferred ObjectURL revoke, live Ollama badge & A11y improve
     expect(trigger).toHaveAttribute("aria-haspopup", "menu")
     expect(trigger).toHaveAttribute("aria-expanded", "false")
 
-    fireEvent.click(trigger)
+    // Mở bằng ArrowDown từ trigger đóng -> tự focus vào item đầu tiên
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: "ArrowDown" })
     expect(trigger).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByRole("menu")).toBeInTheDocument()
-
-    fireEvent.keyDown(window, { key: "ArrowDown" })
     expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Mục 1" }))
 
     fireEvent.keyDown(window, { key: "ArrowDown" })
@@ -207,9 +257,13 @@ describe("Issue #68: Deferred ObjectURL revoke, live Ollama badge & A11y improve
     fireEvent.keyDown(window, { key: "Escape" })
     expect(screen.queryByRole("menu")).toBeNull()
     expect(document.activeElement).toBe(trigger)
+
+    // Mở bằng ArrowUp từ trigger đóng -> tự focus vào item cuối cùng
+    fireEvent.keyDown(trigger, { key: "ArrowUp" })
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Mục 2" }))
   })
 
-  it("WorkspaceHubPage cards are keyboard-focusable and LoginPage password toggles are keyboard-accessible", () => {
+  it("WorkspaceHubPage cards avoid nested-interactive buttons and LoginPage password toggles are keyboard-accessible", () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, enabled: false } },
     })
@@ -222,8 +276,16 @@ describe("Issue #68: Deferred ObjectURL revoke, live Ollama badge & A11y improve
       </QueryClientProvider>,
     )
 
-    const wsCard = screen.getByRole("button", { name: "Mở không gian làm việc Không gian A11y" })
-    expect(wsCard).toHaveAttribute("tabindex", "0")
+    const wsCardButton = screen.getByRole("button", {
+      name: "Mở không gian làm việc Không gian A11y",
+    })
+    expect(wsCardButton.tagName).toBe("BUTTON")
+    // Không lồng nút tương tác bên trong nút mở card (WCAG 4.1.2)
+    expect(wsCardButton.querySelectorAll("button").length).toBe(0)
+    const article = wsCardButton.closest("article")
+    expect(article).not.toBeNull()
+    expect(article).not.toHaveAttribute("role", "button")
+    expect(article).not.toHaveAttribute("tabindex")
 
     const togglePwdBtn = screen.getByRole("button", { name: "Hiện mật khẩu" })
     expect(togglePwdBtn).not.toHaveAttribute("tabindex", "-1")

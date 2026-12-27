@@ -34,6 +34,7 @@ export function DropdownMenu({
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerWrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const pendingFocusRef = useRef<"first" | "last" | null>(null)
 
   const focusTrigger = () => {
     const btn = triggerWrapRef.current?.querySelector<HTMLElement>(
@@ -49,6 +50,15 @@ export function DropdownMenu({
         menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ??
           [],
       )
+
+    if (pendingFocusRef.current) {
+      const target = pendingFocusRef.current
+      pendingFocusRef.current = null
+      const list = items()
+      if (list.length > 0) {
+        ;(target === "last" ? list[list.length - 1] : list[0]).focus()
+      }
+    }
 
     const onMouseDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -113,6 +123,7 @@ export function DropdownMenu({
           onKeyDown={(e) => {
             if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               e.preventDefault()
+              pendingFocusRef.current = e.key === "ArrowUp" ? "last" : "first"
               setOpen(true)
             }
           }}

@@ -29,6 +29,7 @@ export function Dialog({
   const descId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const lastOutsideFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
 
   useEffect(() => {
@@ -36,12 +37,42 @@ export function Dialog({
   }, [onClose])
 
   useEffect(() => {
-    if (!open) return
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (open) return
+    const recordOutsideFocus = () => {
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        !dialogRef.current?.contains(active) &&
+        !active.closest(`[data-dialog-id="${titleId}"]`)
+      ) {
+        lastOutsideFocusRef.current = active
+      }
+    }
+    recordOutsideFocus()
+    document.addEventListener("focus", recordOutsideFocus, true)
+    document.addEventListener("focusin", recordOutsideFocus, true)
+    return () => {
+      document.removeEventListener("focus", recordOutsideFocus, true)
+      document.removeEventListener("focusin", recordOutsideFocus, true)
+    }
+  }, [open, titleId])
 
+  useEffect(() => {
+    if (!open) return
     const panel = dialogRef.current
-    if (panel) {
+    const active = document.activeElement
+    const focusAlreadyInsidePanel = Boolean(
+      panel && active instanceof HTMLElement && panel.contains(active),
+    )
+
+    if (active instanceof HTMLElement && !focusAlreadyInsidePanel) {
+      previousFocusRef.current = active
+    } else {
+      previousFocusRef.current = lastOutsideFocusRef.current
+    }
+
+    if (panel && !focusAlreadyInsidePanel) {
       const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
       if (focusables.length > 0) {
         focusables[0].focus()
@@ -111,6 +142,7 @@ export function Dialog({
       />
       <div
         ref={dialogRef}
+        data-dialog-id={titleId}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
