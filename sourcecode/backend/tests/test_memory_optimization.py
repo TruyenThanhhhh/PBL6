@@ -219,6 +219,7 @@ class MemoryOptimizationTestCase(unittest.TestCase):
         self.assertTrue(emb_mod.is_embedding_model_loaded())
         mock_trim_ok.assert_not_called()
 
+    @patch.dict("os.environ", {"HARDWARE_PROFILE": "balanced"})
     def test_memory_coordinator_prepare_for_ollama_inference_threshold(self):
         # RAM thấp (< 4.5 GB): giải phóng cả BGE-M3 lẫn Reranker trước khi gọi Ollama
         emb_mod._ST_MODEL = MagicMock()
