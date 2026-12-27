@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useState, type ReactNode } from "react"
+import { cloneElement, isValidElement, memo, useMemo, useState, type ReactNode } from "react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Check, Copy } from "lucide-react"
@@ -135,7 +135,7 @@ function CodeBlockWithCopy({
   )
 }
 
-export function CitationMarkdown({
+export const CitationMarkdown = memo(function CitationMarkdown({
   content,
   citationCount,
 }: {
@@ -143,73 +143,77 @@ export function CitationMarkdown({
   citationCount?: number
 }) {
   const setActive = useAppStore((s) => s.setActiveCitation)
-  const prepared = withCitationChips(content, citationCount)
+  const prepared = useMemo(
+    () => withCitationChips(content, citationCount),
+    [content, citationCount],
+  )
+  const components = useMemo(
+    () => ({
+      p({ children }: { children?: ReactNode }) {
+        return <p>{renderNodes(children, setActive)}</p>
+      },
+      h1({ children }: { children?: ReactNode }) {
+        return <h1>{renderNodes(children, setActive)}</h1>
+      },
+      h2({ children }: { children?: ReactNode }) {
+        return <h2>{renderNodes(children, setActive)}</h2>
+      },
+      h3({ children }: { children?: ReactNode }) {
+        return <h3>{renderNodes(children, setActive)}</h3>
+      },
+      h4({ children }: { children?: ReactNode }) {
+        return <h4>{renderNodes(children, setActive)}</h4>
+      },
+      strong({ children }: { children?: ReactNode }) {
+        return <strong>{renderNodes(children, setActive)}</strong>
+      },
+      em({ children }: { children?: ReactNode }) {
+        return <em>{renderNodes(children, setActive)}</em>
+      },
+      blockquote({ children }: { children?: ReactNode }) {
+        return <blockquote>{renderNodes(children, setActive)}</blockquote>
+      },
+      li({ children }: { children?: ReactNode }) {
+        return <li>{renderNodes(children, setActive)}</li>
+      },
+      td({ children }: { children?: ReactNode }) {
+        return <td>{renderNodes(children, setActive)}</td>
+      },
+      table({ children }: { children?: ReactNode }) {
+        return (
+          <div className="my-3 overflow-x-auto rounded-lg border border-line">
+            <table className="m-0 w-full border-collapse text-sm">{children}</table>
+          </div>
+        )
+      },
+      code({ className, children }: { className?: string; children?: ReactNode }) {
+        const raw = String(children ?? "").replace(/\n$/, "")
+        const match = /language-(\w+)/.exec(className || "")
+        const isBlock = Boolean(match) || raw.includes("\n")
+        if (isBlock) {
+          return <CodeBlockWithCopy language={match?.[1]} codeText={raw} />
+        }
+        return (
+          <code className="rounded border border-line bg-bg-secondary px-1.5 py-0.5 font-mono text-[13px] text-ink">
+            {children}
+          </code>
+        )
+      },
+      pre({ children }: { children?: ReactNode }) {
+        return <>{children}</>
+      },
+    }),
+    [setActive],
+  )
 
   return (
     <div className="markdown-body text-[15px] leading-7 text-ink">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          p({ children }) {
-            return <p>{renderNodes(children, setActive)}</p>
-          },
-          h1({ children }) {
-            return <h1>{renderNodes(children, setActive)}</h1>
-          },
-          h2({ children }) {
-            return <h2>{renderNodes(children, setActive)}</h2>
-          },
-          h3({ children }) {
-            return <h3>{renderNodes(children, setActive)}</h3>
-          },
-          h4({ children }) {
-            return <h4>{renderNodes(children, setActive)}</h4>
-          },
-          strong({ children }) {
-            return <strong>{renderNodes(children, setActive)}</strong>
-          },
-          em({ children }) {
-            return <em>{renderNodes(children, setActive)}</em>
-          },
-          blockquote({ children }) {
-            return <blockquote>{renderNodes(children, setActive)}</blockquote>
-          },
-          li({ children }) {
-            return <li>{renderNodes(children, setActive)}</li>
-          },
-          td({ children }) {
-            return <td>{renderNodes(children, setActive)}</td>
-          },
-          table({ children }) {
-            return (
-              <div className="my-3 overflow-x-auto rounded-lg border border-line">
-                <table className="m-0 w-full border-collapse text-sm">{children}</table>
-              </div>
-            )
-          },
-          code({ className, children }) {
-            const raw = String(children ?? "").replace(/\n$/, "")
-            const match = /language-(\w+)/.exec(className || "")
-            const isBlock = Boolean(match) || raw.includes("\n")
-            if (isBlock) {
-              return <CodeBlockWithCopy language={match?.[1]} codeText={raw} />
-            }
-            return (
-              <code className="rounded border border-line bg-bg-secondary px-1.5 py-0.5 font-mono text-[13px] text-ink">
-                {children}
-              </code>
-            )
-          },
-          pre({ children }) {
-            return <>{children}</>
-          },
-        }}
-      >
+      <Markdown remarkPlugins={[remarkGfm]} components={components}>
         {prepared}
       </Markdown>
     </div>
   )
-}
+})
 
 function renderNodes(children: ReactNode, setActive: (n: number) => void): ReactNode {
   return flatten(children).map((child, i) => {

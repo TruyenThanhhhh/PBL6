@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { InlineEdit } from "@/components/common/InlineEdit"
 import { ConfirmDialog, NameDialog } from "@/components/common/NameDialog"
+import { VirtualChunkList, WindowedChunkFeed } from "@/components/common/VirtualChunkList"
 import {
   Badge,
   Button,
@@ -600,43 +601,54 @@ export function SourceViewerPage() {
               <Markdown remarkPlugins={[remarkGfm]}>{doc.extractedText}</Markdown>
             </article>
           ) : (
-            <article className="space-y-3.5 text-[14px] leading-relaxed text-[#172B29]">
-              {visibleChunks.map((c) => {
-                const isTargetChunk = targetChunkIndex != null && c.index === targetChunkIndex
-                return (
-                  <div
-                    key={c.id}
-                    id={isTargetChunk ? "target-citation-chunk" : undefined}
-                    className={`rounded-xl border p-4 transition-all duration-200 ${
-                      isTargetChunk
-                        ? "border-[#087F73] bg-[#E8F4F2]/80 ring-2 ring-[#087F73]/30 shadow-sm"
-                        : "border-[#DCE7E4] bg-white hover:border-[#B4CDC7]"
-                    }`}
-                  >
-                    <div className="mb-1.5 flex items-center justify-between text-xs text-[#647C79]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#172B29]">Chunk #{c.index}</span>
-                        <span>· Trang {c.page}</span>
+            <article className="text-[14px] leading-relaxed text-[#172B29]">
+              <WindowedChunkFeed
+                items={visibleChunks}
+                itemKey={(c) => c.id}
+                initialWindow={20}
+                step={20}
+                resetKey={`${doc.id}:${selectedPage}:${q.trim()}`}
+                anchorIndex={
+                  targetChunkIndex != null
+                    ? visibleChunks.findIndex((c) => c.index === targetChunkIndex)
+                    : null
+                }
+                renderItem={(c) => {
+                  const isTargetChunk = targetChunkIndex != null && c.index === targetChunkIndex
+                  return (
+                    <div
+                      id={isTargetChunk ? "target-citation-chunk" : undefined}
+                      className={`rounded-xl border p-4 transition-all duration-200 ${
+                        isTargetChunk
+                          ? "border-[#087F73] bg-[#E8F4F2]/80 ring-2 ring-[#087F73]/30 shadow-sm"
+                          : "border-[#DCE7E4] bg-white hover:border-[#B4CDC7]"
+                      }`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between text-xs text-[#647C79]">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[#172B29]">Chunk #{c.index}</span>
+                          <span>· Trang {c.page}</span>
+                        </div>
+                        {isTargetChunk ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-[#087F73] px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-2xs">
+                            <Quote className="h-3 w-3" />
+                            Đoạn trích dẫn đối chiếu
+                          </span>
+                        ) : null}
                       </div>
-                      {isTargetChunk ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-[#087F73] px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-2xs">
-                          <Quote className="h-3 w-3" />
-                          Đoạn trích dẫn đối chiếu
-                        </span>
-                      ) : null}
+                      {q.trim() ? (
+                        <p className="whitespace-pre-line text-[13.5px] leading-relaxed">
+                          {highlightText(c.content)}
+                        </p>
+                      ) : (
+                        <div className="markdown-body text-[13.5px] leading-relaxed">
+                          <Markdown remarkPlugins={[remarkGfm]}>{c.content}</Markdown>
+                        </div>
+                      )}
                     </div>
-                    {q.trim() ? (
-                      <p className="whitespace-pre-line text-[13.5px] leading-relaxed">
-                        {highlightText(c.content)}
-                      </p>
-                    ) : (
-                      <div className="markdown-body text-[13.5px] leading-relaxed">
-                        <Markdown remarkPlugins={[remarkGfm]}>{c.content}</Markdown>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+                  )
+                }}
+              />
             </article>
           )}
         </div>
@@ -668,39 +680,41 @@ export function SourceViewerPage() {
             )}
           </div>
 
-          <ul className="max-h-[520px] space-y-1.5 overflow-y-auto pr-1">
-            {filteredChunks.map((c) => {
+          <VirtualChunkList
+            items={filteredChunks}
+            itemKey={(c) => c.id}
+            estimateItemHeight={78}
+            maxHeight={520}
+            overscan={6}
+            renderItem={(c) => {
               const isTarget = targetChunkIndex != null && c.index === targetChunkIndex
               return (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (c.page > 0) setSelectedPage(c.page)
-                      // Cuộn đến chunk sau khi chuyển trang
-                      setTimeout(() => {
-                        const el = document.getElementById(isTarget ? "target-citation-chunk" : "")
-                        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" })
-                      }, 100)
-                    }}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                      isTarget
-                        ? "border-[#087F73] bg-[#E8F4F2] font-semibold text-[#087F73] shadow-2xs"
-                        : c.page === selectedPage && !q.trim()
-                          ? "border-[#DCE7E4] bg-[#F1F6F5] font-semibold text-[#172B29]"
-                          : "border-transparent bg-white text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium">Chunk #{c.index}</span>
-                      <span>Trang {c.page}</span>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-normal">{c.content}</p>
-                  </button>
-                </li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (c.page > 0) setSelectedPage(c.page)
+                    setTimeout(() => {
+                      const el = document.getElementById(isTarget ? "target-citation-chunk" : "")
+                      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" })
+                    }, 100)
+                  }}
+                  className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                    isTarget
+                      ? "border-[#087F73] bg-[#E8F4F2] font-semibold text-[#087F73] shadow-2xs"
+                      : c.page === selectedPage && !q.trim()
+                        ? "border-[#DCE7E4] bg-[#F1F6F5] font-semibold text-[#172B29]"
+                        : "border-transparent bg-white text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium">Chunk #{c.index}</span>
+                    <span>Trang {c.page}</span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-normal">{c.content}</p>
+                </button>
               )
-            })}
-          </ul>
+            }}
+          />
         </aside>
       </div>
 
