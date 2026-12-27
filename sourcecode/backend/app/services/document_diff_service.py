@@ -1,14 +1,18 @@
 """Đối chiếu thay đổi giữa các phiên bản tài liệu (v1 -> v2) bằng difflib + tóm tắt LLM."""
 import difflib
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import DEFAULT_LLM_MODEL
 from app.database import get_db_connection
+from app.observability import get_request_id
 from app.services.concurrency_service import ollama_queue
 from app.services.hardware_profile_service import get_recommended_keep_alive
 from app.services.llm_service import check_ollama_status, resolve_available_chat_model
 from app.services.resource_scope import assert_workspace_references
+
+logger = logging.getLogger(__name__)
 
 _SECTION_HEADING_RE = re.compile(
     r"^(?:Điều|Khoản|Mục|Chương|Phần|Article|Section|Chapter)\s+\d+[^\n]*",
@@ -301,5 +305,10 @@ async def summarize_diff_with_llm(diff_result: Dict[str, Any], model: str = DEFA
                     if txt:
                         return txt
     except Exception:
-        pass
+        logger.warning(
+            "LLM diff summary failed, falling back to deterministic markdown request_id=%s model=%s",
+            get_request_id(),
+            chosen,
+            exc_info=True,
+        )
     return deterministic_md

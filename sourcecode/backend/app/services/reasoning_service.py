@@ -3,10 +3,12 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional, Tuple
 from starlette.concurrency import run_in_threadpool
 
 from app.config import DEFAULT_LLM_MODEL
+from app.observability import get_request_id, get_stage_metrics, record_stage_latency
 from app.services.hardware_profile_service import get_active_profile_config, get_recommended_keep_alive
 from app.services.llm_service import (
     _build_bounded_history_messages,
@@ -316,7 +318,12 @@ def _fast_local_reasoning_planner(
                                 f"chenh_lech_tu = abs(so_tu_bai_{n1} - so_tu_bai_{n2})",
                             ])
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Workbook lesson count lookup failed request_id=%s document_id=%s",
+                            get_request_id(),
+                            doc_id_wb,
+                            exc_info=True,
+                        )
 
             # 3) Hình học không gian tức thì (<1ms): Hình nón cụt, Hình nón, Hình trụ (kể cả R=7, h=10 hoặc quay hình chữ nhật), Hình cầu
             has_frustum = any(k in q_low for k in ("nón cụt", "non cut"))
@@ -751,6 +758,7 @@ async def stream_autonomous_reasoning(
             sub_queries.append(f"điều kiện ngoại lệ quy định {cross_focus.strip()}")
 
     ran_queries: List[str] = []
+    t_ret_start = time.perf_counter()
     for sub_q in sub_queries[:max(1, max_steps - 1)]:
         if is_disconnected and await is_disconnected():
             return
@@ -765,6 +773,8 @@ async def stream_autonomous_reasoning(
         if extra_hits:
             consolidated_chunks.extend(extra_hits)
             ran_queries.append(sub_q)
+    if sub_queries:
+        record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret_start) * 1000.0)
 
     consolidated_chunks = _dedup_chunks(consolidated_chunks, max_total=min(profile_top_k + 3, 8))
     step2_detail = (
@@ -783,13 +793,22 @@ async def stream_autonomous_reasoning(
 
     if expressions:
         yield f"data: {json.dumps({'stage': 'reasoning_tool', 'stage_label': 'Đang kiểm chứng phép tính & điều kiện logic qua Python Sandbox...'}, ensure_ascii=False)}\n\n"
+        t_sandbox = time.perf_counter()
         try:
             sandbox_res = await asyncio.wait_for(
                 run_in_threadpool(evaluate_python_sandbox, variables, expressions),
                 timeout=3.0,
             )
         except asyncio.TimeoutError:
+            logger.warning(
+                "Python sandbox timed out request_id=%s workspace_id=%s elapsed_ms=%.2f",
+                get_request_id(),
+                workspace_id,
+                (time.perf_counter() - t_sandbox) * 1000.0,
+            )
             sandbox_res = {"ok": False, "steps": [], "env": {}, "final_result": None, "error": "Quá thời gian thực thi Sandbox (3s)."}
+        finally:
+            record_stage_latency("sandbox_ms", (time.perf_counter() - t_sandbox) * 1000.0)
         if not sandbox_res.get("ok") and ollama_status.get("running") and model_available:
             repaired = await _repair_sandbox_expressions(
                 query,
@@ -802,13 +821,22 @@ async def stream_autonomous_reasoning(
                 new_vars = repaired.get("variables") if isinstance(repaired.get("variables"), dict) else variables
                 new_exprs = [str(e).strip() for e in repaired.get("expressions", []) if str(e).strip()]
                 if new_exprs:
+                    t_sandbox_retry = time.perf_counter()
                     try:
                         sandbox_res = await asyncio.wait_for(
                             run_in_threadpool(evaluate_python_sandbox, new_vars, new_exprs),
                             timeout=3.0,
                         )
                     except asyncio.TimeoutError:
+                        logger.warning(
+                            "Python sandbox retry timed out request_id=%s workspace_id=%s elapsed_ms=%.2f",
+                            get_request_id(),
+                            workspace_id,
+                            (time.perf_counter() - t_sandbox_retry) * 1000.0,
+                        )
                         sandbox_res = {"ok": False, "steps": [], "env": {}, "final_result": None, "error": "Quá thời gian thực thi Sandbox (3s)."}
+                    finally:
+                        record_stage_latency("sandbox_ms", (time.perf_counter() - t_sandbox_retry) * 1000.0)
 
         if sandbox_res.get("ok"):
             s_detail = f"Đã kiểm chứng {len(sandbox_res.get('steps', []))} bước tính -> Kết quả: {sandbox_res.get('final_result')}"
@@ -998,6 +1026,7 @@ async def stream_autonomous_reasoning(
         sampling_opts["num_predict"] = max(int(sampling_opts.get("num_predict") or 520), 1024)
         sampling_opts["temperature"] = 0.22
         sampling_opts["repeat_penalty"] = 1.12
+        t_llm = time.perf_counter()
         try:
             async for raw_evt in _stream_ollama_chat(
                 payload={
@@ -1027,8 +1056,26 @@ async def stream_autonomous_reasoning(
                             full_answer = str(parsed.get("answer") or local_collector.get("full_answer") or "")
                             continue
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Failed to parse reasoning synthesis SSE chunk request_id=%s workspace_id=%s model=%s",
+                            get_request_id(),
+                            workspace_id,
+                            chosen_model,
+                            exc_info=True,
+                        )
                 yield raw_evt
+            record_stage_latency("llm_ms", (time.perf_counter() - t_llm) * 1000.0)
+            metrics = get_stage_metrics()
+            logger.info(
+                "reasoning_stage_metrics request_id=%s workspace_id=%s model=%s retrieval_ms=%.2f rerank_ms=%.2f sandbox_ms=%.2f llm_ms=%.2f",
+                get_request_id(),
+                workspace_id,
+                chosen_model,
+                metrics["retrieval_ms"],
+                metrics["rerank_ms"],
+                metrics["sandbox_ms"],
+                metrics["llm_ms"],
+            )
 
             step4_detail = "Đã hoàn thành lập luận có căn cứ trích dẫn."
             if full_answer:
