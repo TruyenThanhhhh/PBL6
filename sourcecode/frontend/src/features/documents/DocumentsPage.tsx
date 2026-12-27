@@ -35,7 +35,7 @@ import {
   TableRow,
 } from "@/components/ui"
 import { useAppStore } from "@/store/app-store"
-import { deleteDocumentApi, diffWorkspaceDocumentsApi } from "@/services/api"
+import { deleteDocumentApi, diffWorkspaceDocumentsApi, updateDocumentApi } from "@/services/api"
 import { formatBytes, formatDate } from "@/utils/format"
 import type { KnowledgeDocument } from "@/types"
 import { DocumentUploadPanel } from "./DocumentUploadPanel"
@@ -124,17 +124,33 @@ export function DocumentsPage() {
     setMoveNbId(doc.notebookId ?? "")
   }
 
-  const handleConfirmMove = () => {
+  const handleConfirmMove = async () => {
     if (!moveDoc || !moveWsId) return
-    updateDocument(moveDoc.id, {
-      workspaceId: moveWsId,
-      notebookId: moveNbId || null,
-    })
-    toast({
-      title: "Đã chuyển vị trí tài liệu",
-      tone: "success",
-    })
-    setMoveDoc(null)
+    const nextNotebookId = moveNbId || null
+    try {
+      if (status.backendOnline && !moveDoc.mock) {
+        await updateDocumentApi(moveDoc.id, {
+          workspaceId: moveWsId,
+          notebookId: nextNotebookId,
+        })
+      }
+      updateDocument(moveDoc.id, {
+        workspaceId: moveWsId,
+        notebookId: nextNotebookId,
+      })
+      toast({
+        title: "Đã chuyển vị trí tài liệu",
+        tone: "success",
+      })
+      setMoveDoc(null)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+      toast({
+        title: "Không thể chuyển vị trí tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
+      })
+    }
   }
 
   const handleConfirmDelete = async () => {
@@ -143,8 +159,15 @@ export function DocumentsPage() {
       if (status.backendOnline && !deleteDoc.mock) {
         await deleteDocumentApi(deleteDoc.id)
       }
-    } catch {
-      // Giữ nguyên xóa client
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+      toast({
+        title: "Không thể xóa tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
+      })
+      setDeleteDoc(null)
+      return
     }
     deleteDocument(deleteDoc.id)
     toast({
@@ -376,9 +399,24 @@ export function DocumentsPage() {
                           ariaLabel="Tên tài liệu"
                           validate={(next) => (!next.trim() ? "Tên tệp không được để trống." : null)}
                           onSave={(next) => {
-                            if (next === d.fileName) return
-                            updateDocument(d.id, { fileName: next })
-                            toast({ title: "Đã đổi tên tài liệu", description: next, tone: "success" })
+                            const trimmed = next.trim()
+                            if (!trimmed || trimmed === d.fileName) return
+                            void (async () => {
+                              try {
+                                if (status.backendOnline && !d.mock) {
+                                  await updateDocumentApi(d.id, { fileName: trimmed })
+                                }
+                                updateDocument(d.id, { fileName: trimmed })
+                                toast({ title: "Đã đổi tên tài liệu", description: trimmed, tone: "success" })
+                              } catch (err) {
+                                const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+                                toast({
+                                  title: "Không thể đổi tên tài liệu trên máy chủ",
+                                  description: msg,
+                                  tone: "error",
+                                })
+                              }
+                            })()
                           }}
                           className="font-semibold text-ink hover:text-[#087F73] text-xs truncate"
                           inputClassName="text-xs font-semibold text-[#172B29]"

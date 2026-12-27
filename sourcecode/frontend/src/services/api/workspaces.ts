@@ -132,7 +132,7 @@ export async function fetchDocuments(workspaceId: string): Promise<KnowledgeDocu
     return {
       id: String(d.id),
       workspaceId: String(d.workspace_id ?? workspaceId),
-      notebookId: null,
+      notebookId: d.notebook_id ? String(d.notebook_id) : null,
       fileName: name,
       fileType,
       fileSize: Number(d.file_size ?? 0),
@@ -263,6 +263,24 @@ export function uploadDocumentWithProgress(
   })
 }
 
+export async function updateDocumentApi(
+  documentId: string,
+  payload: { fileName?: string; workspaceId?: string; notebookId?: string | null },
+) {
+  const body: Record<string, unknown> = {}
+  if (payload.fileName !== undefined) body.file_name = payload.fileName
+  if (payload.workspaceId !== undefined) body.workspace_id = payload.workspaceId
+  if (payload.notebookId !== undefined) body.notebook_id = payload.notebookId
+  return request<{ message: string; document?: Record<string, unknown> }>(
+    `/api/v1/documents/${documentId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  )
+}
+
 export async function deleteDocumentApi(documentId: string) {
   return request<{ message: string }>(`/api/v1/documents/${documentId}`, { method: "DELETE" })
 }
@@ -299,11 +317,12 @@ export interface DocumentChunksApiResponse {
 export async function fetchDocumentChunks(
   documentId: string,
   page?: number,
+  signal?: AbortSignal,
 ): Promise<DocumentChunksApiResponse> {
   const url = page != null && page > 0
     ? `/api/v1/documents/${documentId}/chunks?page=${page}`
     : `/api/v1/documents/${documentId}/chunks`
-  return request<DocumentChunksApiResponse>(url)
+  return request<DocumentChunksApiResponse>(url, { signal })
 }
 
 export async function fetchAllDocumentChunks(

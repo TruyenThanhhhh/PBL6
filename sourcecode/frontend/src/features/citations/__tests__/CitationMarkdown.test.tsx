@@ -86,4 +86,24 @@ describe("CitationMarkdown", () => {
     fireEvent.click(copyBtn)
     expect(writeText).toHaveBeenCalledWith("print('hello')")
   })
+
+  it("preserves {id}, item_1, x^2, and [1] verbatim inside fenced code blocks and inline code", () => {
+    const md = [
+      "Biến `item_1`, `{id}` và `arr[1]` không bị đổi, nhưng trích dẫn [1] ngoài code vẫn hoạt động.",
+      "",
+      "```ts",
+      "const obj = {id};",
+      "const item_1 = arr[1] + x^2;",
+      "```",
+    ].join("\n")
+
+    render(<CitationMarkdown content={md} citationCount={2} />)
+
+    expect(screen.getByRole("button", { name: "Mở nguồn trích dẫn 1" })).toBeInTheDocument()
+    expect(screen.getByText("item_1")).toBeInTheDocument()
+    expect(screen.getByText("{id}")).toBeInTheDocument()
+    expect(screen.getByText("arr[1]")).toBeInTheDocument()
+    expect(screen.getByText(/const obj = \{id\};/)).toBeInTheDocument()
+    expect(screen.getByText(/const item_1 = arr\[1\] \+ x\^2;/)).toBeInTheDocument()
+  })
 })

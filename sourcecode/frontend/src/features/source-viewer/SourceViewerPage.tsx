@@ -31,7 +31,7 @@ import {
   StatusBadge,
 } from "@/components/ui"
 import { downloadExtractedText } from "@/features/documents/document-utils"
-import { deleteDocumentApi, fetchAllDocumentChunks } from "@/services/api"
+import { deleteDocumentApi, fetchAllDocumentChunks, updateDocumentApi } from "@/services/api"
 import { parseDocumentChunks, type ParsedDocumentChunk } from "@/services/source-service"
 import { useAppStore } from "@/store/app-store"
 import { fileKindFromName, formatBytes, formatDate } from "@/utils/format"
@@ -176,7 +176,9 @@ export function SourceViewerPage() {
   }, [chunkParam, citation?.chunkIndex])
 
   const scrollToTargetChunk = () => {
-    const el = document.getElementById("target-citation-chunk")
+    const el =
+      document.querySelector<HTMLElement>("[data-target-citation='true']") ??
+      document.getElementById("target-citation-chunk")
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" })
     }
@@ -320,11 +322,23 @@ export function SourceViewerPage() {
       ? filteredChunks
       : filteredChunks.filter((c) => c.page === selectedPage)
 
-  const handleRename = (nextName: string) => {
+  const handleRename = async (nextName: string) => {
     const trimmed = nextName.trim()
-    if (!trimmed) return
-    updateDocument(doc.id, { fileName: trimmed })
-    toast({ title: "Đã đổi tên tài liệu", tone: "success" })
+    if (!trimmed || trimmed === doc.fileName) return
+    try {
+      if (status.backendOnline && !doc.mock) {
+        await updateDocumentApi(doc.id, { fileName: trimmed })
+      }
+      updateDocument(doc.id, { fileName: trimmed })
+      toast({ title: "Đã đổi tên tài liệu", description: trimmed, tone: "success" })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
+      toast({
+        title: "Không thể đổi tên tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
+      })
+    }
   }
 
   const handleDelete = async () => {
@@ -332,11 +346,15 @@ export function SourceViewerPage() {
       if (status.backendOnline && !doc.mock) {
         await deleteDocumentApi(doc.id)
       }
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Vui lòng thử lại sau."
       toast({
-        title: "Không xóa được trên máy chủ, đã xóa khỏi giao diện",
-        tone: "warning",
+        title: "Không thể xóa tài liệu trên máy chủ",
+        description: msg,
+        tone: "error",
       })
+      setDeleteOpen(false)
+      return
     }
     deleteDocument(doc.id)
     toast({ title: "Đã xóa tài liệu", tone: "info" })
@@ -606,7 +624,8 @@ export function SourceViewerPage() {
                 return (
                   <div
                     key={c.id}
-                    id={isTargetChunk ? "target-citation-chunk" : undefined}
+                    id={`chunk-card-${c.id}`}
+                    data-target-citation={isTargetChunk ? "true" : undefined}
                     className={`rounded-xl border p-4 transition-all duration-200 ${
                       isTargetChunk
                         ? "border-[#087F73] bg-[#E8F4F2]/80 ring-2 ring-[#087F73]/30 shadow-sm"
@@ -677,9 +696,9 @@ export function SourceViewerPage() {
                     type="button"
                     onClick={() => {
                       if (c.page > 0) setSelectedPage(c.page)
-                      // Cuộn đến chunk sau khi chuyển trang
+                      // Cuộn đến đúng chunk card sau khi chuyển trang
                       setTimeout(() => {
-                        const el = document.getElementById(isTarget ? "target-citation-chunk" : "")
+                        const el = document.getElementById(`chunk-card-${c.id}`)
                         if (el) el.scrollIntoView({ behavior: "smooth", block: "center" })
                       }, 100)
                     }}

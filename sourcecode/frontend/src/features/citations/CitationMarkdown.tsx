@@ -69,14 +69,14 @@ function cleanMathDisplay(text: string): string {
     .replace(/\(\s+([^()\n]{2,80}?)\s+\)/g, "($1)")
 }
 
-function withCitationChips(text: string, maxCitationRef?: number) {
+function transformProseWithCitations(text: string, maxCitationRef?: number) {
   // Gỡ heading rỗng kiểu '### **[1]' hoặc '**[1]' chưa đóng trước khi chuyển chip trích dẫn
   const normalizedHeading = text
     .replace(/^#{1,4}\s*\*{0,2}\s*\[(?:Tài liệu |Nguồn(?:\s*web)? |Web )?(\d{1,3})\]\*{0,2}\s*$/gim, "")
     .replace(/^(\*{1,2})\[(\d{1,3})\](?!\*{1,2})\s*$/gm, "[$2]")
   // Làm sạch ký hiệu LaTeX thô và chỉ chuẩn hóa thẻ đóng ngoặc ']' thật sự (không nuốt văn bản sau dấu ':')
   const cleaned = cleanMathDisplay(normalizedHeading)
-    .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*[:\-]\s*[^\]\n"]{2,160}\]"?/gi, "[$1]")
+    .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*[:-]\s*[^\]\n"]{2,160}\]"?/gi, "[$1]")
     .replace(/"?\[\s*(?:Tài liệu|Nguồn(?:\s*web)?|Web)\s*\[?\s*(\d{1,3})\s*\]?\s*\]?"?/gi, "[$1]")
   const cap = typeof maxCitationRef === "number" ? maxCitationRef : 25
   return cleaned.replace(/(?<![A-Za-z0-9_])\[(\d{1,3})\]/g, (full, n: string) => {
@@ -84,6 +84,103 @@ function withCitationChips(text: string, maxCitationRef?: number) {
     if (cap <= 0 || num < 1 || num > cap) return full
     return `[[cite:${n}]]`
   })
+}
+
+function splitMarkdownCodeSegments(text: string): Array<{ isCode: boolean; text: string }> {
+  const segments: Array<{ isCode: boolean; text: string }> = []
+  let i = 0
+  let proseStart = 0
+  const len = text.length
+
+  const pushProse = (end: number) => {
+    if (end > proseStart) {
+      segments.push({ isCode: false, text: text.slice(proseStart, end) })
+    }
+  }
+
+  while (i < len) {
+    // 1. Fenced code block ở đầu chuỗi hoặc ngay sau ký tự xuống dòng
+    const atLineStart = i === 0 || text[i - 1] === "\n"
+    if (atLineStart) {
+      let ws = i
+      while (ws < len && text[ws] === " " && ws - i < 3) ws += 1
+      const fenceChar = text[ws]
+      if (fenceChar === "`" || fenceChar === "~") {
+        let fenceEnd = ws
+        while (fenceEnd < len && text[fenceEnd] === fenceChar) fenceEnd += 1
+        const fenceLen = fenceEnd - ws
+        if (fenceLen >= 3) {
+          const firstNl = text.indexOf("\n", fenceEnd)
+          if (firstNl !== -1) {
+            pushProse(i)
+            let scan = firstNl + 1
+            let blockEnd = len
+            while (scan < len) {
+              const lineNl = text.indexOf("\n", scan)
+              const lineEnd = lineNl === -1 ? len : lineNl
+              const line = text.slice(scan, lineEnd)
+              const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
+              if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+                blockEnd = lineNl === -1 ? len : lineNl + 1
+                break
+              }
+              if (lineNl === -1) break
+              scan = lineNl + 1
+            }
+            segments.push({ isCode: true, text: text.slice(i, blockEnd) })
+            i = blockEnd
+            proseStart = blockEnd
+            continue
+          }
+        }
+      }
+    }
+
+    // 2. Inline code span với số lượng backtick mở/đóng khớp chính xác
+    if (text[i] === "`") {
+      let tickEnd = i
+      while (tickEnd < len && text[tickEnd] === "`") tickEnd += 1
+      const tickCount = tickEnd - i
+      const closingMarker = "`".repeat(tickCount)
+      let searchFrom = tickEnd
+      let closeIdx = -1
+      while (searchFrom < len) {
+        const candidate = text.indexOf(closingMarker, searchFrom)
+        if (candidate === -1) break
+        const beforeOk = candidate === tickEnd || text[candidate - 1] !== "`"
+        const afterPos = candidate + tickCount
+        const afterOk = afterPos >= len || text[afterPos] !== "`"
+        if (beforeOk && afterOk) {
+          closeIdx = afterPos
+          break
+        }
+        searchFrom = candidate + 1
+      }
+      if (closeIdx !== -1) {
+        pushProse(i)
+        segments.push({ isCode: true, text: text.slice(i, closeIdx) })
+        i = closeIdx
+        proseStart = closeIdx
+        continue
+      }
+      i = tickEnd
+      continue
+    }
+
+    i += 1
+  }
+
+  pushProse(len)
+  return segments
+}
+
+function withCitationChips(text: string, maxCitationRef?: number) {
+  // Giữ nguyên tuyệt đối fenced code blocks (```/~~~) và inline code (`...`) để không biến đổi {id}, item_1, [1]...
+  return splitMarkdownCodeSegments(text)
+    .map((segment) =>
+      segment.isCode ? segment.text : transformProseWithCitations(segment.text, maxCitationRef),
+    )
+    .join("")
 }
 
 function CodeBlockWithCopy({
@@ -214,8 +311,13 @@ export function CitationMarkdown({
 function renderNodes(children: ReactNode, setActive: (n: number) => void): ReactNode {
   return flatten(children).map((child, i) => {
     if (typeof child === "string") return replaceCites(child, setActive, i)
-    if (isValidElement<{ children?: ReactNode }>(child) && child.props?.children !== undefined) {
-      return cloneElement(child, { key: child.key ?? `el-${i}` }, renderNodes(child.props.children, setActive))
+    if (isValidElement<{ children?: ReactNode }>(child)) {
+      if (child.type === "code" || child.type === "pre" || child.type === CodeBlockWithCopy) {
+        return child
+      }
+      if (child.props?.children !== undefined) {
+        return cloneElement(child, { key: child.key ?? `el-${i}` }, renderNodes(child.props.children, setActive))
+      }
     }
     return child
   })

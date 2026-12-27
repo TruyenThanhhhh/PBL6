@@ -149,6 +149,20 @@ export function ChatPage() {
   const loadingMessages = Boolean(conversation?.id && loadingConvId === conversation.id)
 
   useEffect(() => {
+    const onStudioTab = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail
+      if (detail === "citations" || detail === "notes") {
+        setRightTab(detail)
+        setCitationOpen(true)
+      }
+    }
+    window.addEventListener("studio-context-tab", onStudioTab)
+    return () => {
+      window.removeEventListener("studio-context-tab", onStudioTab)
+    }
+  }, [setCitationOpen])
+
+  useEffect(() => {
     if (conversationId) {
       const targetConv = conversations.find((c) => c.id === conversationId)
       if (targetConv && targetConv.workspaceId !== currentWsId) {
