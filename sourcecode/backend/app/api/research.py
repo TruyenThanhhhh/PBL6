@@ -1,7 +1,7 @@
 """API router cho Chế độ Nghiên cứu Sâu đa tài liệu (Deep Research & Synthesis)."""
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -12,7 +12,7 @@ from app.services.resource_scope import assert_workspace_references
 from app.services.research_service import (
     assert_research_project_scope,
     delete_research_project_record,
-    list_workspace_research_projects,
+    list_workspace_research_projects_page,
     stream_research_synthesis,
     synthesize_research_project_sync,
     update_research_project_record,
@@ -56,12 +56,14 @@ def _assert_workspace_owner(workspace_id: str, user_id: str, req: Optional[Resea
 @router.get("/workspaces/{workspace_id}/research")
 def get_workspace_research_projects(
     workspace_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    projects = list_workspace_research_projects(workspace_id, user["id"])
-    if projects is None:
+    page = list_workspace_research_projects_page(workspace_id, user["id"], limit=limit, offset=offset)
+    if page is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy workspace")
-    return {"projects": projects}
+    return page
 
 
 @router.post("/workspaces/{workspace_id}/research/stream")
