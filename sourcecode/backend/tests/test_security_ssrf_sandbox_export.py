@@ -67,66 +67,36 @@ class SecuritySsrfSandboxExportTestCase(unittest.TestCase):
             self.assertTrue(web_mod._is_safe_public_http_url("https://example.com/article"))
 
     def test_fetch_webpage_blocks_redirect_to_internal_host(self):
-        called_urls = []
-
-        class _FakeClient:
-            def __init__(self, **_kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, exc_type, exc, tb):
-                return False
-
-            def stream(self, _method, target_url):
-                called_urls.append(target_url)
-                return _FakeStreamResp(
-                    302,
-                    {"location": "http://127.0.0.1:11434/api/tags"},
-                    [],
-                )
-
-        with patch.object(
-            socket,
-            "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
-        ), patch.object(web_mod.httpx, "AsyncClient", _FakeClient):
-            content, title = asyncio.run(web_mod._fetch_webpage_content("https://example.com/redirect"))
-            self.assertIsNone(content)
-            self.assertIsNone(title)
-            self.assertEqual(called_urls, ["https://example.com/redirect"])
+        import httpx
+        requests = []
+        client = httpx.AsyncClient
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(302, headers={"location": "http://127.0.0.1:11434/api/tags"})
+        def resolve(host, *args, **kwargs):
+            ip = "93.184.216.34" if host == "example.com" else "127.0.0.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 80))]
+        with patch.object(socket, "getaddrinfo", side_effect=resolve), patch.object(
+            web_mod.httpx, "AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)
+        ):
+            self.assertEqual(asyncio.run(web_mod._fetch_webpage_content("https://example.com/redirect")), (None, None))
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].url.host, "93.184.216.34")
+        self.assertEqual(requests[0].headers["host"], "example.com")
+        self.assertEqual(requests[0].extensions["sni_hostname"], "example.com")
 
     def test_fetch_webpage_caps_oversized_response_bytes(self):
-        big_paragraph = ("Noi dung bai viet hop le rat dai de kiem tra cat dung luong. " * 20).encode("utf-8")
-        huge_chunk = b"<html><head><title>Big Page</title></head><body><p>" + big_paragraph + b"</p>" + (b"A" * 2_000_000) + b"</body></html>"
+        import httpx
+        client = httpx.AsyncClient
+        def handler(request):
+            return httpx.Response(200, headers={"content-type": "text/html"}, stream=httpx.ByteStream(b"A" * 2_000_000))
+        with patch.object(socket, "getaddrinfo", return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ]), patch.object(web_mod.httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(handler), **kw
+        )):
+            self.assertEqual(asyncio.run(web_mod._fetch_webpage_content("https://example.com/huge")), (None, None))
 
-        class _FakeClient:
-            def __init__(self, **_kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, exc_type, exc, tb):
-                return False
-
-            def stream(self, _method, _target_url):
-                return _FakeStreamResp(
-                    200,
-                    {"content-type": "text/html; charset=utf-8"},
-                    [huge_chunk[:500_000], huge_chunk[500_000:1_500_000], huge_chunk[1_500_000:]],
-                )
-
-        with patch.object(
-            socket,
-            "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
-        ), patch.object(web_mod.httpx, "AsyncClient", _FakeClient):
-            content, title = asyncio.run(web_mod._fetch_webpage_content("https://example.com/huge"))
-            self.assertEqual(title, "Big Page")
-            self.assertIsNotNone(content)
-            self.assertLessEqual(len(content or ""), 1800)
 
     def test_python_sandbox_blocks_resource_exhaustion_and_semicolon_stuffing(self):
         # 1. Chained exponentiation DoS

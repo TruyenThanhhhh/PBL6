@@ -4,9 +4,11 @@ actual webpage articles), and SQLite caching.
 """
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import re
+import socket
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
@@ -358,54 +360,37 @@ _MAX_WEBPAGE_BYTES = 1_500_000
 _MAX_WEBPAGE_REDIRECTS = 3
 
 
-def _is_forbidden_ip_address(ip_obj: Any) -> bool:
-    mapped = getattr(ip_obj, "ipv4_mapped", None)
-    if mapped is not None and not mapped.is_global:
-        return True
-    return not bool(ip_obj.is_global)
+def _resolve_public_url(url: str) -> Tuple[httpx.URL, List[str]]:
+    """Resolve every address and return only validated, pinnable addresses."""
+    if not isinstance(url, str) or len(url) > 8192 or any(ord(c) < 32 for c in url):
+        raise ValueError("Invalid URL")
+    target = httpx.URL(url)
+    host = target.host
+    if target.scheme not in ("http", "https") or not host or target.userinfo:
+        raise ValueError("Invalid URL")
+    normalized_host = host.lower().rstrip(".")
+    if (normalized_host == "localhost" or normalized_host.endswith((".localhost", ".local", ".internal"))
+            or "%" in host or ("." not in normalized_host and ":" not in normalized_host)):
+        raise ValueError("Non-public host")
+    port = target.port or (443 if target.scheme == "https" else 80)
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips = []
+    for address in addresses:
+        ip = ipaddress.ip_address(address[4][0])
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None):
+            raise ValueError("Non-public address")
+        if str(ip) not in ips:
+            ips.append(str(ip))
+    if not ips:
+        raise ValueError("No addresses")
+    return target, ips
 
 
 def _is_safe_public_http_url(url: str) -> bool:
-    """Chặn SSRF vào địa chỉ localhost / private IP / link-local / CGNAT / DNS nội bộ khi cào nội dung trang web."""
-    import ipaddress
-    import socket
-
     try:
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            return False
-        if parsed.username or parsed.password:
-            return False
-        host = (parsed.hostname or "").strip().lower()
-        if (
-            not host
-            or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
-            or host.endswith((".local", ".internal", ".localhost"))
-        ):
-            return False
-        try:
-            ip = ipaddress.ip_address(host)
-            return not _is_forbidden_ip_address(ip)
-        except ValueError:
-            pass
-        if "." not in host:
-            return False
-        try:
-            infos = socket.getaddrinfo(host, None)
-        except socket.gaierror:
-            return False
-        if not infos:
-            return False
-        for info in infos:
-            addr_str = info[4][0].split("%")[0]
-            try:
-                resolved_ip = ipaddress.ip_address(addr_str)
-            except ValueError:
-                return False
-            if _is_forbidden_ip_address(resolved_ip):
-                return False
+        _resolve_public_url(url)
         return True
-    except Exception:
+    except (ValueError, OSError, httpx.InvalidURL):
         return False
 
 
@@ -414,50 +399,58 @@ async def _fetch_webpage_content(
     timeout: float = 3.5,
     query: str = "",
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích (chống SSRF redirect & OOM)."""
-    from urllib.parse import urljoin
-
-    if not url or not await asyncio.to_thread(_is_safe_public_http_url, url):
+    try:
+        return await asyncio.wait_for(_fetch_public_webpage(url, timeout, query), timeout)
+    except asyncio.TimeoutError:
         return None, None
+
+
+async def _fetch_public_webpage(url: str, timeout: float, query: str) -> Tuple[Optional[str], Optional[str]]:
+    """Tải và cào nội dung chi tiết bài viết thực tế cùng tiêu đề từ trang web đích."""
     headers = {
         'User-Agent': 'KnowledgeRAGBot/1.0 (https://github.com/TruyenThanhhhh/PBL6; contact@example.com) Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding': 'identity',
+        'Connection': 'close',
     }
-    current_url = url
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
-            for _ in range(_MAX_WEBPAGE_REDIRECTS + 1):
-                if not await asyncio.to_thread(_is_safe_public_http_url, current_url):
-                    return None, None
-                async with client.stream("GET", current_url) as resp:
-                    if resp.status_code in (301, 302, 303, 307, 308):
-                        location = resp.headers.get("location")
-                        if not location:
-                            return None, None
-                        next_url = urljoin(current_url, location.strip())
-                        if not await asyncio.to_thread(_is_safe_public_http_url, next_url):
-                            return None, None
-                        current_url = next_url
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False, headers=headers) as client:
+            for hop in range(_MAX_WEBPAGE_REDIRECTS + 1):
+                target, ips = await asyncio.wait_for(asyncio.to_thread(_resolve_public_url, url), timeout)
+                for ip in ips:
+                    # Preserve the original HTTP host and TLS SNI for each validated address.
+                    pinned = target.copy_with(host=ip)
+                    try:
+                        async with client.stream("GET", pinned, headers={"Host": target.netloc.decode("ascii")},
+                                                 extensions={"sni_hostname": target.raw_host.decode("ascii")}) as resp:
+                            if resp.is_redirect:
+                                location = resp.headers.get("location")
+                                if not location or hop == _MAX_WEBPAGE_REDIRECTS:
+                                    return None, None
+                                url = str(target.join(location))
+                                break
+                            if resp.status_code != 200 or 'text/html' not in resp.headers.get('content-type', '').lower():
+                                return None, None
+                            if resp.headers.get("content-encoding", "identity").lower() != "identity":
+                                return None, None
+                            length = resp.headers.get("content-length")
+                            if length and int(length) > _MAX_WEBPAGE_BYTES:
+                                return None, None
+                            body = bytearray()
+                            async for chunk in resp.aiter_raw(chunk_size=65536):
+                                if len(body) + len(chunk) > _MAX_WEBPAGE_BYTES:
+                                    return None, None
+                                body.extend(chunk)
+                            parser = MainContentExtractor()
+                            parser.feed(body.decode(resp.encoding or "utf-8", errors="replace"))
+                            content = parser.get_content(1800, query=query)
+                            extracted_title = parser.page_title.strip() if parser.page_title else None
+                            return (content if len(content) > 120 else None), extracted_title
+                    except httpx.ConnectError:
                         continue
-                    if resp.status_code != 200 or 'text/html' not in resp.headers.get('content-type', '').lower():
-                        return None, None
-                    buf = bytearray()
-                    async for chunk in resp.aiter_bytes():
-                        if not chunk:
-                            continue
-                        remaining = _MAX_WEBPAGE_BYTES - len(buf)
-                        if remaining <= 0:
-                            break
-                        buf.extend(chunk[:remaining])
-                        if len(buf) >= _MAX_WEBPAGE_BYTES:
-                            break
-                    html_text = buf.decode(resp.encoding or "utf-8", errors="ignore")
-                    parser = MainContentExtractor()
-                    parser.feed(html_text)
-                    content = parser.get_content(1800, query=query)
-                    extracted_title = parser.page_title.strip() if parser.page_title else None
-                    return (content if len(content) > 120 else None), extracted_title
+                else:
+                    return None, None
     except Exception:
         pass
     return None, None

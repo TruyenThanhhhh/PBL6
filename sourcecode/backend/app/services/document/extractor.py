@@ -3,6 +3,9 @@ import csv
 import io
 import logging
 import re
+import struct
+import zipfile
+from xml.parsers import expat
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +24,126 @@ logger = logging.getLogger(__name__)
 SUPPORTED_TYPES = {"pdf", "docx", "pptx", "txt", "md", "py", "json", "csv", "xlsx", "xls"}
 
 
+MAX_OFFICE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_OFFICE_ENTRIES = 10_000
+
+
+def _sanitize_upload_name(name: Optional[str]) -> str:
+    """Keep a portable basename, including on Windows."""
+    basename = (name or "upload.txt").replace("\\", "/").rsplit("/", 1)[-1]
+    basename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", basename).strip(" .")
+    if not basename:
+        return "upload.txt"
+    stem, suffix = Path(basename).stem, Path(basename).suffix
+    if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem.split(".")[0]):
+        stem = "_" + stem
+    # Leave room for the UUID prefix and avoid filesystem component limits.
+    if len(suffix.encode("utf-8")) > 20:
+        raise ValueError("Tên tệp có phần mở rộng không hợp lệ.")
+    while len((stem + suffix).encode("utf-8")) > 180:
+        stem = stem[:-1]
+    return (stem or "upload") + suffix
+
+
+def _validate_office_archive(file_path: Path) -> None:
+    """Validate ZIP expansion and reject XML DTDs before Office parsers open it."""
+    def reject_declaration(*args):
+        raise ValueError("Tệp Office chứa khai báo XML không được phép.")
+
+    def xml_parser():
+        parser = expat.ParserCreate()
+        parser.StartDoctypeDeclHandler = reject_declaration
+        parser.EntityDeclHandler = reject_declaration
+        parser.ExternalEntityRefHandler = reject_declaration
+        return parser
+
+    try:
+        # Check the central directory before ZipFile allocates an object per entry.
+        with file_path.open("rb") as raw:
+            raw.seek(0, 2)
+            raw.seek(max(0, raw.tell() - 65557))
+            trailer = raw.read()
+        end = trailer.rfind(b"PK\x05\x06")
+        if end < 0 or len(trailer) - end < 22:
+            raise ValueError("Tệp Office ZIP không hợp lệ.")
+        _, disk, directory_disk, disk_entries, count, directory_size, _, comment_size = struct.unpack_from(
+            "<4s4H2LH", trailer, end
+        )
+        if count == 0xFFFF or disk_entries == 0xFFFF or directory_size == 0xFFFFFFFF:
+            # ZIP64 uses sentinel values in the ordinary end record.
+            if end < 20 or trailer[end - 20:end - 16] != b"PK\x06\x07":
+                raise ValueError("Tệp Office ZIP64 không hợp lệ.")
+            _, locator_disk, offset, disks = struct.unpack_from("<4sLQL", trailer, end - 20)
+            if locator_disk or disks != 1:
+                raise ValueError("Tệp Office ZIP64 nhiều đĩa không được hỗ trợ.")
+            with file_path.open("rb") as raw:
+                raw.seek(offset)
+                record = raw.read(56)
+            if len(record) != 56:
+                raise ValueError("Tệp Office ZIP64 không hợp lệ.")
+            signature, size, _, _, disk, directory_disk, disk_entries, count, directory_size, _ = struct.unpack(
+                "<4sQ2H2L4Q", record
+            )
+            if signature != b"PK\x06\x06" or size < 44:
+                raise ValueError("Tệp Office ZIP64 không hợp lệ.")
+        if (disk or directory_disk or disk_entries != count or count > MAX_OFFICE_ENTRIES
+                or directory_size > 16 * 1024 * 1024 or len(trailer) - end != 22 + comment_size):
+            raise ValueError("Tệp Office vượt giới hạn ZIP hoặc không được hỗ trợ.")
+        with zipfile.ZipFile(file_path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_OFFICE_ENTRIES or sum(e.file_size for e in entries) > MAX_OFFICE_UNCOMPRESSED_BYTES:
+                raise ValueError("Tệp Office vượt giới hạn giải nén hoặc số mục.")
+            defaults, overrides = {}, {}
+            if "[Content_Types].xml" in archive.namelist():
+                with archive.open("[Content_Types].xml") as manifest:
+                    data = manifest.read(1_000_001)
+                if len(data) > 1_000_000:
+                    raise ValueError("Metadata Office vượt giới hạn.")
+                parser = xml_parser()
+                def content_type(tag, attrs):
+                    if tag.rsplit(":", 1)[-1] == "Default":
+                        defaults[attrs.get("Extension", "").lower()] = attrs.get("ContentType", "").lower()
+                    elif tag.rsplit(":", 1)[-1] == "Override":
+                        overrides[attrs.get("PartName", "").lstrip("/").lower()] = attrs.get("ContentType", "").lower()
+                parser.StartElementHandler = content_type
+                parser.Parse(data, True)
+            total = 0
+            for entry in entries:
+                if entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ValueError("Tệp Office sử dụng kiểu nén không được hỗ trợ.")
+                if entry.is_dir():
+                    continue
+                name = entry.filename.lower().replace("\\", "/")
+                content_type = overrides.get(name, defaults.get(name.rsplit(".", 1)[-1], ""))
+                declared_xml = content_type in ("application/xml", "text/xml") or (
+                    content_type.endswith("+xml") and content_type != "image/svg+xml"
+                )
+                binary_part = ("/media/" in "/" + name or "/embeddings/" in "/" + name
+                               or name.endswith((".svg", ".bin")))
+                is_xml = declared_xml or (not binary_part and name.endswith((".xml", ".rels", ".vml")))
+                parser = xml_parser() if is_xml else None
+                # Embedded objects and SVGs are opaque to the Office text extractor.
+                sniff = not is_xml and not binary_part
+                with archive.open(entry) as stream:
+                    while chunk := stream.read(65536):
+                        total += len(chunk)
+                        if total > MAX_OFFICE_UNCOMPRESSED_BYTES:
+                            raise ValueError("Tệp Office vượt giới hạn giải nén.")
+                        # Relationships can point to XML with arbitrary extensions.
+                        if sniff:
+                            probe = chunk.replace(b"\x00", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n")
+                            if probe:
+                                sniff = False
+                                if probe.startswith(b"<"):
+                                    parser = xml_parser()
+                        if parser is not None:
+                            parser.Parse(chunk, False)
+                    if parser is not None:
+                        parser.Parse(b"", True)
+    except (zipfile.BadZipFile, expat.ExpatError, OSError, RuntimeError, OverflowError, struct.error) as exc:
+        raise ValueError("Tệp Office ZIP/XML không hợp lệ.") from exc
+
+
 def extract_text_from_file(
     file_path: Path,
     file_type: str,
@@ -29,6 +152,8 @@ def extract_text_from_file(
     """
     Trích xuất text sạch từ file (PDF, DOCX, PPTX, TXT, MD) và giữ metadata số trang/slide.
     """
+    if file_type in {"docx", "pptx", "xlsx"}:
+        _validate_office_archive(file_path)
     results = []
 
     if file_type == "pdf":
