@@ -1,7 +1,9 @@
 """Tests for RAM & Low-Memory optimization: dynamic keep_alive, startup RAM gates, idle eviction, low-RAM reranker bypass, bounded vector cache, and /system/free-memory."""
+import asyncio
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -308,6 +310,35 @@ class MemoryOptimizationTestCase(unittest.TestCase):
         self.assertTrue(ms["embedding_loaded"])
         self.assertFalse(ms["reranker_loaded"])
         self.assertEqual(ms["recommended_keep_alive"], "2m")
+
+    def test_aprepare_for_ollama_inference_offloads_off_event_loop_thread(self):
+        emb_mod._ST_MODEL = MagicMock()
+        rerank_mod._RERANK_MODEL = MagicMock()
+        worker_thread_ids = []
+
+        orig_prepare = memory_coordinator.prepare_for_ollama_inference
+
+        def _spy_prepare(reason="pre_ollama_inference"):
+            worker_thread_ids.append(threading.get_ident())
+            return orig_prepare(reason=reason)
+
+        async def _run():
+            loop_tid = threading.get_ident()
+            with patch("app.services.hardware_profile_service.get_memory_gb", return_value=(16.0, 3.4)), \
+                 patch("app.services.hardware_profile_service.trim_process_memory") as mock_trim, \
+                 patch.object(memory_coordinator, "prepare_for_ollama_inference", side_effect=_spy_prepare):
+                res = await memory_coordinator.aprepare_for_ollama_inference(reason="rag_stream")
+            return loop_tid, res, mock_trim
+
+        loop_tid, res, mock_trim = asyncio.run(_run())
+        self.assertEqual(len(worker_thread_ids), 1)
+        self.assertNotEqual(worker_thread_ids[0], loop_tid)
+        self.assertTrue(res["evicted_embedding"])
+        self.assertTrue(res["evicted_reranker"])
+        self.assertEqual(res["recommended_keep_alive"], "2m")
+        self.assertFalse(emb_mod.is_embedding_model_loaded())
+        self.assertFalse(rerank_mod.is_reranker_loaded())
+        mock_trim.assert_called_once()
 
 
 if __name__ == "__main__":

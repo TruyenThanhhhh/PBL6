@@ -5,6 +5,7 @@ import re
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
 from app.config import DEFAULT_LLM_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT, VISION_MODEL
+from app.observability import get_request_id
 from app.services.hardware_profile_service import get_recommended_keep_alive, memory_coordinator
 from app.services.llm.cloud_byok import (
     _call_cloud_chat,
@@ -82,7 +83,7 @@ async def generate_rag_answer(
                 logger.warning("BYOK Cloud chitchat thất bại, tự động fallback về Ollama cục bộ", exc_info=True)
         if ollama_status["running"] and model_available:
             try:
-                memory_coordinator.prepare_for_ollama_inference(reason="chitchat_sync")
+                await memory_coordinator.aprepare_for_ollama_inference(reason="chitchat_sync")
                 timeout = _get_httpx().Timeout(connect=15.0, read=OLLAMA_TIMEOUT, write=60.0, pool=60.0)
                 async with _get_httpx().AsyncClient(timeout=timeout) as client:
                     resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json={
@@ -190,7 +191,7 @@ async def generate_rag_answer(
 
     if ollama_status["running"] and model_available:
         try:
-            memory_coordinator.prepare_for_ollama_inference(reason="rag_sync")
+            await memory_coordinator.aprepare_for_ollama_inference(reason="rag_sync")
             timeout = _get_httpx().Timeout(180.0 if image_base64 else OLLAMA_TIMEOUT, connect=10.0)
             async with _get_httpx().AsyncClient(timeout=timeout) as client:
                 user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
@@ -281,7 +282,13 @@ async def _stream_ollama_chat(
                     try:
                         err_body = (await resp.aread()).decode("utf-8", errors="ignore")[:400]
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Failed to read Ollama error response body request_id=%s model=%s status=%s",
+                            get_request_id(),
+                            model_name,
+                            resp.status_code,
+                            exc_info=True,
+                        )
                     if attempt == 0 and resp.status_code == 400 and "context length" in err_body.lower():
                         logger.warning("Ollama 400 context length exceeded for %s; retrying with expanded num_ctx=8192", model_name)
                         retry_opts = dict(active_payload.get("options") or {})
@@ -431,7 +438,7 @@ async def stream_rag_answer(
             }
             yield f"data: {json.dumps(meta, ensure_ascii=False)}\n\n"
             try:
-                memory_coordinator.prepare_for_ollama_inference(reason="chitchat_stream")
+                await memory_coordinator.aprepare_for_ollama_inference(reason="chitchat_stream")
                 async for sse_line in _stream_ollama_chat(
                     payload={
                         "model": model_name,
@@ -591,7 +598,7 @@ async def stream_rag_answer(
 
     if ollama_status["running"] and model_available:
         try:
-            memory_coordinator.prepare_for_ollama_inference(reason="rag_stream")
+            await memory_coordinator.aprepare_for_ollama_inference(reason="rag_stream")
             user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
             if image_base64:
                 user_message["images"] = [image_base64]

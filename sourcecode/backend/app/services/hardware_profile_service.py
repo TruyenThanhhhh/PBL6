@@ -405,6 +405,12 @@ class MemoryCoordinator:
             "reason": reason if (evicted_embedding or evicted_reranker) else "sufficient_ram",
         }
 
+    async def aprepare_for_ollama_inference(self, reason: str = "pre_ollama_inference") -> Dict[str, Any]:
+        """Phiên bản bất đồng bộ chạy trên threadpool để không chặn asyncio event loop khi lấy Lock/GC/SQLite."""
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(self.prepare_for_ollama_inference, reason)
+
     def get_memory_status(self, profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Ảnh chụp trạng thái RAM/VRAM & điều phối model AI phục vụ /api/v1/status và UI Settings."""
         cfg = profile or get_active_profile_config()
