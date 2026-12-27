@@ -35,7 +35,19 @@ _CMP_OPS = {
 def _safe_pow(base: Any, exp: Any, mod: Any = None) -> Any:
     if isinstance(exp, (int, float)) and abs(exp) > _MAX_EXPONENT:
         raise ValueError("Số mũ quá lớn.")
+    if (
+        mod is None
+        and isinstance(base, int)
+        and not isinstance(base, bool)
+        and isinstance(exp, (int, float))
+        and abs(base) > 1
+        and exp > 0
+        and base.bit_length() * float(exp) > 256
+    ):
+        raise ValueError("Kết quả phép lũy thừa vượt quá giới hạn an toàn.")
     res = pow(base, exp) if mod is None else pow(base, exp, mod)
+    if isinstance(res, int) and not isinstance(res, bool) and res.bit_length() > 256:
+        raise ValueError("Giá trị lũy thừa vượt giới hạn an toàn.")
     if isinstance(res, (int, float)) and not isinstance(res, bool) and abs(res) > _MAX_FACTORS ** 4:
         raise ValueError("Giá trị lũy thừa vượt giới hạn an toàn.")
     return res
@@ -64,23 +76,107 @@ def _safe_solve_linear_2x2(a1: float, b1: float, c1: float, a2: float, b2: float
     return [x, y]
 
 
+def _estimate_ast_poly_degree(node: ast.AST, vname: str, depth: int = 0) -> tuple[int, int]:
+    """Ước lượng cận trên (bậc tử, bậc mẫu) theo biến vname từ AST trước khi đưa vào SymPy (chặn cả đa thức lồng và phân thức bậc cao)."""
+    if depth > 24:
+        raise ValueError("Biểu thức phương trình lồng nhau quá sâu.")
+    if isinstance(node, ast.Expression):
+        return _estimate_ast_poly_degree(node.body, vname, depth + 1)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return (0, 0)
+        raise ValueError("Hằng số không hợp lệ trong phương trình.")
+    if isinstance(node, ast.Name):
+        if node.id != vname:
+            raise ValueError("Phương trình chứa biến không hợp lệ.")
+        return (1, 0)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        return _estimate_ast_poly_degree(node.operand, vname, depth + 1)
+    if isinstance(node, ast.BinOp):
+        n1, d1 = _estimate_ast_poly_degree(node.left, vname, depth + 1)
+        n2, d2 = _estimate_ast_poly_degree(node.right, vname, depth + 1)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            num_deg = max(n1 + d2, n2 + d1)
+            den_deg = d1 + d2
+        elif isinstance(node.op, ast.Mult):
+            num_deg = n1 + n2
+            den_deg = d1 + d2
+        elif isinstance(node.op, ast.Div):
+            num_deg = n1 + d2
+            den_deg = d1 + n2
+        elif isinstance(node.op, ast.Pow):
+            if n2 > 0 or d2 > 0 or not isinstance(node.right, ast.Constant) or not isinstance(node.right.value, int):
+                raise ValueError("Số mũ trong phương trình phải là số nguyên nhỏ (<= 6).")
+            exp_val = node.right.value
+            if exp_val < 0 or exp_val > 6:
+                raise ValueError("Số mũ trong phương trình vượt quá giới hạn an toàn (<= 6).")
+            num_deg = n1 * exp_val
+            den_deg = d1 * exp_val
+        else:
+            raise ValueError("Cú pháp phương trình không được hỗ trợ.")
+        if num_deg > 6 or den_deg > 6:
+            raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
+        return (num_deg, den_deg)
+    raise ValueError("Cú pháp phương trình không được hỗ trợ.")
+
+
 def _safe_solve_eq(expr_str: str, var_name: str = "x") -> List[float]:
-    """Giải phương trình đại số 1 ẩn an toàn bằng SymPy (chỉ cho phép ký tự toán học chuẩn)."""
+    """Giải phương trình đại số 1 ẩn an toàn bằng SymPy (allowlist chặt, kiểm tra bậc đa thức <= 6 trước khi solve)."""
     raw = str(expr_str or "").strip()
     vname = str(var_name or "x").strip()
     if not raw or len(raw) > 120 or not re.fullmatch(r"[A-Za-z]", vname):
         raise ValueError("Biểu thức phương trình không hợp lệ.")
     norm = _normalize_math_expression(raw).replace("^", "**")
-    if not re.fullmatch(r"[0-9A-Za-z\s\+\-\*\/\(\)\.=]+", norm):
-        raise ValueError("Phương trình chứa ký tự không được phép.")
+    if norm.count("=") > 1:
+        raise ValueError("Phương trình chỉ được chứa tối đa một dấu '='.")
+    if "//" in norm or "***" in norm or norm.count("(") > 8 or norm.count("(") != norm.count(")"):
+        raise ValueError("Biểu thức phương trình quá phức tạp hoặc không hợp lệ.")
+    if not re.fullmatch(rf"[0-9{re.escape(vname)}\s\+\-\*\/\(\)\.=]+", norm):
+        raise ValueError("Phương trình chứa ký tự hoặc hàm không được phép.")
+    # Chặn lũy thừa lồng nhau hoặc số mũ lớn gây treo CPU trong SymPy
+    if re.search(r"\*\*\s*[A-Za-z0-9\.]+\s*\*\*", norm):
+        raise ValueError("Không hỗ trợ lũy thừa lồng nhau trong phương trình.")
+    for exp_m in re.finditer(r"\*\*\s*(\(?)\s*(\d+)?", norm):
+        if exp_m.group(1) == "(" or not exp_m.group(2) or int(exp_m.group(2)) > 6:
+            raise ValueError("Số mũ trong phương trình vượt quá giới hạn an toàn (<= 6).")
     norm = re.sub(rf"(\d)\s*({re.escape(vname)})\b", r"\1*\2", norm)
+
+    parts_to_check = norm.split("=", 1) if "=" in norm else [norm]
+    for part in parts_to_check:
+        parsed_ast = ast.parse(part.strip(), mode="eval")
+        _estimate_ast_poly_degree(parsed_ast, vname)
+
     import sympy as sp
+    from sympy.parsing.sympy_parser import parse_expr
+
     sym = sp.Symbol(vname, real=True)
+    safe_globals = {
+        "__builtins__": {},
+        "Symbol": sp.Symbol,
+        "Integer": sp.Integer,
+        "Float": sp.Float,
+        "Rational": sp.Rational,
+    }
     if "=" in norm:
         lhs_s, rhs_s = norm.split("=", 1)
-        eq = sp.sympify(lhs_s, locals={vname: sym}) - sp.sympify(rhs_s, locals={vname: sym})
+        eq = parse_expr(lhs_s, local_dict={vname: sym}, global_dict=safe_globals, evaluate=True) - parse_expr(
+            rhs_s, local_dict={vname: sym}, global_dict=safe_globals, evaluate=True
+        )
     else:
-        eq = sp.sympify(norm, locals={vname: sym})
+        eq = parse_expr(norm, local_dict={vname: sym}, global_dict=safe_globals, evaluate=True)
+
+    try:
+        poly = sp.Poly(eq, sym)
+        if poly.total_degree() > 6:
+            raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
+    except sp.PolynomialError:
+        num, den = sp.fraction(sp.together(eq))
+        try:
+            if sp.Poly(num, sym).total_degree() > 6 or sp.Poly(den, sym).total_degree() > 6:
+                raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
+        except sp.PolynomialError as exc:
+            raise ValueError("Biểu thức phương trình không phải đa thức/phân thức hợp lệ.") from exc
+
     sols = sp.solve(eq, sym)
     out: List[float] = []
     for s in sols[:8]:
@@ -194,14 +290,25 @@ def _eval_node(node: ast.AST, env: Dict[str, Any], depth: int = 0) -> Any:
             raise ValueError(f"Toán tử hai ngôi không được phép: {type(node.op).__name__}")
         left = _eval_node(node.left, env, depth + 1)
         right = _eval_node(node.right, env, depth + 1)
-        if isinstance(node.op, ast.Pow) and isinstance(right, (int, float)) and abs(right) > _MAX_EXPONENT:
-            raise ValueError("Số mũ quá lớn.")
+        if isinstance(node.op, ast.Pow) and isinstance(right, (int, float)):
+            if abs(right) > _MAX_EXPONENT:
+                raise ValueError("Số mũ quá lớn.")
+            if isinstance(left, int) and not isinstance(left, bool) and abs(left) > 1 and right > 0:
+                if left.bit_length() * float(right) > 256:
+                    raise ValueError("Kết quả phép lũy thừa vượt quá giới hạn an toàn.")
         if isinstance(node.op, ast.Mult):
-            if (isinstance(left, (list, tuple, str)) and isinstance(right, int) and right > 1000) or (
-                isinstance(right, (list, tuple, str)) and isinstance(left, int) and left > 1000
-            ):
-                raise ValueError("Phép nhân chuỗi/danh sách vượt giới hạn.")
-        return op_fn(left, right)
+            if isinstance(left, (list, tuple, str)) and isinstance(right, int):
+                if right > 1000 or len(left) * max(0, right) > 10_000:
+                    raise ValueError("Phép nhân chuỗi/danh sách vượt giới hạn.")
+            elif isinstance(right, (list, tuple, str)) and isinstance(left, int):
+                if left > 1000 or len(right) * max(0, left) > 10_000:
+                    raise ValueError("Phép nhân chuỗi/danh sách vượt giới hạn.")
+        res = op_fn(left, right)
+        if isinstance(res, int) and not isinstance(res, bool) and res.bit_length() > 256:
+            raise ValueError("Giá trị số nguyên vượt quá giới hạn an toàn.")
+        if isinstance(res, (list, tuple, str)) and len(res) > 10_000:
+            raise ValueError("Độ dài chuỗi/danh sách vượt quá giới hạn an toàn.")
+        return res
 
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
@@ -301,11 +408,15 @@ def evaluate_python_sandbox(
     last_val: Any = None
 
     try:
+        total_stmts = 0
         for raw_expr in expressions:
             code = _normalize_math_expression(raw_expr)
             if not code:
                 continue
             tree = ast.parse(code, mode="exec")
+            total_stmts += len(tree.body)
+            if total_stmts > _MAX_STATEMENTS:
+                raise ValueError(f"Vượt quá {_MAX_STATEMENTS} câu lệnh trong Sandbox.")
             for stmt in tree.body:
                 if isinstance(stmt, ast.Assign):
                     if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
