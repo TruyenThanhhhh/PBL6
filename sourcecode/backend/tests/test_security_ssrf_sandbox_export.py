@@ -147,6 +147,8 @@ class SecuritySsrfSandboxExportTestCase(unittest.TestCase):
         self.assertFalse(res_bad_eq["ok"])
         res_nested_deg = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("((x+1)**6 - 2)**6 - 1 = 0", "x")'])
         self.assertFalse(res_nested_deg["ok"])
+        res_rational_deg = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("1/x**6 + 1/(x+1)**6 = 1", "x")'])
+        self.assertFalse(res_rational_deg["ok"])
         res_multi_eq = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("x = 1 = 2", "x")'])
         self.assertFalse(res_multi_eq["ok"])
         res_bad_fn = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("factorial(999999)", "x")'])
@@ -157,6 +159,10 @@ class SecuritySsrfSandboxExportTestCase(unittest.TestCase):
         res_good_eq = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("2x + 4 = 10", "x")'])
         self.assertTrue(res_good_eq["ok"])
         self.assertEqual(res_good_eq["final_result"], [3])
+
+        res_good_rational = sandbox_mod.evaluate_python_sandbox({}, ['solve_eq("1/x + 1/2 = 1", "x")'])
+        self.assertTrue(res_good_rational["ok"])
+        self.assertEqual(res_good_rational["final_result"], [2])
 
     def test_pdf_export_handles_very_long_ordered_list_marker_without_crash(self):
         long_marker = "1" * 80

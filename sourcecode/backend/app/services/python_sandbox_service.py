@@ -76,44 +76,47 @@ def _safe_solve_linear_2x2(a1: float, b1: float, c1: float, a2: float, b2: float
     return [x, y]
 
 
-def _estimate_ast_poly_degree(node: ast.AST, vname: str, depth: int = 0) -> int:
-    """Ước lượng cận trên bậc đa thức theo biến vname từ AST trước khi đưa vào SymPy (chặn ((x+1)**6 - 2)**6)."""
+def _estimate_ast_poly_degree(node: ast.AST, vname: str, depth: int = 0) -> tuple[int, int]:
+    """Ước lượng cận trên (bậc tử, bậc mẫu) theo biến vname từ AST trước khi đưa vào SymPy (chặn cả đa thức lồng và phân thức bậc cao)."""
     if depth > 24:
         raise ValueError("Biểu thức phương trình lồng nhau quá sâu.")
     if isinstance(node, ast.Expression):
         return _estimate_ast_poly_degree(node.body, vname, depth + 1)
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-            return 0
+            return (0, 0)
         raise ValueError("Hằng số không hợp lệ trong phương trình.")
     if isinstance(node, ast.Name):
         if node.id != vname:
             raise ValueError("Phương trình chứa biến không hợp lệ.")
-        return 1
+        return (1, 0)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         return _estimate_ast_poly_degree(node.operand, vname, depth + 1)
     if isinstance(node, ast.BinOp):
-        d_left = _estimate_ast_poly_degree(node.left, vname, depth + 1)
-        d_right = _estimate_ast_poly_degree(node.right, vname, depth + 1)
+        n1, d1 = _estimate_ast_poly_degree(node.left, vname, depth + 1)
+        n2, d2 = _estimate_ast_poly_degree(node.right, vname, depth + 1)
         if isinstance(node.op, (ast.Add, ast.Sub)):
-            return max(d_left, d_right)
-        if isinstance(node.op, ast.Mult):
-            deg = d_left + d_right
-            if deg > 6:
-                raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
-            return deg
-        if isinstance(node.op, ast.Div):
-            return max(d_left, d_right)
-        if isinstance(node.op, ast.Pow):
-            if d_right > 0 or not isinstance(node.right, ast.Constant) or not isinstance(node.right.value, int):
+            num_deg = max(n1 + d2, n2 + d1)
+            den_deg = d1 + d2
+        elif isinstance(node.op, ast.Mult):
+            num_deg = n1 + n2
+            den_deg = d1 + d2
+        elif isinstance(node.op, ast.Div):
+            num_deg = n1 + d2
+            den_deg = d1 + n2
+        elif isinstance(node.op, ast.Pow):
+            if n2 > 0 or d2 > 0 or not isinstance(node.right, ast.Constant) or not isinstance(node.right.value, int):
                 raise ValueError("Số mũ trong phương trình phải là số nguyên nhỏ (<= 6).")
             exp_val = node.right.value
             if exp_val < 0 or exp_val > 6:
                 raise ValueError("Số mũ trong phương trình vượt quá giới hạn an toàn (<= 6).")
-            deg = d_left * exp_val
-            if deg > 6:
-                raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
-            return deg
+            num_deg = n1 * exp_val
+            den_deg = d1 * exp_val
+        else:
+            raise ValueError("Cú pháp phương trình không được hỗ trợ.")
+        if num_deg > 6 or den_deg > 6:
+            raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
+        return (num_deg, den_deg)
     raise ValueError("Cú pháp phương trình không được hỗ trợ.")
 
 
@@ -167,7 +170,12 @@ def _safe_solve_eq(expr_str: str, var_name: str = "x") -> List[float]:
         if poly.total_degree() > 6:
             raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
     except sp.PolynomialError:
-        pass
+        num, den = sp.fraction(sp.together(eq))
+        try:
+            if sp.Poly(num, sym).total_degree() > 6 or sp.Poly(den, sym).total_degree() > 6:
+                raise ValueError("Bậc của phương trình vượt quá giới hạn an toàn (<= 6).")
+        except sp.PolynomialError as exc:
+            raise ValueError("Biểu thức phương trình không phải đa thức/phân thức hợp lệ.") from exc
 
     sols = sp.solve(eq, sym)
     out: List[float] = []
