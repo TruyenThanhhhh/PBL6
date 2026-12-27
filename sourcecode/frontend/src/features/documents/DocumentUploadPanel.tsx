@@ -21,11 +21,13 @@ import {
 export function DocumentUploadPanel({
   targetWorkspaceId,
   targetNotebookId,
+  onUploaded,
 }: {
   targetWorkspaceId: string
   targetNotebookId?: string
   onTargetWorkspaceChange?: (wsId: string) => void
   onTargetNotebookChange?: (nbId: string) => void
+  onUploaded?: (workspaceId: string) => void
 }) {
   const documents = useAppStore((s) => s.documents)
   const addDocument = useAppStore((s) => s.addDocument)
@@ -270,6 +272,7 @@ export function DocumentUploadPanel({
       try {
         const refreshed = await fetchDocuments(targetWorkspaceId)
         replaceDocs(refreshed)
+        onUploaded?.(targetWorkspaceId)
       } catch {
         // Giữ nguyên danh sách nếu gọi lại lỗi
       }

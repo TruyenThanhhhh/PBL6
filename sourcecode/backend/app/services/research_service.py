@@ -65,11 +65,53 @@ def list_workspace_research_projects(workspace_id: str, user_id: str) -> Optiona
             SELECT r.*
             FROM research_projects r
             WHERE r.workspace_id = ?
-            ORDER BY COALESCE(r.updated_at, r.created_at) DESC
+            ORDER BY COALESCE(r.updated_at, r.created_at) DESC, r.id ASC
             """,
             (workspace_id,),
         ).fetchall()
         return [_serialize_project_row(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def list_workspace_research_projects_page(
+    workspace_id: str,
+    user_id: str,
+    limit: int = 50,
+    offset: int = 0,
+) -> Optional[Dict[str, Any]]:
+    """Truy vấn danh sách dự án nghiên cứu có phân trang trực tiếp tại SQL (COUNT + LIMIT/OFFSET)."""
+    conn = get_db_connection()
+    try:
+        owned = conn.execute(
+            "SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?",
+            (workspace_id, user_id),
+        ).fetchone()
+        if not owned:
+            return None
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM research_projects WHERE workspace_id = ?",
+            (workspace_id,),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = conn.execute(
+            """
+            SELECT r.*
+            FROM research_projects r
+            WHERE r.workspace_id = ?
+            ORDER BY COALESCE(r.updated_at, r.created_at) DESC, r.id ASC
+            LIMIT ? OFFSET ?
+            """,
+            (workspace_id, limit, offset),
+        ).fetchall()
+        projects = [_serialize_project_row(r) for r in rows]
+        return {
+            "projects": projects,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(projects)) < total,
+        }
     finally:
         conn.close()
 
