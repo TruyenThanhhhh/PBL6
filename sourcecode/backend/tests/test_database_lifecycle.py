@@ -145,6 +145,121 @@ class DatabaseLifecycleAndMigrationsTestCase(unittest.TestCase):
         fake_src.close.assert_called_once()
         self.assertEqual(list(dest.parent.glob("*.tmp")), [])
 
+    def test_composite_indexes_exist_and_eliminate_temp_btree_sort_on_hot_queries(self):
+        db_mod.init_db()
+        conn = db_mod.get_db_connection()
+        try:
+            # Kiểm tra 2 composite index đã được tạo đúng cột & thứ tự cột
+            chunk_idx_cols = [
+                row["name"]
+                for row in conn.execute("PRAGMA index_info(idx_chunks_doc_idx)").fetchall()
+            ]
+            msg_idx_cols = [
+                row["name"]
+                for row in conn.execute("PRAGMA index_info(idx_messages_session_created)").fetchall()
+            ]
+            self.assertEqual(chunk_idx_cols, ["document_id", "chunk_index"])
+            self.assertEqual(msg_idx_cols, ["session_id", "created_at"])
+
+            # Chèn dữ liệu mẫu để đảm bảo query planner hoạt động trên bảng có dữ liệu thật
+            conn.execute(
+                """
+                INSERT INTO documents (id, workspace_id, file_name, file_type, file_size, file_path, status)
+                VALUES ('doc1', 'default', 'a.pdf', 'pdf', 100, '/tmp/a.pdf', 'ready')
+                """
+            )
+            for idx in range(10):
+                conn.execute(
+                    """
+                    INSERT INTO document_chunks (id, document_id, workspace_id, chunk_index, page_number, content)
+                    VALUES (?, 'doc1', 'default', ?, 1, ?)
+                    """,
+                    (f"c{idx}", idx, f"Chunk content {idx}"),
+                )
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (id, workspace_id, title)
+                VALUES ('sess1', 'default', 'Session 1')
+                """
+            )
+            for idx in range(10):
+                conn.execute(
+                    """
+                    INSERT INTO chat_messages (id, session_id, sender, content, created_at)
+                    VALUES (?, 'sess1', 'user', ?, ?)
+                    """,
+                    (f"m{idx}", f"Msg {idx}", f"2026-12-27 10:00:{idx:02d}"),
+                )
+            conn.commit()
+
+            def _plan_lines(sql: str, params: tuple) -> list[str]:
+                return [
+                    str(row["detail"])
+                    for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+                ]
+
+            # 1. Truy vấn nóng document_chunks: Source Viewer / Diff / Neighbor Stitching
+            chunks_plan = _plan_lines(
+                "SELECT id, chunk_index, content FROM document_chunks WHERE document_id = ? ORDER BY chunk_index ASC",
+                ("doc1",),
+            )
+            chunks_plan_joined = " | ".join(chunks_plan)
+            self.assertIn("idx_chunks_doc_idx", chunks_plan_joined)
+            self.assertNotIn("TEMP B-TREE", chunks_plan_joined.upper())
+
+            # 1b. Biến thể kèm workspace_id (Document Diff / Workspace AI)
+            chunks_ws_plan = _plan_lines(
+                "SELECT content FROM document_chunks WHERE document_id = ? AND workspace_id = ? ORDER BY chunk_index ASC",
+                ("doc1", "default"),
+            )
+            chunks_ws_plan_joined = " | ".join(chunks_ws_plan)
+            self.assertIn("idx_chunks_doc_idx", chunks_ws_plan_joined)
+            self.assertNotIn("TEMP B-TREE", chunks_ws_plan_joined.upper())
+
+            # 2. Truy vấn nóng chat_messages: _load_recent_history_from_db & phân trang tin nhắn
+            msgs_desc_plan = _plan_lines(
+                "SELECT sender, content FROM chat_messages WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
+                ("sess1", 10),
+            )
+            msgs_desc_joined = " | ".join(msgs_desc_plan)
+            self.assertIn("idx_messages_session_created", msgs_desc_joined)
+            self.assertNotIn("TEMP B-TREE", msgs_desc_joined.upper())
+
+            # 2b. Biến thể thực tế trong chat.py (JOIN chat_sessions + ORDER BY created_at DESC, rowid DESC)
+            msgs_join_desc_plan = _plan_lines(
+                """
+                SELECT m.sender, m.content
+                FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.session_id = ? AND s.workspace_id = ?
+                ORDER BY m.created_at DESC, m.rowid DESC
+                LIMIT ?
+                """,
+                ("sess1", "default", 10),
+            )
+            msgs_join_desc_joined = " | ".join(msgs_join_desc_plan)
+            self.assertIn("idx_messages_session_created", msgs_join_desc_joined)
+            self.assertNotIn("TEMP B-TREE", msgs_join_desc_joined.upper())
+
+            # 2c. Biến thể ORDER BY created_at ASC, rowid ASC (phân trang từ cũ tới mới)
+            msgs_join_asc_plan = _plan_lines(
+                """
+                SELECT m.sender, m.content
+                FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.session_id = ? AND s.workspace_id = ?
+                ORDER BY m.created_at ASC, m.rowid ASC
+                LIMIT ?
+                """,
+                ("sess1", "default", 10),
+            )
+            msgs_join_asc_joined = " | ".join(msgs_join_asc_plan)
+            self.assertIn("idx_messages_session_created", msgs_join_asc_joined)
+            self.assertNotIn("TEMP B-TREE", msgs_join_asc_joined.upper())
+        finally:
+            conn.close()
+
+        applied = [m["version"] for m in db_mod.list_applied_migrations()]
+        self.assertIn("2026.12.27_composite_indexes_chunks_messages", applied)
+
 
 if __name__ == "__main__":
     unittest.main()
