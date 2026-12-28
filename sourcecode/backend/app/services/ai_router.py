@@ -1,4 +1,5 @@
 """Routes a turn through local retrieval and optionally adds online sources, supporting sync and streaming."""
+import asyncio
 import json
 import logging
 import re
@@ -369,6 +370,107 @@ _STREAM_DELEGATED_INTENTS = frozenset({
 })
 
 
+async def _retrieve_sources_parallel(
+    *,
+    workspace_id: str,
+    query: str,
+    history: Optional[list[Dict[str, str]]],
+    top_k: int,
+    selected_document_id: Optional[str],
+    document_ids: Optional[list[str]],
+    should_local: bool,
+    should_web: bool,
+    is_chitchat: bool,
+    image_base64: Optional[str],
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Truy xuất nguồn Local RAG và Web Search.
+    Khi cả 2 nguồn cùng bật ở chế độ Hybrid, chạy song song bằng `asyncio.gather(..., return_exceptions=True)`
+    để rút ngắn tổng độ trễ về `max(T_local, T_web)` và cô lập lỗi độc lập giữa 2 kênh.
+    """
+    run_local = bool(
+        should_local
+        and not is_chitchat
+        and not (image_base64 and not (selected_document_id or document_ids))
+    )
+    run_web = bool(should_web and not is_chitchat)
+
+    if not run_local and not run_web:
+        return [], []
+
+    t_ret = time.perf_counter()
+    try:
+        if run_local and run_web:
+            local_res, web_res = await asyncio.gather(
+                _retrieve_local_sources(
+                    workspace_id=workspace_id,
+                    query=query,
+                    history=history,
+                    top_k=top_k,
+                    selected_document_id=selected_document_id,
+                    document_ids=document_ids,
+                ),
+                search_web(query),
+                return_exceptions=True,
+            )
+
+            if isinstance(local_res, BaseException):
+                if not isinstance(local_res, Exception):
+                    raise local_res
+                logger.warning(
+                    "Local RAG retrieval failed during parallel hybrid retrieval request_id=%s workspace_id=%s error=%s",
+                    get_request_id(),
+                    workspace_id,
+                    local_res,
+                    exc_info=(type(local_res), local_res, local_res.__traceback__),
+                )
+                local_sources: List[Dict[str, Any]] = []
+            else:
+                local_sources = local_res or []
+
+            if isinstance(web_res, BaseException):
+                if not isinstance(web_res, Exception):
+                    raise web_res
+                logger.warning(
+                    "Web search failed during parallel hybrid retrieval request_id=%s workspace_id=%s error=%s",
+                    get_request_id(),
+                    workspace_id,
+                    web_res,
+                    exc_info=(type(web_res), web_res, web_res.__traceback__),
+                )
+                web_sources: List[Dict[str, Any]] = []
+            else:
+                web_sources = web_res or []
+
+            return local_sources, web_sources
+
+        if run_local:
+            local_sources = await _retrieve_local_sources(
+                workspace_id=workspace_id,
+                query=query,
+                history=history,
+                top_k=top_k,
+                selected_document_id=selected_document_id,
+                document_ids=document_ids,
+            )
+            return local_sources or [], []
+
+        try:
+            web_sources = await search_web(query) or []
+        except Exception as exc:
+            logger.warning(
+                "Web search failed request_id=%s workspace_id=%s error=%s",
+                get_request_id(),
+                workspace_id,
+                exc,
+                exc_info=True,
+            )
+            web_sources = []
+        return [], web_sources
+    finally:
+        record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
+
+
 async def answer_query(
     workspace_id: str,
     query: str,
@@ -465,33 +567,23 @@ async def answer_query(
     t_total = time.perf_counter()
     selected_model = (VISION_MODEL if image_base64 else (model or DEFAULT_LLM_MODEL))
     try:
-        local_sources: List[Dict[str, Any]] = []
-        if should_local and not is_chitchat:
-            if image_base64 and not (selected_document_id or document_ids):
-                local_sources = []
-            else:
-                t_ret = time.perf_counter()
-                try:
-                    local_sources = await _retrieve_local_sources(
-                        workspace_id=workspace_id,
-                        query=query,
-                        history=history,
-                        top_k=top_k,
-                        selected_document_id=selected_document_id,
-                        document_ids=document_ids,
-                    )
-                finally:
-                    record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
-
-        web_sources: List[Dict[str, Any]] = []
-        network_status = "not_requested"
-        if should_web and not is_chitchat:
-            t_web = time.perf_counter()
-            try:
-                web_sources = await search_web(query)
-            finally:
-                record_stage_latency("retrieval_ms", (time.perf_counter() - t_web) * 1000.0)
-            network_status = "online" if web_sources else "unavailable_or_no_results"
+        local_sources, web_sources = await _retrieve_sources_parallel(
+            workspace_id=workspace_id,
+            query=query,
+            history=history,
+            top_k=top_k,
+            selected_document_id=selected_document_id,
+            document_ids=document_ids,
+            should_local=should_local,
+            should_web=should_web,
+            is_chitchat=is_chitchat,
+            image_base64=image_base64,
+        )
+        network_status = (
+            ("online" if web_sources else "unavailable_or_no_results")
+            if (should_web and not is_chitchat)
+            else "not_requested"
+        )
 
         task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
         t_llm = time.perf_counter()
@@ -602,27 +694,33 @@ async def stream_query(
 
         is_chitchat = intent.kind == "chitchat"
         should_web, should_local = _resolve_routing_modes(mode, query, include_web)
+        should_web_parallel = bool(should_web and intent.kind != "compose_document")
+        will_run_local = bool(
+            should_local
+            and not is_chitchat
+            and not (image_base64 and not (selected_document_id or document_ids))
+        )
+        will_run_web = bool(should_web_parallel and not is_chitchat)
 
-        if not is_chitchat and (should_local or should_web):
+        if will_run_local and will_run_web:
+            yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm kiếm song song trong tài liệu và Internet...'}, ensure_ascii=False)}\n\n"
+        elif will_run_local:
             yield f"data: {json.dumps({'stage': 'retrieving', 'stage_label': 'Đang tìm thông tin trong tài liệu...'}, ensure_ascii=False)}\n\n"
+        elif will_run_web:
+            yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
 
-        local_sources: List[Dict[str, Any]] = []
-        if should_local and not is_chitchat:
-            if image_base64 and not (selected_document_id or document_ids):
-                local_sources = []
-            else:
-                t_ret = time.perf_counter()
-                try:
-                    local_sources = await _retrieve_local_sources(
-                        workspace_id=workspace_id,
-                        query=query,
-                        history=history,
-                        top_k=top_k,
-                        selected_document_id=selected_document_id,
-                        document_ids=document_ids,
-                    )
-                finally:
-                    record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
+        local_sources, web_sources = await _retrieve_sources_parallel(
+            workspace_id=workspace_id,
+            query=query,
+            history=history,
+            top_k=top_k,
+            selected_document_id=selected_document_id,
+            document_ids=document_ids,
+            should_local=should_local,
+            should_web=should_web_parallel,
+            is_chitchat=is_chitchat,
+            image_base64=image_base64,
+        )
 
         if is_disconnected and await is_disconnected():
             return
@@ -660,21 +758,6 @@ async def stream_query(
                     yield chunk
             finally:
                 record_stage_latency("llm_ms", (time.perf_counter() - t_comp) * 1000.0)
-            return
-
-        web_sources: List[Dict[str, Any]] = []
-        if should_web and not is_chitchat:
-            if local_sources:
-                yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang đối chiếu thêm nguồn Internet...'}, ensure_ascii=False)}\n\n"
-            else:
-                yield f"data: {json.dumps({'stage': 'web_search', 'stage_label': 'Đang tìm kiếm thông tin trên Internet...'}, ensure_ascii=False)}\n\n"
-            t_web = time.perf_counter()
-            try:
-                web_sources = await search_web(query)
-            finally:
-                record_stage_latency("retrieval_ms", (time.perf_counter() - t_web) * 1000.0)
-
-        if is_disconnected and await is_disconnected():
             return
 
         # 3. Động cơ Suy luận Tự chủ Đa bước (Multi-hop + Python Sandbox + Cross-Check + Self-Verify)
