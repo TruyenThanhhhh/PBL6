@@ -4,13 +4,13 @@ import type { ButtonHTMLAttributes, ReactNode } from "react"
 import { cn } from "@/utils/cn"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-all select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none disabled:opacity-45",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-semibold transition-all duration-200 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-fg shadow-xs hover:opacity-92",
+        default: "bg-primary text-primary-fg shadow-xs hover:bg-[#3A3330]",
         secondary: "bg-brand-soft text-brand hover:bg-bg-active",
-        outline: "border border-line bg-bg text-ink hover:bg-bg-hover active:bg-bg-active",
+        outline: "border border-line bg-bg text-ink hover:border-brand/40 hover:bg-bg-hover active:bg-bg-active",
         ghost: "text-ink hover:bg-bg-hover active:bg-bg-active",
         danger: "border border-transparent text-error hover:bg-error-soft",
         success: "border border-success/30 bg-success-soft text-success hover:opacity-90",

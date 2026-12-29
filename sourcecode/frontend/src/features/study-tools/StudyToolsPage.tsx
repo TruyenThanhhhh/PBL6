@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { FlashcardsSection } from "./FlashcardsSection"
 import { QuizSection } from "./QuizSection"
+import { ICON_TILE_THEMES } from "@/components/common/pebble-themes"
 import { ExportFormatMenu } from "@/components/common/ExportFormatMenu"
 import { PageHeader } from "@/components/common/PageHeader"
 import { ConfirmDialog } from "@/components/common/NameDialog"
@@ -81,14 +82,14 @@ function MindmapTreeItem({
   const hasChildren = Boolean(node.children && node.children.length > 0)
 
   return (
-    <div className={depth > 0 ? "ml-3 sm:ml-5 border-l-2 border-[#DCE7E4] pl-3 sm:pl-4 mt-2" : ""}>
-      <div className="group flex items-start justify-between gap-2 rounded-xl p-2.5 transition-colors hover:bg-[#F1F6F5]">
+    <div className={depth > 0 ? "ml-3 sm:ml-5 border-l-2 border-[#EAE2D9] pl-3 sm:pl-4 mt-2" : ""}>
+      <div className="group flex items-start justify-between gap-2 rounded-xl p-2.5 transition-colors hover:bg-[#F5F0EA]">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           {hasChildren ? (
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
-              className="mt-0.5 rounded-md p-1 text-[#647C79] hover:bg-white hover:text-[#172B29] transition-colors"
+              className="mt-0.5 rounded-md p-1 text-[#786F68] hover:bg-white hover:text-[#231F1D] transition-colors"
               aria-label={expanded ? "Thu gọn nhánh" : "Mở rộng nhánh"}
             >
               {expanded ? (
@@ -98,15 +99,15 @@ function MindmapTreeItem({
               )}
             </button>
           ) : (
-            <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#087F73]/70" />
+            <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#C8754B]/70" />
           )}
 
           <div className="min-w-0 flex-1">
-            <p className={depth === 0 ? "text-base font-bold text-[#172B29]" : "text-sm font-semibold text-[#172B29]"}>
+            <p className={depth === 0 ? "text-base font-bold text-[#231F1D]" : "text-sm font-semibold text-[#231F1D]"}>
               {node.label}
             </p>
             {node.detail ? (
-              <p className="mt-0.5 text-xs leading-relaxed text-[#647C79]">{node.detail}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#786F68]">{node.detail}</p>
             ) : null}
           </div>
         </div>
@@ -114,7 +115,7 @@ function MindmapTreeItem({
         <button
           type="button"
           onClick={() => onAddChild(node.id)}
-          className="shrink-0 rounded-lg border border-[#DCE7E4] bg-white px-2 py-1 text-xs font-medium text-[#647C79] opacity-0 transition-all hover:border-[#087F73] hover:text-[#087F73] group-hover:opacity-100 focus:opacity-100"
+          className="shrink-0 rounded-lg border border-[#EAE2D9] bg-white px-2 py-1 text-xs font-medium text-[#786F68] opacity-0 transition-all hover:border-[#C8754B] hover:text-[#C8754B] group-hover:opacity-100 focus:opacity-100"
         >
           + Nhánh con
         </button>
@@ -778,13 +779,13 @@ export function StudyToolsPage() {
       />
 
       {/* Thanh chọn Nguồn tài liệu (Loại bỏ Notebook theo thiết kế mới) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE7E4] bg-white px-4 py-3 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAE2D9] bg-white px-4 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F1F6F5] text-[#087F73]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F5F0EA] text-[#C8754B]">
             <FileText className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#647C79]">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#786F68]">
               Phạm vi tài liệu nguồn
             </p>
             <div className="mt-0.5 flex items-center gap-2">
@@ -803,7 +804,7 @@ export function StudyToolsPage() {
                   setMindmapRoot(null)
                   setMindmapIsMock(false)
                 }}
-                className="h-8 max-w-md border-0 bg-transparent p-0 font-medium text-[#172B29] focus:ring-0 text-xs sm:text-sm"
+                className="h-8 max-w-md border-0 bg-transparent p-0 font-medium text-[#231F1D] focus:ring-0 text-xs sm:text-sm"
               >
                 <option value="">Tất cả tài liệu trong Không gian ({wsDocs.length})</option>
                 {wsDocs.map((d) => (
@@ -816,40 +817,41 @@ export function StudyToolsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-[#647C79]">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F6F5] px-2.5 py-1 text-xs font-medium text-[#172B29]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#087F73]" />
+        <div className="flex items-center gap-2 text-xs text-[#786F68]">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F0EA] px-2.5 py-1 text-xs font-medium text-[#231F1D]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#C8754B]" />
             {scopedDocs.length} tài liệu trong phạm vi
           </span>
         </div>
       </div>
 
-      {/* 6 Ô vuông công cụ học tập nổi bật */}
+      {/* 6 Ô vuông công cụ học tập đa sắc phong cách Pebble */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
-        {tools.map((item) => {
+        {tools.map((item, idx) => {
           const isActive = tab === item.id
           const Icon = item.icon
+          const tile = ICON_TILE_THEMES[idx % ICON_TILE_THEMES.length]
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "group relative flex aspect-square flex-col items-center justify-between rounded-2xl p-3 sm:p-4 text-center transition-all duration-200 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087F73] focus-visible:ring-offset-2",
+                "group relative flex aspect-square cursor-pointer flex-col items-center justify-between rounded-[22px] p-3 text-center transition-all duration-300 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8754B] focus-visible:ring-offset-2 sm:p-4",
                 isActive
-                  ? "border-2 border-[#087F73] bg-[#F0FDFA] shadow-sm text-[#087F73]"
-                  : "border border-[#DCE7E4] bg-white text-[#172B29] hover:border-[#087F73]/40 hover:bg-[#F9FCFB] hover:shadow-xs",
+                  ? "border-2 border-[#C8754B] bg-white shadow-[0_14px_30px_-14px_rgba(180,98,59,0.28)] -translate-y-0.5"
+                  : "border border-[#EAE2D9] bg-[#F5F0EA]/70 text-[#231F1D] hover:-translate-y-1 hover:border-[#DEC5B2] hover:bg-white hover:shadow-[0_14px_28px_-14px_rgba(35,31,29,0.14)]",
               )}
             >
               {/* Badge trên cùng */}
-              <div className="flex h-5 w-full items-center justify-between text-[11px]">
+              <div className="flex h-5 w-full items-center justify-between text-xs">
                 {item.badgeText ? (
                   <span
                     className={cn(
-                      "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-tight transition-colors",
+                      "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-tight transition-colors",
                       isActive
-                        ? "bg-[#087F73] text-white"
-                        : "bg-[#F1F6F5] text-[#647C79] group-hover:bg-[#E6F3F1] group-hover:text-[#087F73]",
+                        ? "border-transparent bg-[#231F1D] text-[#FAF8F5]"
+                        : tile.softBadge,
                     )}
                   >
                     {item.badgeText}
@@ -859,17 +861,18 @@ export function StudyToolsPage() {
                 )}
 
                 {isActive && (
-                  <span className="flex h-2 w-2 rounded-full bg-[#087F73] ring-2 ring-[#087F73]/20" />
+                  <span className={cn("flex h-2 w-2 rounded-full ring-2 ring-[#C8754B]/20", tile.dot)} />
                 )}
               </div>
 
-              {/* Icon trung tâm */}
+              {/* Icon trung tâm đa sắc với hiệu ứng bật nhẹ khi hover */}
               <div
                 className={cn(
-                  "flex h-11 w-11 sm:h-13 sm:w-13 items-center justify-center rounded-xl sm:rounded-2xl transition-all duration-200",
-                  isActive
-                    ? "bg-[#087F73] text-white shadow-md shadow-[#087F73]/20 scale-105"
-                    : "bg-[#F1F6F5] text-[#172B29] group-hover:bg-[#E6F3F1] group-hover:text-[#087F73] group-hover:scale-105",
+                  "pebble-icon-tile flex h-12 w-12 items-center justify-center rounded-2xl ring-1 sm:h-13 sm:w-13",
+                  tile.bg,
+                  tile.text,
+                  tile.ring,
+                  isActive && "scale-105 shadow-md",
                 )}
               >
                 <Icon className="h-5 w-5 sm:h-6 sm:w-6" />
@@ -879,16 +882,16 @@ export function StudyToolsPage() {
               <div className="w-full min-w-0">
                 <p
                   className={cn(
-                    "truncate text-xs sm:text-[13px] font-semibold",
-                    isActive ? "text-[#087F73]" : "text-[#172B29] group-hover:text-[#087F73]",
+                    "truncate text-xs font-bold sm:text-[13.5px]",
+                    isActive ? "text-[#B4623B]" : "text-[#231F1D] group-hover:text-[#B4623B]",
                   )}
                 >
                   {item.label}
                 </p>
                 <p
                   className={cn(
-                    "hidden sm:block truncate text-[11px] leading-tight",
-                    isActive ? "text-[#087F73]/80 font-medium" : "text-[#647C79]",
+                    "hidden truncate text-[11px] leading-tight sm:block",
+                    isActive ? "font-medium text-[#786F68]" : "text-[#8D837B]",
                   )}
                 >
                   {item.sublabel}
@@ -900,15 +903,15 @@ export function StudyToolsPage() {
       </div>
 
       {/* Giao diện nội dung chi tiết tương ứng từng chức năng */}
-      <div className="rounded-2xl border border-[#DCE7E4] bg-white p-5 sm:p-7 shadow-xs">
+      <div className="rounded-2xl border border-[#EAE2D9] bg-white p-5 sm:p-7 shadow-xs">
         {/* 1. TÓM TẮT AI */}
         {tab === "summary" && (
           <div className="space-y-5">
             {/* Thanh tiêu đề & hành động */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#DCE7E4] pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EAE2D9] pb-4">
               <div>
-                <h2 className="text-lg font-bold text-[#172B29]">Tóm tắt nội dung tài liệu</h2>
-                <p className="mt-0.5 text-xs text-[#647C79]">
+                <h2 className="text-lg font-bold text-[#231F1D]">Tóm tắt nội dung tài liệu</h2>
+                <p className="mt-0.5 text-xs text-[#786F68]">
                   AI đọc hiểu toàn bộ tài liệu trong phạm vi và rút trích các luận điểm cốt lõi.
                 </p>
               </div>
@@ -960,7 +963,7 @@ export function StudyToolsPage() {
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                   loading={isGeneratingSummary}
                   onClick={handleGenerateSummary}
-                  className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                  className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                 >
                   {isGeneratingSummary ? "Đang tóm tắt..." : "Tạo tóm tắt AI"}
                 </Button>
@@ -983,7 +986,7 @@ export function StudyToolsPage() {
             {!summaryMarkdown ? (
               <EmptyState
                 compact
-                icon={<Sparkles className="h-5 w-5 text-[#087F73]" />}
+                icon={<Sparkles className="h-5 w-5 text-[#C8754B]" />}
                 title="Chưa có bản tóm tắt AI"
                 description="Bấm Tạo tóm tắt AI để hệ thống phân tích và rút trích các luận điểm quan trọng từ tài liệu đã chọn."
                 action={
@@ -992,7 +995,7 @@ export function StudyToolsPage() {
                       size="sm"
                       loading={isGeneratingSummary}
                       onClick={handleGenerateSummary}
-                      className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                      className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                     >
                       {isGeneratingSummary ? "Đang tóm tắt..." : "Bắt đầu tóm tắt AI"}
                     </Button>
@@ -1012,8 +1015,8 @@ export function StudyToolsPage() {
               />
             ) : (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F1F6F5] px-4 py-2 text-xs">
-                  <span className="font-semibold text-[#172B29]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F5F0EA] px-4 py-2 text-xs">
+                  <span className="font-semibold text-[#231F1D]">
                     {summaryTitle || "Bản tóm tắt học tập"}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1030,7 +1033,7 @@ export function StudyToolsPage() {
                       loading={isSavingSummary}
                       leftIcon={
                         savedSummaryId ? (
-                          <BookmarkCheck className="h-3.5 w-3.5 text-[#087F73]" />
+                          <BookmarkCheck className="h-3.5 w-3.5 text-[#C8754B]" />
                         ) : (
                           <Save className="h-3.5 w-3.5" />
                         )
@@ -1038,8 +1041,8 @@ export function StudyToolsPage() {
                       className={cn(
                         "h-7 text-xs",
                         savedSummaryId
-                          ? "border-[#087F73]/40 bg-[#E6F3F1] text-[#087F73] opacity-100"
-                          : "bg-[#087F73] text-white hover:bg-[#076b61]",
+                          ? "border-[#C8754B]/40 bg-[#F9EBE2] text-[#C8754B] opacity-100"
+                          : "bg-[#C8754B] text-white hover:bg-[#076b61]",
                       )}
                       onClick={() => void handleSaveSummaryToHistory()}
                     >
@@ -1060,7 +1063,7 @@ export function StudyToolsPage() {
                     )}
                   </div>
                 </div>
-                <article className="markdown-body rounded-xl border border-[#DCE7E4] bg-[#FBFDFC] p-6 text-[14px] leading-relaxed text-[#172B29]">
+                <article className="markdown-body rounded-xl border border-[#EAE2D9] bg-[#FBFDFC] p-6 text-[14px] leading-relaxed text-[#231F1D]">
                   <Markdown remarkPlugins={[remarkGfm]}>{summaryMarkdown}</Markdown>
                 </article>
               </div>
@@ -1068,18 +1071,18 @@ export function StudyToolsPage() {
             </div>
 
             {/* Lịch sử các bản tóm tắt đã lưu */}
-            <div className="border-t border-[#DCE7E4] pt-5 space-y-3">
+            <div className="border-t border-[#EAE2D9] pt-5 space-y-3">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
-                  <History className="h-4 w-4 text-[#087F73]" />
-                  <h3 className="text-sm font-bold text-[#172B29]">
+                  <History className="h-4 w-4 text-[#C8754B]" />
+                  <h3 className="text-sm font-bold text-[#231F1D]">
                     Lịch sử tóm tắt đã lưu ({wsSavedSummaries.length})
                   </h3>
                 </div>
 
                 {wsSavedSummaries.length >= 2 ? (
                   <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#647C79]" />
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#786F68]" />
                     <Input
                       value={summaryHistoryQuery}
                       onChange={(e) => setSummaryHistoryQuery(e.target.value)}
@@ -1091,14 +1094,14 @@ export function StudyToolsPage() {
               </div>
 
               {isLoadingSavedSummaries ? (
-                <p className="text-xs text-[#647C79]">Đang tải lịch sử tóm tắt...</p>
+                <p className="text-xs text-[#786F68]">Đang tải lịch sử tóm tắt...</p>
               ) : wsSavedSummaries.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-3 text-xs text-[#647C79]">
+                <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#FDF7F3] px-4 py-3 text-xs text-[#786F68]">
                   Chưa có bản tóm tắt nào được lưu trong workspace này. Sau khi tóm tắt xong, bấm{" "}
-                  <strong className="text-[#172B29]">Lưu tóm tắt</strong> nếu bạn muốn giữ lại để mở xem sau.
+                  <strong className="text-[#231F1D]">Lưu tóm tắt</strong> nếu bạn muốn giữ lại để mở xem sau.
                 </p>
               ) : filteredSavedSummaries.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-3 text-xs text-[#647C79]">
+                <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#FDF7F3] px-4 py-3 text-xs text-[#786F68]">
                   Không tìm thấy bản tóm tắt nào khớp từ khóa &ldquo;{summaryHistoryQuery}&rdquo;.
                 </p>
               ) : (
@@ -1111,8 +1114,8 @@ export function StudyToolsPage() {
                         className={cn(
                           "group flex flex-col justify-between rounded-xl border p-3.5 transition-all",
                           isActive
-                            ? "border-[#087F73] bg-[#F0FDFA] shadow-xs"
-                            : "border-[#DCE7E4] bg-white hover:border-[#087F73]/40 hover:shadow-xs",
+                            ? "border-[#C8754B] bg-[#FDF7F3] shadow-xs"
+                            : "border-[#EAE2D9] bg-white hover:border-[#C8754B]/40 hover:shadow-xs",
                         )}
                       >
                         <div>
@@ -1122,7 +1125,7 @@ export function StudyToolsPage() {
                               onClick={() => handleOpenSavedSummary(item)}
                               className="min-w-0 flex-1 text-left"
                             >
-                              <h4 className="line-clamp-1 text-xs sm:text-sm font-bold text-[#172B29] group-hover:text-[#087F73] transition-colors">
+                              <h4 className="line-clamp-1 text-xs sm:text-sm font-bold text-[#231F1D] group-hover:text-[#C8754B] transition-colors">
                                 {item.title}
                               </h4>
                             </button>
@@ -1132,7 +1135,7 @@ export function StudyToolsPage() {
                                 variant="ghost"
                                 size="sm"
                                 leftIcon={<Eye className="h-3 w-3" />}
-                                className="h-7 px-2 text-xs text-[#087F73] hover:bg-[#E6F3F1]"
+                                className="h-7 px-2 text-xs text-[#C8754B] hover:bg-[#F9EBE2]"
                                 onClick={() => handleOpenSavedSummary(item)}
                               >
                                 Xem lại
@@ -1141,7 +1144,7 @@ export function StudyToolsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-[#647C79] hover:text-red-600"
+                                className="h-7 w-7 text-[#786F68] hover:text-red-600"
                                 onClick={() => setSummaryToDelete(item)}
                                 aria-label={`Xóa bản tóm tắt ${item.title}`}
                               >
@@ -1150,14 +1153,14 @@ export function StudyToolsPage() {
                             </div>
                           </div>
 
-                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#647C79]">
+                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#786F68]">
                             {extractSummaryPreview(item.markdown)}
                           </p>
                         </div>
 
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE7E4]/60 pt-2 text-[11px] text-[#647C79]">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EAE2D9]/60 pt-2 text-[11px] text-[#786F68]">
                           <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="max-w-[160px] truncate font-medium text-[#172B29]">
+                            <span className="max-w-[160px] truncate font-medium text-[#231F1D]">
                               {item.documentName || "Toàn bộ workspace"}
                             </span>
                             {isActive ? (
@@ -1184,12 +1187,12 @@ export function StudyToolsPage() {
         {/* 2. GHI CHÚ */}
         {tab === "notes" && (
           <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#DCE7E4] pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EAE2D9] pb-4">
               <div>
-                <h2 className="text-lg font-bold text-[#172B29]">
+                <h2 className="text-lg font-bold text-[#231F1D]">
                   Sổ tay ghi chú ({wsNotes.length})
                 </h2>
-                <p className="mt-0.5 text-xs text-[#647C79]">
+                <p className="mt-0.5 text-xs text-[#786F68]">
                   Lưu trữ các kiến thức trọng tâm, trích lược và ghi chép cá nhân từ tài liệu.
                 </p>
               </div>
@@ -1218,7 +1221,7 @@ export function StudyToolsPage() {
                       updatedAt: nowIso(),
                     })
                   }
-                  className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                  className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                 >
                   + Ghi chú mới
                 </Button>
@@ -1228,7 +1231,7 @@ export function StudyToolsPage() {
             {wsNotes.length === 0 ? (
               <EmptyState
                 compact
-                icon={<PenSquare className="h-5 w-5 text-[#087F73]" />}
+                icon={<PenSquare className="h-5 w-5 text-[#C8754B]" />}
                 title="Chưa có ghi chú nào"
                 description="Tạo ghi chú thủ công hoặc dùng AI trích xuất các ý chính quan trọng từ tài liệu."
                 action={
@@ -1246,7 +1249,7 @@ export function StudyToolsPage() {
                           updatedAt: nowIso(),
                         })
                       }
-                      className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                      className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                     >
                       Tạo ghi chú mới
                     </Button>
@@ -1269,7 +1272,7 @@ export function StudyToolsPage() {
                   return (
                     <div
                       key={n.id}
-                      className="group flex flex-col justify-between rounded-xl border border-[#DCE7E4] bg-white p-4 transition-all hover:border-[#087F73]/40 hover:shadow-xs"
+                      className="group flex flex-col justify-between rounded-xl border border-[#EAE2D9] bg-white p-4 transition-all hover:border-[#C8754B]/40 hover:shadow-xs"
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
@@ -1278,7 +1281,7 @@ export function StudyToolsPage() {
                             onClick={() => setEditingNote(n)}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <h3 className="text-sm font-bold text-[#172B29] group-hover:text-[#087F73] transition-colors line-clamp-1">
+                            <h3 className="text-sm font-bold text-[#231F1D] group-hover:text-[#C8754B] transition-colors line-clamp-1">
                               {n.title || "Ghi chú không tiêu đề"}
                             </h3>
                           </button>
@@ -1286,7 +1289,7 @@ export function StudyToolsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="h-7 px-2 text-xs text-[#647C79] hover:text-[#172B29]"
+                              className="h-7 px-2 text-xs text-[#786F68] hover:text-[#231F1D]"
                               onClick={() => setEditingNote(n)}
                             >
                               Sửa
@@ -1294,7 +1297,7 @@ export function StudyToolsPage() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="h-7 w-7 text-[#647C79] hover:text-red-600"
+                              className="h-7 w-7 text-[#786F68] hover:text-red-600"
                               onClick={() => setNoteToDelete(n)}
                               aria-label={`Xóa ghi chú ${n.title}`}
                             >
@@ -1303,14 +1306,14 @@ export function StudyToolsPage() {
                           </div>
                         </div>
 
-                        <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[#647C79]">
+                        <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[#786F68]">
                           {n.content || "Chưa có nội dung"}
                         </p>
                       </div>
 
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE7E4]/60 pt-2.5 text-[11px] text-[#647C79]">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#EAE2D9]/60 pt-2.5 text-[11px] text-[#786F68]">
                         {doc ? (
-                          <span className="truncate max-w-[180px] font-medium text-[#172B29]">
+                          <span className="truncate max-w-[180px] font-medium text-[#231F1D]">
                             {doc.fileName}
                           </span>
                         ) : (
@@ -1357,10 +1360,10 @@ export function StudyToolsPage() {
         {/* 5. MINDMAP */}
         {tab === "mindmap" && (
           <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#DCE7E4] pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EAE2D9] pb-4">
               <div>
-                <h2 className="text-lg font-bold text-[#172B29]">Sơ đồ tư duy phân cấp</h2>
-                <p className="mt-0.5 text-xs text-[#647C79]">
+                <h2 className="text-lg font-bold text-[#231F1D]">Sơ đồ tư duy phân cấp</h2>
+                <p className="mt-0.5 text-xs text-[#786F68]">
                   Cấu trúc cây khái niệm mô hình hoá các chủ đề, ý chính và luận điểm từ tài liệu.
                 </p>
               </div>
@@ -1378,7 +1381,7 @@ export function StudyToolsPage() {
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                   loading={isGeneratingMindmap}
                   onClick={handleGenerateMindmap}
-                  className="bg-[#087F73] hover:bg-[#076b61] text-white shrink-0"
+                  className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
                 >
                   Tạo Mindmap AI
                 </Button>
@@ -1388,7 +1391,7 @@ export function StudyToolsPage() {
             {!activeMindmapRoot ? (
               <EmptyState
                 compact
-                icon={<GitFork className="h-5 w-5 text-[#087F73]" />}
+                icon={<GitFork className="h-5 w-5 text-[#C8754B]" />}
                 title="Chưa có Sơ đồ tư duy"
                 description="Bấm Tạo Mindmap AI để hệ thống phân tích tài liệu và cấu trúc hóa các chủ đề thành sơ đồ phân nhánh trực quan."
                 action={
@@ -1396,14 +1399,14 @@ export function StudyToolsPage() {
                     size="sm"
                     loading={isGeneratingMindmap}
                     onClick={handleGenerateMindmap}
-                    className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                    className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                   >
                     Tạo Mindmap AI
                   </Button>
                 }
               />
             ) : (
-              <div className="rounded-xl border border-[#DCE7E4] bg-[#FBFDFC] p-4 sm:p-5">
+              <div className="rounded-xl border border-[#EAE2D9] bg-[#FBFDFC] p-4 sm:p-5">
                 <MindmapTreeItem
                   node={activeMindmapRoot}
                   onAddChild={(parentId) => setAddBranchParentId(parentId)}
@@ -1416,12 +1419,12 @@ export function StudyToolsPage() {
         {/* 6. LỘ TRÌNH HỌC TẬP */}
         {tab === "plan" && (
           <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#DCE7E4] pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EAE2D9] pb-4">
               <div>
-                <h2 className="text-lg font-bold text-[#172B29]">Lộ trình & Kế hoạch học tập</h2>
-                <p className="mt-0.5 text-xs text-[#647C79]">
+                <h2 className="text-lg font-bold text-[#231F1D]">Lộ trình & Kế hoạch học tập</h2>
+                <p className="mt-0.5 text-xs text-[#786F68]">
                   Hoàn thành{" "}
-                  <strong className="text-[#172B29]">
+                  <strong className="text-[#231F1D]">
                     {wsTasks.filter((t) => t.completed).length}/{wsTasks.length}
                   </strong>{" "}
                   nhiệm vụ học tập
@@ -1433,7 +1436,7 @@ export function StudyToolsPage() {
                 leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                 loading={isGeneratingPlan}
                 onClick={handleGenerateStudyPlan}
-                className="bg-[#087F73] hover:bg-[#076b61] text-white shrink-0"
+                className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
               >
                 Tạo lộ trình AI
               </Button>
@@ -1458,7 +1461,7 @@ export function StudyToolsPage() {
                 type="submit"
                 size="sm"
                 disabled={!newTaskTitle.trim()}
-                className="bg-[#087F73] hover:bg-[#076b61] text-white shrink-0"
+                className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
               >
                 Thêm nhiệm vụ
               </Button>
@@ -1467,7 +1470,7 @@ export function StudyToolsPage() {
             {wsTasks.length === 0 ? (
               <EmptyState
                 compact
-                icon={<CalendarCheck className="h-5 w-5 text-[#087F73]" />}
+                icon={<CalendarCheck className="h-5 w-5 text-[#C8754B]" />}
                 title="Chưa có nhiệm vụ trong kế hoạch"
                 description="Tạo lộ trình tự động bằng AI từ tài liệu hoặc tự thêm các mục tiêu học tập của bạn."
                 action={
@@ -1475,14 +1478,14 @@ export function StudyToolsPage() {
                     size="sm"
                     loading={isGeneratingPlan}
                     onClick={handleGenerateStudyPlan}
-                    className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                    className="bg-[#C8754B] hover:bg-[#076b61] text-white"
                   >
                     Tạo lộ trình AI
                   </Button>
                 }
               />
             ) : (
-              <ul className="divide-y divide-[#DCE7E4] rounded-xl border border-[#DCE7E4] bg-white">
+              <ul className="divide-y divide-[#EAE2D9] rounded-xl border border-[#EAE2D9] bg-white">
                 {wsTasks.map((task) => {
                   const doc = documents.find((d) => d.id === task.documentId)
                   const isEditing = editingTaskId === task.id
@@ -1490,7 +1493,7 @@ export function StudyToolsPage() {
                   return (
                     <li
                       key={task.id}
-                      className="flex items-center justify-between gap-3 p-3.5 hover:bg-[#F9FCFB] transition-colors"
+                      className="flex items-center justify-between gap-3 p-3.5 hover:bg-[#FDF7F3] transition-colors"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <input
@@ -1498,7 +1501,7 @@ export function StudyToolsPage() {
                           checked={task.completed}
                           onChange={() => toggleStudyTask(task.id)}
                           aria-label={`Đánh dấu hoàn thành ${task.title}`}
-                          className="h-4 w-4 rounded border-[#DCE7E4] text-[#087F73] focus:ring-[#087F73]"
+                          className="h-4 w-4 rounded border-[#EAE2D9] text-[#C8754B] focus:ring-[#C8754B]"
                         />
 
                         {isEditing ? (
@@ -1519,7 +1522,7 @@ export function StudyToolsPage() {
                                 }
                                 setEditingTaskId(null)
                               }}
-                              className="bg-[#087F73] text-white h-8 text-xs px-2.5"
+                              className="bg-[#C8754B] text-white h-8 text-xs px-2.5"
                             >
                               Lưu
                             </Button>
@@ -1530,13 +1533,13 @@ export function StudyToolsPage() {
                               className={cn(
                                 "text-sm font-medium",
                                 task.completed
-                                  ? "text-[#647C79] line-through"
-                                  : "text-[#172B29]",
+                                  ? "text-[#786F68] line-through"
+                                  : "text-[#231F1D]",
                               )}
                             >
                               {task.title}
                             </p>
-                            <p className="text-[11px] text-[#647C79]">
+                            <p className="text-[11px] text-[#786F68]">
                               Hạn: {task.dueDate}
                               {doc ? ` · Nguồn: ${doc.fileName}` : ""}
                             </p>
@@ -1549,7 +1552,7 @@ export function StudyToolsPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 px-2 text-xs text-[#647C79] hover:text-[#172B29]"
+                            className="h-7 px-2 text-xs text-[#786F68] hover:text-[#231F1D]"
                             onClick={() => {
                               setEditingTaskId(task.id)
                               setEditingTaskTitle(task.title)
@@ -1561,7 +1564,7 @@ export function StudyToolsPage() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-[#647C79] hover:text-red-600"
+                          className="h-7 w-7 text-[#786F68] hover:text-red-600"
                           onClick={() => deleteStudyTask(task.id)}
                           aria-label={`Xóa nhiệm vụ ${task.title}`}
                         >
@@ -1639,7 +1642,7 @@ export function StudyToolsPage() {
                 >
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#087F73] hover:bg-[#076b61] text-white">
+                <Button type="submit" className="bg-[#C8754B] hover:bg-[#076b61] text-white">
                   Lưu ghi chú
                 </Button>
               </div>
@@ -1681,7 +1684,7 @@ export function StudyToolsPage() {
             <Button
               type="submit"
               disabled={!branchLabel.trim()}
-              className="bg-[#087F73] hover:bg-[#076b61] text-white"
+              className="bg-[#C8754B] hover:bg-[#076b61] text-white"
             >
               Thêm nhánh
             </Button>

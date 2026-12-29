@@ -138,7 +138,7 @@ export function DropdownMenu({
             role="menu"
             aria-orientation="vertical"
             className={cn(
-              "absolute z-50 min-w-[200px] max-h-[380px] overflow-y-auto rounded-xl border border-[#DCE7E4] bg-white p-1 shadow-xl",
+              "absolute z-50 min-w-[200px] max-h-[380px] overflow-y-auto rounded-xl border border-[#EAE2D9] bg-white p-1 shadow-xl",
               side === "top" ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+4px)]",
               align === "end" ? "right-0" : "left-0",
               className,

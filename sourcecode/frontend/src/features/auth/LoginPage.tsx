@@ -12,9 +12,9 @@ import {
   Phone,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   User,
 } from "lucide-react"
+import { PebbleBrandMark, PebbleMascot } from "@/components/common/PebbleMascot"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { FormField, Input } from "@/components/ui/input"
@@ -55,8 +55,8 @@ function evaluatePasswordStrength(pwd: string): {
 
   if (score <= 1) return { score: 1, label: "Yếu", colorClass: "bg-rose-500" }
   if (score === 2) return { score: 2, label: "Trung bình", colorClass: "bg-amber-500" }
-  if (score === 3) return { score: 3, label: "Khá mạnh", colorClass: "bg-teal-500" }
-  return { score: 4, label: "Rất mạnh", colorClass: "bg-emerald-600" }
+  if (score === 3) return { score: 3, label: "Khá mạnh", colorClass: "bg-[#C8754B]" }
+  return { score: 4, label: "Rất mạnh", colorClass: "bg-[#2F855A]" }
 }
 
 export function LoginPage() {
@@ -83,31 +83,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
-  const [error, setError] = useState(() => {
-    const authError = searchParams.get("auth_error")
-    if (authError === "google_auth_failed") {
-      return "Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email."
-    }
-    if (authError === "google_profile_invalid") {
-      return "Tài khoản Google chưa xác minh email."
-    }
-    return ""
-  })
-  const searchKey = searchParams.toString()
-  const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
-  if (searchKey !== prevSearchKey) {
-    setPrevSearchKey(searchKey)
-    const reqMode = searchParams.get("mode")
-    if (reqMode === "register" || reqMode === "login") {
-      setMode(reqMode)
-    }
-    const authError = searchParams.get("auth_error")
-    if (authError === "google_auth_failed") {
-      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
-    } else if (authError === "google_profile_invalid") {
-      setError("Tài khoản Google chưa xác minh email.")
-    }
-  }
+  const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [googleEnabled, setGoogleEnabled] = useState(false)
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
@@ -122,6 +98,19 @@ export function LoginPage() {
     setCheckingBackend(false)
     return online
   }
+
+  useEffect(() => {
+    const reqMode = searchParams.get("mode")
+    if (reqMode === "register" || reqMode === "login") {
+      setMode(reqMode)
+    }
+    const authError = searchParams.get("auth_error")
+    if (authError === "google_auth_failed") {
+      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
+    } else if (authError === "google_profile_invalid") {
+      setError("Tài khoản Google chưa xác minh email.")
+    }
+  }, [searchParams])
 
   useEffect(() => {
     let active = true
@@ -218,57 +207,67 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#EAF4F2] via-[#F1F5F4] to-[#E6F1F8] px-4 py-10">
-      <div className={`w-full transition-all duration-200 ${mode === "register" ? "max-w-xl" : "max-w-md"}`}>
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#FAF8F5] px-4 py-10 font-sans text-[#231F1D] antialiased">
+      {/* Warm Pebble ambient organic shapes */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-24 -right-24 h-80 w-80 rounded-full bg-[#F5E4D6]/60 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -bottom-24 -left-24 h-80 w-80 rounded-full bg-[#EFE5D8]/70 blur-3xl"
+      />
+      <div className={`relative z-10 w-full transition-all duration-200 ${mode === "register" ? "max-w-xl" : "max-w-md"}`}>
         <div className="mb-4 flex items-center justify-between">
           <Link
             to="/welcome"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#526B68] transition-colors hover:text-[#0B1716]"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#786F68] transition-colors hover:text-[#231F1D]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Trang giới thiệu
           </Link>
           <Link
             to="/hub"
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#C8754B] hover:underline"
           >
             Trải nghiệm nhanh (Chế độ khách)
           </Link>
         </div>
 
-        <div className="rounded-2xl border border-[#D5E6E2] bg-white p-6 sm:p-8 shadow-[0_18px_50px_-24px_rgba(11,35,32,0.3)]">
-          {/* Header thương hiệu */}
+        <div className="rounded-[26px] border border-[#EAE2D9] bg-white p-6 shadow-[0_20px_50px_-24px_rgba(35,31,29,0.18)] sm:p-8">
+          {/* Header thương hiệu + Mini Mascot */}
           <div className="mb-5 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0F766E] text-white shadow-sm">
-                <Sparkles className="h-4.5 w-4.5" />
-              </span>
+              <PebbleBrandMark className="h-9 w-9" />
               <div>
-                <p className="font-sans text-lg font-bold tracking-tight text-[#0B1716]">
-                  motivo<span className="text-[#0D9488]">.rag</span>
+                <p className="text-lg font-extrabold tracking-tight text-[#231F1D]">
+                  motivo<span className="text-[#C8754B]">.</span>
                 </p>
-                <p className="text-xs text-[#647D7A]">Personal AI Knowledge Platform</p>
+                <p className="text-xs text-[#786F68]">Trợ lý tri thức AI cá nhân</p>
               </div>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBE4DF] bg-[#F4FAF9] px-2.5 py-1 text-[11px] font-medium text-[#0F766E]">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Local-First
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C1E4D1] bg-[#E9F7EF] px-2.5 py-1 text-xs font-semibold text-[#266D4A]">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Local-First
+              </span>
+              <PebbleMascot mood="wave" size="sm" animate={false} className="hidden h-11 w-12 sm:inline-flex" />
+            </div>
           </div>
 
           {/* Thanh chuyển đổi chế độ Đăng nhập / Đăng ký */}
-          <div className="mb-6 grid grid-cols-2 rounded-xl bg-[#F0F5F4] p-1">
+          <div className="mb-6 grid grid-cols-2 rounded-full bg-[#F5F0EA] p-1">
             <button
               type="button"
               onClick={() => {
                 setMode("login")
                 setError("")
               }}
-              className={`rounded-lg py-2 text-xs font-semibold transition-all ${
+              className={`cursor-pointer rounded-full py-2 text-xs font-semibold transition-all ${
                 mode === "login"
-                  ? "bg-white text-[#0B1716] shadow-2xs"
-                  : "text-[#5C7875] hover:text-[#0B1716]"
+                  ? "bg-[#231F1D] text-[#FAF8F5] shadow-2xs"
+                  : "text-[#786F68] hover:text-[#231F1D]"
               }`}
             >
               Đăng nhập
@@ -279,10 +278,10 @@ export function LoginPage() {
                 setMode("register")
                 setError("")
               }}
-              className={`rounded-lg py-2 text-xs font-semibold transition-all ${
+              className={`cursor-pointer rounded-full py-2 text-xs font-semibold transition-all ${
                 mode === "register"
-                  ? "bg-white text-[#0B1716] shadow-2xs"
-                  : "text-[#5C7875] hover:text-[#0B1716]"
+                  ? "bg-[#231F1D] text-[#FAF8F5] shadow-2xs"
+                  : "text-[#786F68] hover:text-[#231F1D]"
               }`}
             >
               Đăng ký tài khoản
@@ -290,10 +289,10 @@ export function LoginPage() {
           </div>
 
           <div>
-            <h1 className="text-xl font-bold text-[#0B1716]">
+            <h1 className="text-xl font-bold tracking-tight text-[#231F1D]">
               {mode === "login" ? "Chào mừng bạn quay lại" : "Tạo hồ sơ tri thức cá nhân"}
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-[#647D7A]">
+            <p className="mt-1 text-[13px] leading-relaxed text-[#786F68]">
               {mode === "login"
                 ? "Đăng nhập để truy cập kho tài liệu, notebook, thẻ học và lịch sử hội thoại AI của bạn."
                 : "Điền thông tin cá nhân bên dưới để hệ thống khởi tạo không gian làm việc riêng biệt cho bạn."}
@@ -329,7 +328,7 @@ export function LoginPage() {
                   <div className="sm:col-span-7">
                     <FormField label="Họ và tên đệm *">
                       <div className="relative">
-                        <User className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                        <User className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                         <Input
                           type="text"
                           required
@@ -346,7 +345,7 @@ export function LoginPage() {
                   <div className="sm:col-span-5">
                     <FormField label="Tên gọi *">
                       <div className="relative">
-                        <User className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                        <User className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                         <Input
                           type="text"
                           required
@@ -362,7 +361,7 @@ export function LoginPage() {
                 </div>
 
                 {(lastName.trim() || firstName.trim()) ? (
-                  <div className="flex items-center gap-2 rounded-lg bg-[#F4FAF9] px-3 py-1.5 text-xs text-[#0F766E]">
+                  <div className="flex items-center gap-2 rounded-xl bg-[#FDF0E7] px-3 py-1.5 text-xs text-[#A8522A]">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       Tên hiển thị trên hệ thống:{" "}
@@ -378,7 +377,7 @@ export function LoginPage() {
             {/* Email */}
             <FormField label="Địa chỉ Email *">
               <div className="relative">
-                <Mail className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                <Mail className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                 <Input
                   type="email"
                   required
@@ -397,7 +396,7 @@ export function LoginPage() {
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <FormField label="Số điện thoại" hint="Tùy chọn">
                     <div className="relative">
-                      <Phone className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                      <Phone className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                       <Input
                         type="tel"
                         autoComplete="tel"
@@ -411,7 +410,7 @@ export function LoginPage() {
 
                   <FormField label="Vai trò của bạn">
                     <div className="relative">
-                      <Briefcase className="pointer-events-none absolute top-1/2 left-3 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                      <Briefcase className="pointer-events-none absolute top-1/2 left-3 z-10 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                       <Select
                         value={roleTitle}
                         onChange={(e) => setRoleTitle(e.target.value)}
@@ -429,7 +428,7 @@ export function LoginPage() {
 
                 <FormField label="Trường học / Cơ quan / Tổ chức" hint="Tùy chọn">
                   <div className="relative">
-                    <Building2 className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                    <Building2 className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                     <Input
                       type="text"
                       autoComplete="organization"
@@ -450,7 +449,7 @@ export function LoginPage() {
                 hint={mode === "register" ? "Tối thiểu 8 ký tự" : undefined}
               >
                 <div className="relative">
-                  <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                  <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                   <Input
                     type={showPassword ? "text" : "password"}
                     required
@@ -463,10 +462,10 @@ export function LoginPage() {
                   />
                   <button
                     type="button"
+                    tabIndex={-1}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D]"
                     aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                    aria-pressed={showPassword}
                   >
                     {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -476,7 +475,7 @@ export function LoginPage() {
               {mode === "register" ? (
                 <FormField label="Xác nhận mật khẩu *">
                   <div className="relative">
-                    <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#7A9490]" />
+                    <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8D837B]" />
                     <Input
                       type={showConfirmPassword ? "text" : "password"}
                       required
@@ -489,10 +488,10 @@ export function LoginPage() {
                     />
                     <button
                       type="button"
+                      tabIndex={-1}
                       onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#7A9490] hover:text-[#0B1716] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D]"
                       aria-label={showConfirmPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                      aria-pressed={showConfirmPassword}
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="h-3.5 w-3.5" />
@@ -509,8 +508,8 @@ export function LoginPage() {
             {mode === "register" && password.length > 0 ? (
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[#647D7A]">Độ mạnh mật khẩu:</span>
-                  <span className="font-semibold text-[#0B1716]">{pwdStrength.label}</span>
+                  <span className="text-[#786F68]">Độ mạnh mật khẩu:</span>
+                  <span className="font-semibold text-[#231F1D]">{pwdStrength.label}</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {[1, 2, 3, 4].map((level) => (
@@ -528,12 +527,12 @@ export function LoginPage() {
             {/* Tuỳ chọn Duy trì đăng nhập khi ở chế độ Login */}
             {mode === "login" ? (
               <div className="flex items-center justify-between pt-0.5 text-xs">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-[#526B68] select-none">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[#6E655F] select-none">
                   <input
                     type="checkbox"
                     checked={rememberMe}
                     onChange={(e) => setRememberMe(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-[#B6C8C4] accent-[#0F766E]"
+                    className="h-3.5 w-3.5 rounded border-[#D5C9BC] accent-[#C8754B]"
                   />
                   <span>Ghi nhớ đăng nhập (7 ngày)</span>
                 </label>
@@ -551,10 +550,10 @@ export function LoginPage() {
 
           {googleEnabled ? (
             <>
-              <div className="my-4 flex items-center gap-3 text-xs text-[#8AA29E]">
-                <span className="h-px flex-1 bg-[#E2ECE9]" />
+              <div className="my-4 flex items-center gap-3 text-xs text-[#8D837B]">
+                <span className="h-px flex-1 bg-[#EAE2D9]" />
                 <span>hoặc tiếp tục với</span>
-                <span className="h-px flex-1 bg-[#E2ECE9]" />
+                <span className="h-px flex-1 bg-[#EAE2D9]" />
               </div>
               <Button
                 type="button"
@@ -569,11 +568,11 @@ export function LoginPage() {
             </>
           ) : null}
 
-          <p className="mt-5 text-center text-xs text-[#647D7A]">
+          <p className="mt-5 text-center text-xs text-[#786F68]">
             {mode === "login" ? "Chưa có tài khoản cá nhân? " : "Đã có tài khoản trên hệ thống? "}
             <button
               type="button"
-              className="font-semibold text-[#0F766E] hover:underline"
+              className="cursor-pointer font-semibold text-[#C8754B] hover:underline"
               onClick={() => {
                 setMode(mode === "login" ? "register" : "login")
                 setError("")

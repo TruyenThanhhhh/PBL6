@@ -241,11 +241,11 @@ export function SourceViewerPage() {
   if (!doc && loadingChunks) {
     return (
       <div className="mx-auto flex max-w-3xl flex-col items-center justify-center px-4 py-24 text-center">
-        <Loader2 className="h-7 w-7 animate-spin text-[#087F73]" />
-        <h2 className="mt-3 text-sm font-semibold text-[#172B29]">
+        <Loader2 className="h-7 w-7 animate-spin text-[#C8754B]" />
+        <h2 className="mt-3 text-sm font-semibold text-[#231F1D]">
           Đang tải dữ liệu và các đoạn trích của tài liệu...
         </h2>
-        <p className="mt-1 text-xs text-[#647C79]">
+        <p className="mt-1 text-xs text-[#786F68]">
           Hệ thống đang truy xuất các chunks từ chỉ mục Hybrid RAG.
         </p>
       </div>
@@ -268,10 +268,10 @@ export function SourceViewerPage() {
               Quay lại hội thoại
             </Button>
           </div>
-          <div className="rounded-xl border border-[#DCE7E4] bg-white p-6 shadow-2xs">
+          <div className="rounded-xl border border-[#EAE2D9] bg-white p-6 shadow-2xs">
             <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#087F73]" />
-              <h1 className="text-lg font-semibold text-[#172B29]">{citation.documentName}</h1>
+              <Globe className="h-4 w-4 text-[#C8754B]" />
+              <h1 className="text-lg font-semibold text-[#231F1D]">{citation.documentName}</h1>
               <Badge tone="neutral">Nguồn Web</Badge>
             </div>
             {safeCitationUrl ? (
@@ -279,13 +279,13 @@ export function SourceViewerPage() {
                 href={safeCitationUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-2 inline-flex items-center gap-1 text-xs text-[#087F73] underline"
+                className="mt-2 inline-flex items-center gap-1 text-xs text-[#C8754B] underline"
               >
                 <span>{safeCitationUrl}</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
-            <blockquote className="mt-4 border-l-2 border-[#087F73] pl-3 text-sm italic text-[#172B29]">
+            <blockquote className="mt-4 border-l-2 border-[#C8754B] pl-3 text-sm italic text-[#231F1D]">
               {citation.snippet}
             </blockquote>
           </div>
@@ -401,7 +401,7 @@ export function SourceViewerPage() {
         {/* Chuyển nguồn nhanh trong cùng Workspace */}
         {siblingDocs.length > 1 ? (
           <div className="flex items-center gap-2 text-xs">
-            <span className="text-[#647C79]">Chuyển nguồn:</span>
+            <span className="text-[#786F68]">Chuyển nguồn:</span>
             <Select
               aria-label="Chuyển sang tài liệu khác"
               value={doc.id}
@@ -423,18 +423,18 @@ export function SourceViewerPage() {
       </div>
 
       {/* Tiêu đề tài liệu & Hành động */}
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-[#DCE7E4] pb-4">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-[#EAE2D9] pb-4">
         <div className="min-w-0 flex-1">
           <InlineEdit
             value={doc.fileName}
             ariaLabel="Tên tài liệu"
             validate={(next) => (!next.trim() ? "Tên không được để trống." : null)}
             onSave={handleRename}
-            className="text-xl font-semibold tracking-tight text-[#172B29]"
+            className="text-xl font-semibold tracking-tight text-[#231F1D]"
             inputClassName="text-lg font-semibold"
           />
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#647C79]">
-            <span className="font-semibold uppercase text-[#172B29]">{doc.fileType}</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#786F68]">
+            <span className="font-semibold uppercase text-[#231F1D]">{doc.fileType}</span>
             <span>·</span>
             <span>{formatBytes(doc.fileSize)}</span>
             <span>·</span>
@@ -489,7 +489,7 @@ export function SourceViewerPage() {
       {/* Thanh chọn nhanh Workspace & Notebook */}
       <div className="mb-5 flex flex-wrap items-center gap-3 text-xs">
         <div className="flex items-center gap-1.5">
-          <span className="text-[#647C79]">Workspace:</span>
+          <span className="text-[#786F68]">Workspace:</span>
           <Select
             aria-label="Workspace liên quan"
             value={doc.workspaceId}
@@ -507,7 +507,7 @@ export function SourceViewerPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="text-[#647C79]">Notebook:</span>
+          <span className="text-[#786F68]">Notebook:</span>
           <Select
             aria-label="Notebook liên quan"
             value={doc.notebookId ?? ""}
@@ -524,7 +524,7 @@ export function SourceViewerPage() {
         </div>
 
         {loadingChunks && (
-          <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[#087F73]">
+          <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[#C8754B]">
             <Loader2 className="h-3 w-3 animate-spin" />
             Đang tải chunks từ SQLite...
           </span>
@@ -533,21 +533,21 @@ export function SourceViewerPage() {
 
       {/* Thông báo nổi bật khi đối chiếu trích dẫn từ AI Chat */}
       {citeParam || targetChunkIndex != null ? (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#087F73]/40 bg-[#E8F4F2] px-3.5 py-3 text-xs text-[#172B29] shadow-2xs">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C8754B]/40 bg-[#E8F4F2] px-3.5 py-3 text-xs text-[#231F1D] shadow-2xs">
           <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#087F73] text-white">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#C8754B] text-white">
               <Sparkles className="h-3.5 w-3.5" />
             </div>
             <div>
-              <span className="font-semibold text-[#087F73]">
+              <span className="font-semibold text-[#C8754B]">
                 {citeParam ? `Đang đối chiếu trích dẫn [${citeParam}]:` : "Đoạn trích dẫn mục tiêu:"}
               </span>{" "}
-              <span className="text-[#647C79]">
+              <span className="text-[#786F68]">
                 {pageParam ? `Trang ${pageParam}` : `Trang ${selectedPage}`}
                 {targetChunkIndex != null ? ` · Chunk #${targetChunkIndex}` : ""}
               </span>
               {citation?.snippet ? (
-                <p className="mt-0.5 max-w-xl truncate text-[11.5px] italic text-[#172B29]/80">
+                <p className="mt-0.5 max-w-xl truncate text-[11.5px] italic text-[#231F1D]/80">
                   &ldquo;{citation.snippet}&rdquo;
                 </p>
               ) : null}
@@ -557,7 +557,7 @@ export function SourceViewerPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs border-[#087F73] text-[#087F73] hover:bg-white"
+              className="h-7 text-xs border-[#C8754B] text-[#C8754B] hover:bg-white"
               onClick={scrollToTargetChunk}
             >
               Cuộn đến đoạn trích
@@ -565,7 +565,7 @@ export function SourceViewerPage() {
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 text-xs text-[#647C79]"
+              className="h-7 text-xs text-[#786F68]"
               onClick={() => navigate(`/documents/${doc.id}`)}
             >
               Bỏ lọc trích dẫn
@@ -578,8 +578,8 @@ export function SourceViewerPage() {
       <div className="flex flex-col gap-6 md:flex-row">
         <div className="min-w-0 flex-1">
           {doc.pageCount > 1 && !q.trim() && !isPlainMarkdown ? (
-            <div className="mb-3 flex items-center justify-between border-b border-[#DCE7E4] pb-2 text-xs">
-              <span className="font-semibold text-[#172B29]">
+            <div className="mb-3 flex items-center justify-between border-b border-[#EAE2D9] pb-2 text-xs">
+              <span className="font-semibold text-[#231F1D]">
                 Trang {selectedPage} / {doc.pageCount}
               </span>
               <div className="flex items-center gap-1.5">
@@ -617,11 +617,11 @@ export function SourceViewerPage() {
               }
             />
           ) : isPlainMarkdown ? (
-            <article className="markdown-body max-w-3xl rounded-xl border border-[#DCE7E4] bg-white p-5 text-[14px] leading-7">
+            <article className="markdown-body max-w-3xl rounded-xl border border-[#EAE2D9] bg-white p-5 text-[14px] leading-7">
               <Markdown remarkPlugins={[remarkGfm]}>{doc.extractedText}</Markdown>
             </article>
           ) : (
-            <article className="text-[14px] leading-relaxed text-[#172B29]">
+            <article className="text-[14px] leading-relaxed text-[#231F1D]">
               <WindowedChunkFeed
                 items={visibleChunks}
                 itemKey={(c) => c.id}
@@ -641,17 +641,17 @@ export function SourceViewerPage() {
                       data-target-citation={isTargetChunk ? "true" : undefined}
                       className={`rounded-xl border p-4 transition-all duration-200 ${
                         isTargetChunk
-                          ? "border-[#087F73] bg-[#E8F4F2]/80 ring-2 ring-[#087F73]/30 shadow-sm"
-                          : "border-[#DCE7E4] bg-white hover:border-[#B4CDC7]"
+                          ? "border-[#C8754B] bg-[#E8F4F2]/80 ring-2 ring-[#C8754B]/30 shadow-sm"
+                          : "border-[#EAE2D9] bg-white hover:border-[#B4CDC7]"
                       }`}
                     >
-                      <div className="mb-1.5 flex items-center justify-between text-xs text-[#647C79]">
+                      <div className="mb-1.5 flex items-center justify-between text-xs text-[#786F68]">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-[#172B29]">Chunk #{c.index}</span>
+                          <span className="font-semibold text-[#231F1D]">Chunk #{c.index}</span>
                           <span>· Trang {c.page}</span>
                         </div>
                         {isTargetChunk ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-[#087F73] px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-2xs">
+                          <span className="inline-flex items-center gap-1 rounded bg-[#C8754B] px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-2xs">
                             <Quote className="h-3 w-3" />
                             Đoạn trích dẫn đối chiếu
                           </span>
@@ -675,9 +675,9 @@ export function SourceViewerPage() {
         </div>
 
         {/* Cột phải: Tìm kiếm và điều hướng nhanh Chunk */}
-        <aside className="w-full shrink-0 border-t border-[#DCE7E4] pt-4 md:w-72 md:border-l md:border-t-0 md:pl-5 md:pt-0">
+        <aside className="w-full shrink-0 border-t border-[#EAE2D9] pt-4 md:w-72 md:border-l md:border-t-0 md:pl-5 md:pt-0">
           <div className="relative mb-3">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#647C79]" />
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#786F68]" />
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -687,14 +687,14 @@ export function SourceViewerPage() {
           </div>
 
           <div className="mb-2 flex items-center justify-between px-0.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#647C79]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#786F68]">
               Các đoạn trích ({filteredChunks.length})
             </p>
             {targetChunkIndex != null && (
               <button
                 type="button"
                 onClick={scrollToTargetChunk}
-                className="text-[11px] font-semibold text-[#087F73] hover:underline"
+                className="text-[11px] font-semibold text-[#C8754B] hover:underline"
               >
                 Về đoạn trích
               </button>
@@ -721,10 +721,10 @@ export function SourceViewerPage() {
                   }}
                   className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                     isTarget
-                      ? "border-[#087F73] bg-[#E8F4F2] font-semibold text-[#087F73] shadow-2xs"
+                      ? "border-[#C8754B] bg-[#E8F4F2] font-semibold text-[#C8754B] shadow-2xs"
                       : c.page === selectedPage && !q.trim()
-                        ? "border-[#DCE7E4] bg-[#F1F6F5] font-semibold text-[#172B29]"
-                        : "border-transparent bg-white text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
+                        ? "border-[#EAE2D9] bg-[#F5F0EA] font-semibold text-[#231F1D]"
+                        : "border-transparent bg-white text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]"
                   }`}
                 >
                   <div className="flex items-center justify-between text-[11px]">

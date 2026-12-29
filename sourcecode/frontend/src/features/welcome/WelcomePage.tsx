@@ -1,498 +1,497 @@
-import { Link } from "react-router-dom"
+import { useState, type FormEvent } from "react"
+import { Link, useNavigate } from "react-router-dom"
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  GraduationCap,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from "lucide-react"
+import { PebbleBrandMark, PebbleMascot } from "@/components/common/PebbleMascot"
+import { ICON_TILE_THEMES } from "@/components/common/pebble-themes"
 
 export function WelcomePage() {
+  const navigate = useNavigate()
+  const [heroPrompt, setHeroPrompt] = useState("")
+
+  const handleHeroSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    const q = heroPrompt.trim()
+    if (q) {
+      navigate(`/chat?q=${encodeURIComponent(q)}`)
+    } else {
+      navigate("/hub")
+    }
+  }
+
   return (
-    <div className="min-h-screen bg-surface-cream text-slate-800 antialiased font-sans selection:bg-brand-200 selection:text-brand-900 scroll-smooth">
-      {/* BEGIN: MainHeader */}
-      <header className="sticky top-0 z-50 bg-surface-cream/80 backdrop-blur-md border-b border-slate-200/60 transition-all duration-300">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 h-20 flex items-center justify-between">
-          {/* Brand Logo */}
+    <div className="min-h-screen bg-[#FAF8F5] font-sans text-[#231F1D] antialiased selection:bg-[#F5D5BE] selection:text-[#231F1D] scroll-smooth">
+      {/* =====================================================================
+          TOP NAVBAR — Exact Pebble Clean Warm Header
+      ===================================================================== */}
+      <header className="sticky top-0 z-50 border-b border-[#EAE2D9]/80 bg-[#FAF8F5]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-5 sm:px-8">
+          {/* Brand */}
           <Link
             to="/"
-            className="flex items-center gap-3 group focus:outline-none focus:ring-2 focus:ring-brand-500 rounded-full py-1 pr-2"
+            className="group flex items-center gap-2.5 rounded-full py-1 pr-2 focus:outline-none"
           >
-            <div className="w-8 h-8 rounded-full bg-brand-500 flex items-center justify-center text-white shadow-md shadow-brand-500/20 group-hover:scale-105 transition-transform">
-              {/* Motivo Asterisk Icon */}
-              <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 2a1 1 0 0 1 1 1v6.2l4.38-4.38a1 1 0 1 1 1.42 1.42L14.42 10.6l6.2.02a1 1 0 0 1 0 2l-6.2-.02 4.38 4.38a1 1 0 0 1-1.42 1.42L13 14.02V20.2a1 1 0 0 1-2 0v-6.18l-4.38 4.38a1 1 0 1 1-1.42-1.42l4.38-4.38-6.2-.02a1 1 0 1 1 0-2l6.2.02-4.38-4.38a1 1 0 0 1 1.42-1.42L11 8.82V3a1 1 0 0 1 1-1Z" />
-              </svg>
-            </div>
-            <div className="flex items-baseline">
-              <span className="text-2xl font-bold tracking-tight text-slate-900">motivo</span>
-              <span className="text-2xl font-semibold text-brand-600">.rag</span>
-            </div>
+            <PebbleBrandMark className="h-7 w-7" />
+            <span className="text-[19px] font-extrabold tracking-[-0.03em] text-[#231F1D]">
+              motivo<span className="text-[#C8754B]">.</span>
+            </span>
           </Link>
 
-          {/* Right Action CTAs */}
-          <div className="flex items-center gap-4">
+          {/* Center Navigation */}
+          <nav
+            aria-label="Điều hướng chính"
+            className="hidden items-center gap-7 text-[13px] font-medium text-[#786F68] md:flex"
+          >
+            <a
+              href="#top"
+              className="relative py-1 font-semibold text-[#231F1D] after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[2px] after:rounded-full after:bg-[#231F1D]"
+            >
+              Trang chủ
+            </a>
+            <a href="#features" className="transition-colors hover:text-[#231F1D]">
+              Tính năng
+            </a>
+            <a href="#modes" className="transition-colors hover:text-[#231F1D]">
+              Chế độ
+            </a>
+            <a href="#about" className="transition-colors hover:text-[#231F1D]">
+              Giới thiệu
+            </a>
+          </nav>
+
+          {/* Right CTAs */}
+          <div className="flex items-center gap-3">
             <Link
               to="/login"
-              className="hidden sm:inline-block text-[15px] font-medium text-slate-700 hover:text-slate-900 px-3 py-2 transition-colors"
+              className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-[#6E655F] transition-colors hover:text-[#231F1D]"
             >
               Đăng nhập
             </Link>
             <Link
               to="/hub"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-slate-950 text-white text-[14px] font-medium shadow-pill hover:bg-slate-800 active:scale-95 transition-all"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#231F1D] px-4 text-[13px] font-semibold text-[#FAF8F5] shadow-[0_4px_14px_-4px_rgba(35,31,29,0.35)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#C8754B] active:scale-95"
             >
               <span>Bắt đầu ngay</span>
-              <svg
-                className="w-4 h-4 text-brand-300"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M14 5l7 7m0 0l-7 7m7-7H3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
             </Link>
           </div>
         </div>
       </header>
-      {/* END: MainHeader */}
 
-      {/* BEGIN: HeroSection */}
-      <section className="relative pt-12 pb-20 lg:pt-16 lg:pb-32 overflow-hidden" data-purpose="hero-container">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
-            {/* Left Column: Copy & Actions */}
-            <div className="lg:col-span-7 space-y-7 z-10">
-              {/* Badge */}
-              <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-brand-50 border border-brand-200/80 shadow-xs">
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-500"></span>
+      <main id="top" className="mx-auto max-w-5xl px-5 sm:px-8">
+        {/* =====================================================================
+            HERO SECTION — Pebble Asymmetric 2-Column + Interactive Ask Pill
+        ===================================================================== */}
+        <section className="relative py-12 sm:py-16 lg:py-20">
+          {/* Warm organic sand blob behind mascot */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-4 right-[-6%] -z-0 h-[310px] w-[360px] rounded-[58%_42%_52%_48%/48%_56%_44%_52%] bg-[#F2EBE2]/80 blur-[1px] sm:h-[360px] sm:w-[440px]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-4 left-1/3 -z-0 h-44 w-44 rounded-full bg-[#F9E6D8]/55 blur-3xl"
+          />
+
+          <div className="relative z-10 grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-6">
+            {/* Left copy & interactive prompt input */}
+            <div className="space-y-6 lg:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#EAE0D5] bg-white/90 px-3 py-1.5 text-xs font-semibold text-[#6E655F] shadow-[0_2px_8px_rgba(35,31,29,0.04)]">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#439A6F] opacity-70" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#2F855A]" />
                 </span>
-                <span className="text-xs font-semibold uppercase tracking-wider text-brand-700">
-                  Local AI Engine v0.9.4
-                </span>
-                <span className="text-xs text-slate-500 font-normal">| Hoàn toàn riêng tư trên máy của bạn</span>
+                <span>Local AI · Bảo mật 100% trên thiết bị</span>
               </div>
 
-              {/* Main Hero Heading */}
-              <h1 className="text-4xl sm:text-6xl lg:text-[68px] font-bold text-slate-950 tracking-tight leading-[1.08]">
-                Tư duy sâu sắc hơn, <br />
-                cùng nhau. <br />
-                <span className="font-serif-italic text-brand-600 font-normal">Đạt hiệu quả vượt trội.</span>
+              <h1 className="text-[40px] leading-[1.08] font-extrabold tracking-[-0.035em] text-[#231F1D] sm:text-[52px] lg:text-[58px]">
+                Hỏi nhẹ nhàng,
+                <br />
+                hiểu sâu sắc<span className="text-[#C8754B]">.</span>
               </h1>
 
-              {/* Subtitle */}
-              <p className="text-lg sm:text-xl text-slate-600 max-w-xl font-normal leading-relaxed">
-                Không gian làm việc tri thức AI cá nhân với Hybrid RAG &amp; Local LLM, bảo mật 100% trên thiết bị của bạn.
+              <p className="max-w-md text-[15px] leading-[1.68] text-[#786F68] sm:text-[16px]">
+                Motivo là trợ lý AI cá nhân cho mọi tài liệu, câu hỏi và ý tưởng mỗi ngày — chạy Hybrid RAG &amp; Local LLM siêu mượt.
               </p>
 
-              {/* Buttons Group */}
-              <div className="pt-2 flex flex-wrap items-center gap-4 sm:gap-5">
-                <Link
-                  to="/hub"
-                  className="inline-flex items-center gap-3 px-7 py-4 rounded-full bg-slate-950 text-white font-medium text-base hover:bg-slate-800 transition-all shadow-lg shadow-slate-950/15 group"
+              {/* Signature Pebble Floating Pill Input */}
+              <form
+                onSubmit={handleHeroSubmit}
+                className="group flex max-w-md items-center gap-2.5 rounded-full border border-[#E7DED3] bg-white py-1.5 pr-1.5 pl-4 shadow-[0_10px_28px_-12px_rgba(35,31,29,0.12)] transition-all duration-200 focus-within:border-[#C8754B] focus-within:ring-4 focus-within:ring-[#C8754B]/12 hover:border-[#D7C8B8]"
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-[#C8754B] transition-transform duration-300 group-focus-within:rotate-12 group-focus-within:scale-110" />
+                <input
+                  type="text"
+                  value={heroPrompt}
+                  onChange={(e) => setHeroPrompt(e.target.value)}
+                  placeholder="Hỏi Motivo bất cứ điều gì..."
+                  aria-label="Hỏi Motivo bất cứ điều gì"
+                  className="w-full border-none bg-transparent text-sm text-[#231F1D] placeholder-[#9B9189] outline-none focus:ring-0"
+                />
+                <button
+                  type="submit"
+                  aria-label="Bắt đầu hỏi đáp"
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#231F1D] text-white transition-all duration-200 hover:scale-105 hover:bg-[#C8754B] active:scale-95"
                 >
-                  <span>Trải nghiệm miễn phí</span>
-                  <svg
-                    className="w-4 h-4 text-brand-400 group-hover:translate-x-1 transition-transform"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path d="M14 5l7 7m0 0l-7 7m7-7H3" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </Link>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
 
-                <a
-                  href="#features"
-                  className="inline-flex items-center gap-2 px-6 py-4 rounded-full bg-white border border-slate-200 text-slate-700 font-medium text-base hover:bg-slate-50 hover:border-slate-300 transition-all"
-                >
-                  <span>Tìm hiểu kiến trúc</span>
-                </a>
+              {/* Colorful playful capability chips */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF0E7] px-3 py-1 text-xs font-semibold text-[#A8522A]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#C8754B]" />
+                  Trích dẫn từng đoạn
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E9F7EF] px-3 py-1 text-xs font-semibold text-[#266D4A]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#3C9267]" />
+                  Ollama &amp; Qdrant nội bộ
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF5FD] px-3 py-1 text-xs font-semibold text-[#295A91]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#437FC2]" />
+                  Flashcard · Quiz · Mindmap
+                </span>
               </div>
             </div>
 
-            {/* Right Column: Motivo 3D Glass Artwork Composition */}
-            <div className="lg:col-span-5 relative flex items-center justify-center min-h-[440px] sm:min-h-[520px]">
-              {/* Outer Decorative Subtle Ring */}
-              <div className="absolute w-[420px] h-[420px] rounded-full border border-teal-100/80 -z-10 animate-pulse"></div>
-              {/* Glass Disk (Đĩa thủy tinh lớn phía sau) */}
-              <div className="absolute w-80 h-80 rounded-full glass-disk -top-4 right-2 sm:right-6"></div>
-              {/* Fluted Prism Glass Column (Lăng kính sọc đứng) */}
-              <div className="absolute w-36 h-80 rounded-2xl glass-prism -top-2 right-12 sm:right-20 rotate-6"></div>
-              {/* Glass Arch Shape (Vòm kính ngọc bích phía trước) */}
-              <div className="absolute bottom-6 right-8 w-44 h-48 rounded-t-full glass-arch z-20 flex items-center justify-center">
-                <div className="w-24 h-28 rounded-t-full bg-white/30 backdrop-blur-xs border border-white/40"></div>
-              </div>
-              {/* Sphere 1 (Quả cầu ngọc bích chính ở giữa) */}
-              <div className="relative z-30 w-44 h-44 rounded-full glass-orb -translate-x-12 translate-y-8 flex items-center justify-center">
-                <div className="w-8 h-8 rounded-full bg-white/40 blur-[2px]"></div>
-              </div>
-              {/* Floating Badge / Micro card */}
-              <div className="absolute top-10 right-0 z-40 bg-white/90 backdrop-blur-md p-4 rounded-2xl border border-slate-100 shadow-xl max-w-[190px]">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="w-2 h-2 rounded-full bg-brand-500"></span>
-                  <svg
-                    className="w-3.5 h-3.5 text-slate-400"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path d="M7 17L17 7M17 7H7M17 7V17" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-                  </svg>
-                </div>
-                <p className="text-xs font-semibold text-slate-800 leading-snug">
-                  Toàn bộ dữ liệu của bạn, trong luồng làm việc hoàn hảo.
-                </p>
-              </div>
-              {/* Small Floating Mini Orb */}
-              <div className="absolute bottom-2 left-6 z-20 w-16 h-16 rounded-full bg-gradient-to-tr from-brand-300 to-white shadow-lg opacity-90 blur-[0.5px]"></div>
+            {/* Right expressive clay mascot */}
+            <div className="group flex items-center justify-center lg:col-span-5 lg:justify-end">
+              <PebbleMascot mood="happy" size="xl" />
             </div>
           </div>
-        </div>
-      </section>
-      {/* END: HeroSection */}
+        </section>
 
-      {/* BEGIN: MetricBar */}
-      <section className="max-w-7xl mx-auto px-6 lg:px-12 -mt-4 mb-24" data-purpose="metrics-counter-bar">
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-soft grid grid-cols-2 md:grid-cols-4 gap-6 lg:gap-8 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-          {/* Metric 1 */}
-          <div className="flex items-center gap-4 pt-4 sm:pt-0 sm:px-4 first:pt-0 first:px-0">
-            <div className="w-12 h-12 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 border border-brand-100">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div>
-              <div className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-900">100%</div>
-              <div className="text-xs sm:text-sm text-slate-500 font-medium">Offline &amp; On-Device</div>
-            </div>
-          </div>
-
-          {/* Metric 2 */}
-          <div className="flex items-center gap-4 pt-4 sm:pt-0 sm:px-4">
-            <div className="w-12 h-12 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 border border-brand-100">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div>
-              <div className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-900">0%</div>
-              <div className="text-xs sm:text-sm text-slate-500 font-medium">Rò rỉ dữ liệu Internet</div>
-            </div>
-          </div>
-
-          {/* Metric 3 */}
-          <div className="flex items-center gap-4 pt-4 sm:pt-0 sm:px-4">
-            <div className="w-12 h-12 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 border border-brand-100">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M13 10V3L4 14h7v7l9-11h-7z" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </div>
-            <div>
-              <div className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-900">&lt; 18ms</div>
-              <div className="text-xs sm:text-sm text-slate-500 font-medium">Truy xuất Qdrant Vector</div>
-            </div>
-          </div>
-
-          {/* Metric 4 */}
-          <div className="flex items-center gap-4 pt-4 sm:pt-0 sm:px-4">
-            <div className="w-12 h-12 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 border border-brand-100">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div>
-              <div className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-900">50k+</div>
-              <div className="text-xs sm:text-sm text-slate-500 font-medium">Nhà nghiên cứu tin cậy</div>
-            </div>
-          </div>
-        </div>
-      </section>
-      {/* END: MetricBar */}
-
-      {/* BEGIN: FeatureShowcase */}
-      <section
-        className="py-16 lg:py-24 bg-surface-subtle border-y border-slate-200/60"
-        data-purpose="features-comparison"
-        id="features"
-      >
-        <div className="max-w-7xl mx-auto px-6 lg:px-12">
-          <div className="max-w-3xl mx-auto text-left space-y-4 mb-12">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-50 border border-brand-200/80 text-[11px] font-semibold tracking-wider text-brand-700 uppercase">
-              <span className="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
-              Kiến trúc đột phá
-            </div>
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-slate-950 tracking-tight leading-tight">
-              Tất cả công cụ bạn cần,
-              <br />
-              <span className="font-serif-italic text-brand-600 font-normal">kết nối mượt mà.</span>
-            </h2>
-            <p className="text-base sm:text-lg text-slate-600 font-normal leading-relaxed pt-1">
-              Lập kế hoạch, cộng tác và biến mọi văn bản kỹ thuật dày cộm thành câu trả lời chính xác trong tích tắc.
-            </p>
-          </div>
-
-          <div className="max-w-3xl mx-auto space-y-4">
-            {/* Feature 1 */}
-            <div className="group relative flex items-start gap-5 p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-brand-400 hover:shadow-soft transition-all duration-300">
-              <div className="w-12 h-12 rounded-xl bg-brand-50 text-brand-600 border border-brand-100/80 flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:bg-brand-100 transition-all">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                  />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-brand-700 transition-colors">
-                      Hybrid RAG thông minh
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200/60">
-                      BM25 + BGE
+        {/* =====================================================================
+            3 FEATURE CARDS — Exact Pebble Warm Sand Cards + Expressive Mascots
+        ===================================================================== */}
+        <section id="features" className="pb-10 sm:pb-12">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            {[
+              {
+                mood: "curious" as const,
+                title: "Hỏi đáp từ tài liệu",
+                desc: "Câu trả lời rõ ràng, chính xác trong vài giây kèm nguồn trích dẫn đối chiếu trực tiếp.",
+                to: "/chat",
+                icon: MessageSquare,
+                tile: ICON_TILE_THEMES[0],
+              },
+              {
+                mood: "serene" as const,
+                title: "Hoàn thành việc dễ dàng",
+                desc: "Tóm tắt bài giảng, tạo Flashcards, Quiz trắc nghiệm và kế hoạch học tập nhẹ nhàng.",
+                to: "/study",
+                icon: GraduationCap,
+                tile: ICON_TILE_THEMES[1],
+              },
+              {
+                mood: "wink" as const,
+                title: "Khám phá ý tưởng mới",
+                desc: "Quản lý nhiều không gian tri thức tách biệt với Hybrid RAG thông minh và tìm kiếm ngữ nghĩa.",
+                to: "/hub",
+                icon: BookOpen,
+                tile: ICON_TILE_THEMES[2],
+              },
+            ].map((card) => (
+              <Link
+                key={card.title}
+                to={card.to}
+                className="group relative flex flex-col justify-between overflow-hidden rounded-[24px] border border-[#EBE3D9] bg-[#F5F0EA]/85 p-6 transition-all duration-300 hover:-translate-y-1.5 hover:border-[#DFC6B4] hover:bg-white hover:shadow-[0_20px_40px_-18px_rgba(160,82,45,0.2)]"
+              >
+                {/* Illustration area with subtle organic blob & colorful corner icon badge */}
+                <div>
+                  <div className="relative mb-5 flex h-36 items-center justify-center rounded-2xl bg-[#EFE8DF]/75 transition-colors duration-300 group-hover:bg-[#FAF5EF]">
+                    <div
+                      aria-hidden="true"
+                      className="h-24 w-32 rounded-[60%_40%_55%_45%/50%_60%_40%_50%] bg-[#E6DDD1]/75 transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <PebbleMascot mood={card.mood} size="md" animate={false} />
+                    </div>
+                    {/* Playful colorful floating mini icon badge */}
+                    <span
+                      className={`pebble-icon-tile absolute top-3 left-3 flex h-8 w-8 items-center justify-center rounded-xl ring-1 ${card.tile.bg} ${card.tile.text} ${card.tile.ring}`}
+                    >
+                      <card.icon className="h-4 w-4" />
                     </span>
                   </div>
-                  <svg
-                    className="w-5 h-5 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-1 transition-all shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  Kết hợp BM25 Keyword Search, Vector Search và BGE-Reranker để loại bỏ ảo giác (Hallucination) tuyệt đối.
-                </p>
-              </div>
-            </div>
 
-            {/* Feature 2 */}
-            <div className="group relative flex items-start gap-5 p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-brand-400 hover:shadow-soft transition-all duration-300">
-              <div className="w-12 h-12 rounded-xl bg-brand-50 text-brand-600 border border-brand-100/80 flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:bg-brand-100 transition-all">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                  />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-brand-700 transition-colors">
-                      Quyền riêng tư &amp; Zero-Knowledge
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200/60">
+                  <h3 className="text-[17px] font-bold tracking-[-0.015em] text-[#231F1D] transition-colors group-hover:text-[#B4623B]">
+                    {card.title}
+                  </h3>
+                  <p className="mt-2 text-[13.5px] leading-[1.62] text-[#786F68]">
+                    {card.desc}
+                  </p>
+                </div>
+
+                {/* Circular Pebble arrow button */}
+                <div className="mt-5 flex items-center justify-between">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#DDD3C7] bg-white/80 text-[#231F1D] transition-all duration-200 group-hover:translate-x-1 group-hover:border-[#231F1D] group-hover:bg-[#231F1D] group-hover:text-white">
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        {/* =====================================================================
+            DARK ESPRESSO TESTIMONIAL / HIGHLIGHT BANNER — Exact Pebble Centerpiece
+        ===================================================================== */}
+        <section className="pb-14 sm:pb-16">
+          <div className="group relative overflow-hidden rounded-[28px] bg-[#231F1D] px-7 py-9 text-[#FAF8F5] shadow-[0_24px_50px_-22px_rgba(35,31,29,0.45)] sm:px-12 sm:py-11">
+            {/* Subtle dark warm organic shapes */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -bottom-16 h-72 w-72 rounded-full bg-[#352E2A]/85 blur-2xl"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-1/2 h-40 w-40 rounded-full bg-[#C8754B]/12 blur-3xl"
+            />
+
+            <div className="relative z-10 grid grid-cols-1 items-center gap-8 md:grid-cols-12">
+              <div className="space-y-6 md:col-span-7">
+                <blockquote className="text-[22px] leading-[1.35] font-semibold tracking-[-0.02em] text-[#FAF8F5] sm:text-[26px]">
+                  “Motivo giống như một người bạn học tinh tế, luôn nhớ từng trang tài liệu và luôn ở đây khi mình cần.”
+                </blockquote>
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#E69E76] to-[#B4623B] text-xs font-bold text-white ring-2 ring-white/15">
+                      MA
+                    </div>
+                    <div>
+                      <div className="text-[13.5px] font-semibold text-[#FAF8F5]">Minh Anh</div>
+                      <div className="text-xs text-[#A89E96]">Người dùng sớm · Sinh viên nghiên cứu</div>
+                    </div>
+                  </div>
+
+                  {/* Subtle colorful trust tags */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/6 px-3 py-1 text-xs font-medium text-[#E9DFD6]">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#5BBF8A]" />
+                      100% Offline
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/6 px-3 py-1 text-xs font-medium text-[#E9DFD6]">
+                      <Lock className="h-3.5 w-3.5 text-[#E8B058]" />
                       AES-256
                     </span>
                   </div>
-                  <svg
-                    className="w-5 h-5 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-1 transition-all shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                  </svg>
                 </div>
-                <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  Dữ liệu chỉ nằm trong ổ cứng của bạn. Mã hóa AES-256 nội bộ, không telemetry ẩn danh, không huấn luyện lại AI.
-                </p>
               </div>
-            </div>
 
-            {/* Feature 3 */}
-            <div className="group relative flex items-start gap-5 p-5 sm:p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-brand-400 hover:shadow-soft transition-all duration-300">
-              <div className="w-12 h-12 rounded-xl bg-brand-50 text-brand-600 border border-brand-100/80 flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:bg-brand-100 transition-all">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-brand-700 transition-colors">
-                      Tương thích Ollama &amp; LM Studio
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200/60">
-                      Local Models
-                    </span>
-                  </div>
-                  <svg
-                    className="w-5 h-5 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-1 transition-all shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  Một chạm để chuyển đổi mô hình từ Llama 3, Mistral NeMo, Gemma 2 đến DeepSeek-Coder ngay tại máy.
-                </p>
+              <div className="flex items-center justify-center md:col-span-5 md:justify-end">
+                <PebbleMascot mood="cozy" size="lg" />
               </div>
             </div>
           </div>
-        </div>
-      </section>
-      {/* END: FeatureShowcase */}
+        </section>
 
-      {/* BEGIN: MainFooter */}
-      <footer className="bg-white border-t border-slate-200/70 pt-16 pb-12" data-purpose="site-footer">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12">
-          {/* Top Columns */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-8 pb-14 border-b border-slate-100">
-            {/* Brand Info */}
-            <div className="col-span-2 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-full bg-brand-500 flex items-center justify-center text-white">
-                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 2a1 1 0 0 1 1 1v6.2l4.38-4.38a1 1 0 1 1 1.42 1.42L14.42 10.6l6.2.02a1 1 0 0 1 0 2l-6.2-.02 4.38 4.38a1 1 0 0 1-1.42 1.42L13 14.02V20.2a1 1 0 0 1-2 0v-6.18l-4.38 4.38a1 1 0 1 1-1.42-1.42l4.38-4.38-6.2-.02a1 1 0 1 1 0-2l6.2.02-4.38-4.38a1 1 0 0 1 1.42-1.42L11 8.82V3a1 1 0 0 1 1-1Z" />
-                  </svg>
-                </div>
-                <span className="text-xl font-bold tracking-tight text-slate-900">
-                  motivo<span className="text-brand-600">.rag</span>
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-500 max-w-sm font-normal leading-relaxed">
-                Không gian làm việc thông minh thế hệ mới dành cho các nhà nghiên cứu, sinh viên và lập trình viên mong muốn làm chủ dữ liệu cá nhân.
-              </p>
-              {/* Social Icons */}
-              <div className="flex items-center gap-4 pt-2 text-slate-400">
-                <a aria-label="X Twitter" className="hover:text-slate-700 transition-colors" href="https://x.com" target="_blank" rel="noreferrer">
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                  </svg>
-                </a>
-                <a aria-label="GitHub" className="hover:text-slate-700 transition-colors" href="https://github.com" target="_blank" rel="noreferrer">
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      clipRule="evenodd"
-                      d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-                      fillRule="evenodd"
-                    />
-                  </svg>
-                </a>
-                <a aria-label="Discord" className="hover:text-slate-700 transition-colors" href="https://discord.com" target="_blank" rel="noreferrer">
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
-                  </svg>
-                </a>
-              </div>
-            </div>
-
-            {/* Links Column 1 */}
-            <div className="space-y-3">
-              <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-900">Sản Phẩm</h5>
-              <ul className="space-y-2 text-xs sm:text-sm text-slate-600">
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="#features">
-                    Tính năng RAG
-                  </a>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="#features">
-                    Tích hợp Ollama
-                  </a>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="#features">
-                    Qdrant Vector DB
-                  </a>
-                </li>
-                <li>
-                  <span className="text-slate-400">Changelog v0.9.4</span>
-                </li>
-              </ul>
-            </div>
-
-            {/* Links Column 2 */}
-            <div className="space-y-3">
-              <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-900">Tài Liệu &amp; Nguồn</h5>
-              <ul className="space-y-2 text-xs sm:text-sm text-slate-600">
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="https://github.com" target="_blank" rel="noreferrer">
-                    Hướng dẫn cài đặt
-                  </a>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="#features">
-                    Kiến trúc Zero-Knowledge
-                  </a>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer">
-                    API Docs (Swagger)
-                  </a>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="https://discord.com" target="_blank" rel="noreferrer">
-                    Cộng đồng Discord
-                  </a>
-                </li>
-              </ul>
-            </div>
-
-            {/* Links Column 3 */}
-            <div className="space-y-3">
-              <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-900">Pháp Lý</h5>
-              <ul className="space-y-2 text-xs sm:text-sm text-slate-600">
-                <li>
-                  <span className="text-slate-600">Quyền riêng tư &amp; Mã hóa</span>
-                </li>
-                <li>
-                  <span className="text-slate-600">Giấy phép MIT</span>
-                </li>
-                <li>
-                  <span className="text-slate-600">Điều khoản sử dụng</span>
-                </li>
-                <li>
-                  <a className="hover:text-brand-600 transition-colors" href="mailto:support@motivo.ai">
-                    Liên hệ hỗ trợ
-                  </a>
-                </li>
-              </ul>
-            </div>
+        {/* =====================================================================
+            TRANSPARENT 3-COLUMN MODES / PLANS — Exact Pebble Pricing Section
+        ===================================================================== */}
+        <section id="modes" className="py-6 sm:py-10">
+          <div className="mx-auto mb-10 max-w-xl text-center">
+            <h2 className="text-[28px] leading-tight font-extrabold tracking-[-0.03em] text-[#231F1D] sm:text-[34px]">
+              Đơn giản, minh bạch, dễ bắt đầu
+            </h2>
+            <p className="mt-2.5 text-[14.5px] text-[#786F68]">
+              Chọn chế độ vận hành phù hợp với cấu hình máy và nhu cầu học tập của bạn. Đổi linh hoạt bất cứ lúc nào.
+            </p>
           </div>
 
-          {/* Bottom Credits */}
-          <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-4">
-            <div>
-              © 2025 Motivo.rag studio. Kiến trúc Local NotebookLM &amp; Trợ lý cá nhân mã nguồn mở.
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            {/* Tier 1: Local Free */}
+            <div className="flex flex-col justify-between rounded-[22px] border border-[#E8DFD5] bg-white p-6 shadow-[0_4px_20px_-10px_rgba(35,31,29,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-[#D7C7B8]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#231F1D]">Strict Offline</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#E9F7EF] text-[#2F855A]">
+                    <Lock className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <div className="mt-3 flex items-baseline gap-1">
+                  <span className="text-[32px] font-extrabold tracking-tight text-[#231F1D]">0đ</span>
+                  <span className="text-xs font-medium text-[#786F68]">/ cục bộ mãi mãi</span>
+                </div>
+                <ul className="mt-6 space-y-3 text-[13px] text-[#5C544E]">
+                  {[
+                    "Chạy 100% nội bộ qua Ollama",
+                    "Không giới hạn Workspace & tài liệu",
+                    "Trích dẫn nguồn (Citation) trực quan",
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2.5">
+                      <Check className="h-4 w-4 shrink-0 text-[#2F855A]" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to="/hub"
+                className="mt-7 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#DDD3C7] bg-white text-[13px] font-semibold text-[#231F1D] transition-all hover:border-[#231F1D] hover:bg-[#FAF8F5]"
+              >
+                Bắt đầu ngay
+              </Link>
             </div>
-            <div className="flex items-center gap-6">
-              <span className="inline-flex items-center gap-1.5 text-slate-600">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                Cổng kết nối Qdrant: Sẵn sàng
+
+            {/* Tier 2: Highlighted Peach-Bordered Recommended Card */}
+            <div className="relative flex flex-col justify-between rounded-[22px] border-2 border-[#E3A988] bg-gradient-to-b from-[#FFFBF8] to-white p-6 shadow-[0_16px_38px_-16px_rgba(200,117,75,0.22)] transition-all duration-200 hover:-translate-y-1">
+              <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-[#FBE5D4] px-3 py-0.5 text-[11px] font-bold text-[#A8522A] shadow-2xs">
+                Phổ biến nhất
               </span>
-              <span className="text-slate-600">Bảo mật Zero-Cloud</span>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#231F1D]">Hybrid RAG</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FDF0E7] text-[#C8754B]">
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <div className="mt-3 flex items-baseline gap-1">
+                  <span className="text-[32px] font-extrabold tracking-tight text-[#231F1D]">AI Router</span>
+                  <span className="text-xs font-medium text-[#786F68]">/ thông minh</span>
+                </div>
+                <ul className="mt-6 space-y-3 text-[13px] text-[#5C544E]">
+                  {[
+                    "Ưu tiên dữ liệu máy + Web Search",
+                    "Trọn bộ Flashcards, Quiz, Mindmap",
+                    "Chuyển nhanh Llama 3, Qwen, DeepSeek",
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2.5">
+                      <Check className="h-4 w-4 shrink-0 text-[#C8754B]" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to="/onboarding"
+                className="mt-7 inline-flex h-10 w-full items-center justify-center rounded-full bg-[#231F1D] text-[13px] font-semibold text-[#FAF8F5] shadow-sm transition-all hover:bg-[#C8754B]"
+              >
+                Thiết lập ngay
+              </Link>
             </div>
+
+            {/* Tier 3: Research Studio */}
+            <div className="flex flex-col justify-between rounded-[22px] border border-[#E8DFD5] bg-white p-6 shadow-[0_4px_20px_-10px_rgba(35,31,29,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-[#D7C7B8]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#231F1D]">Nghiên cứu sâu</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EDF5FD] text-[#2E65A3]">
+                    <Zap className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <div className="mt-3 flex items-baseline gap-1">
+                  <span className="text-[32px] font-extrabold tracking-tight text-[#231F1D]">Qdrant</span>
+                  <span className="text-xs font-medium text-[#786F68]">/ &lt;18ms vector</span>
+                </div>
+                <ul className="mt-6 space-y-3 text-[13px] text-[#5C544E]">
+                  {[
+                    "BM25 + Vector + BGE-Reranker",
+                    "Hỗ trợ PDF, DOCX, PPTX, Excel",
+                    "Xuất ghi chú & tóm tắt đa định dạng",
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2.5">
+                      <Check className="h-4 w-4 shrink-0 text-[#2E65A3]" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to="/hub"
+                className="mt-7 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#DDD3C7] bg-white text-[13px] font-semibold text-[#231F1D] transition-all hover:border-[#231F1D] hover:bg-[#FAF8F5]"
+              >
+                Mở Workspace Hub
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* =====================================================================
+            BOTTOM WARM SAND CTA BANNER — Exact Pebble Waving Mascot Footer Card
+        ===================================================================== */}
+        <section id="about" className="pt-10 pb-14 sm:pt-12 sm:pb-16">
+          <div className="group relative overflow-hidden rounded-[28px] border border-[#EBE2D7] bg-[#F5EFE8] px-7 py-9 sm:px-12 sm:py-11">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-12 -bottom-12 h-64 w-72 rounded-[60%_40%_50%_50%/50%_55%_45%_50%] bg-[#ECE2D6]/90"
+            />
+            <div className="relative z-10 grid grid-cols-1 items-center gap-8 md:grid-cols-12">
+              <div className="space-y-4 md:col-span-7">
+                <h2 className="text-[28px] leading-tight font-extrabold tracking-[-0.03em] text-[#231F1D] sm:text-[34px]">
+                  Sẵn sàng bắt đầu chưa?
+                </h2>
+                <p className="max-w-md text-[14.5px] leading-relaxed text-[#786F68]">
+                  Tạo không gian tri thức cá nhân đầu tiên của bạn và trải nghiệm hỏi đáp AI thông minh hoàn toàn riêng tư cùng Motivo.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center gap-3">
+                  <Link
+                    to="/hub"
+                    className="inline-flex h-10 items-center gap-2 rounded-full bg-[#231F1D] px-6 text-[13px] font-semibold text-[#FAF8F5] shadow-[0_8px_20px_-6px_rgba(35,31,29,0.35)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#C8754B]"
+                  >
+                    <span>Bắt đầu ngay</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                  <Link
+                    to="/login"
+                    className="inline-flex h-10 items-center rounded-full border border-[#DDD3C7] bg-white/80 px-5 text-[13px] font-semibold text-[#231F1D] transition-colors hover:border-[#231F1D] hover:bg-white"
+                  >
+                    Đăng nhập tài khoản
+                  </Link>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-center md:col-span-5 md:justify-end">
+                <PebbleMascot mood="wave" size="lg" />
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* =====================================================================
+          MINIMAL PEBBLE FOOTER
+      ===================================================================== */}
+      <footer className="border-t border-[#EAE2D9] bg-[#FAF8F5] py-7">
+        <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 px-5 text-xs text-[#786F68] sm:flex-row sm:px-8">
+          <div className="flex items-center gap-2">
+            <PebbleBrandMark className="h-5 w-5" />
+            <span className="text-sm font-bold text-[#231F1D]">
+              motivo<span className="text-[#C8754B]">.</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-6 font-medium">
+            <a href="#top" className="transition-colors hover:text-[#231F1D]">
+              Trang chủ
+            </a>
+            <a href="#features" className="transition-colors hover:text-[#231F1D]">
+              Tính năng
+            </a>
+            <a href="#modes" className="transition-colors hover:text-[#231F1D]">
+              Chế độ
+            </a>
+            <Link to="/hub" className="transition-colors hover:text-[#231F1D]">
+              Workspace Hub
+            </Link>
+          </div>
+
+          <div className="flex items-center gap-2 text-[#8E847C]">
+            <span className="h-2 w-2 rounded-full bg-[#3C9267]" />
+            <span>Local AI Ready · © 2026 Motivo</span>
           </div>
         </div>
       </footer>
-      {/* END: MainFooter */}
     </div>
   )
 }
