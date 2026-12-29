@@ -14,7 +14,7 @@ export function Toasts() {
   const toasts = useAppStore((s) => s.toasts)
   const dismiss = useAppStore((s) => s.dismissToast)
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-50 flex w-80 flex-col gap-2">
+    <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2">
       {toasts.map((t) => {
         const { Icon, color } = TOAST_ICONS[t.tone]
         return (
@@ -22,7 +22,7 @@ export function Toasts() {
             key={t.id}
             role="status"
             className={cn(
-              "pointer-events-auto rounded-lg border bg-bg px-3 py-2.5 text-sm",
+              "pointer-events-auto rounded-xl border bg-bg px-3.5 py-2.5 text-sm shadow-lg",
               t.tone === "error" && "border-error/40",
               t.tone === "success" && "border-success/40",
               t.tone === "warning" && "border-warning/40",

@@ -533,7 +533,7 @@ export function SourceViewerPage() {
 
       {/* Thông báo nổi bật khi đối chiếu trích dẫn từ AI Chat */}
       {citeParam || targetChunkIndex != null ? (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C8754B]/40 bg-[#E8F4F2] px-3.5 py-3 text-xs text-[#231F1D] shadow-2xs">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C8754B]/40 bg-brand-soft/60 px-3.5 py-3 text-xs text-[#231F1D] shadow-2xs">
           <div className="flex items-center gap-2">
             <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#C8754B] text-white">
               <Sparkles className="h-3.5 w-3.5" />

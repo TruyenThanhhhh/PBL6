@@ -50,7 +50,7 @@ export function AppHeader() {
       : null
 
   return (
-    <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#EAE2D9] bg-[#FAF8F5]/95 px-4 backdrop-blur-md md:px-5">
+    <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-bg-canvas/95 px-4 backdrop-blur-md md:px-5">
       {/* Left: Mobile Menu + Brand Back to Hub + Workspace Name & Doc Status */}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Button
@@ -60,28 +60,28 @@ export function AppHeader() {
           aria-label="Mở menu điều hướng"
           onClick={() => setMobile(true)}
         >
-          <Menu className="h-4 w-4 text-[#231F1D]" />
+          <Menu className="h-4 w-4 text-ink" />
         </Button>
 
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
           <Link
             to="/hub"
-            className="group relative inline-flex shrink-0 items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 font-medium text-[#786F68] transition-all hover:bg-[#EFE8DF] hover:text-[#231F1D]"
+            className="group relative inline-flex shrink-0 items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 font-medium text-muted transition-all hover:bg-bg-hover hover:text-ink"
             title="Quay lại Hub"
           >
-            <ArrowLeft className="h-3.5 w-3.5 text-[#786F68] transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:text-[#C8754B]" />
+            <ArrowLeft className="h-3.5 w-3.5 text-muted transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:text-brand" />
             <PebbleBrandMark className="h-6.5 w-6.5" />
             <div className="relative flex h-5.5 items-center overflow-hidden">
-              <span className="text-[17px] font-extrabold tracking-[-0.03em] text-[#231F1D] transition-all duration-200 ease-out group-hover:-translate-y-full group-hover:opacity-0">
-                motivo<span className="text-[#C8754B]">.</span>
+              <span className="text-[17px] font-extrabold tracking-[-0.03em] text-ink transition-all duration-200 ease-out group-hover:-translate-y-full group-hover:opacity-0">
+                motivo<span className="text-brand">.</span>
               </span>
-              <span className="absolute inset-0 flex translate-y-full items-center text-xs font-semibold text-[#C8754B] opacity-0 transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100">
+              <span className="absolute inset-0 flex translate-y-full items-center text-xs font-semibold text-brand opacity-0 transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100">
                 Hub
               </span>
             </div>
           </Link>
 
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#C5B9AD]" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted/60" />
 
           {/* Current Workspace Name + Tooltip info */}
           <div className="flex max-w-[240px] shrink-0 items-center gap-1 sm:max-w-sm md:max-w-md lg:max-w-lg">
@@ -103,8 +103,8 @@ export function AppHeader() {
                   })
                 }
               }}
-              className="truncate rounded-lg px-2 py-0.5 text-[13.5px] font-bold text-[#231F1D] transition-colors hover:bg-[#EFE8DF]"
-              inputClassName="h-7 text-xs font-semibold text-[#231F1D]"
+              className="truncate rounded-lg px-2 py-0.5 text-[13.5px] font-bold text-ink transition-colors hover:bg-bg-hover"
+              inputClassName="h-7 text-xs font-semibold text-ink"
             />
             {currentWs ? (
               <Tooltip
@@ -118,7 +118,7 @@ export function AppHeader() {
                 <button
                   type="button"
                   aria-label="Xem mô tả workspace"
-                  className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8D837B] transition-colors hover:bg-[#EFE8DF] hover:text-[#C8754B] focus:outline-hidden"
+                  className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-bg-hover hover:text-brand focus:outline-hidden"
                 >
                   <Info className="h-3.5 w-3.5" />
                 </button>
@@ -127,11 +127,11 @@ export function AppHeader() {
           </div>
 
           {/* Sync Status Pill */}
-          <div className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[#EAE2D9] bg-white px-2.5 py-0.5 text-xs font-medium text-[#6E655F] shadow-[0_1px_4px_rgba(35,31,29,0.03)] sm:inline-flex">
+          <div className="hidden shrink-0 items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-0.5 text-xs font-medium text-muted shadow-[0_1px_4px_rgba(35,31,29,0.03)] sm:inline-flex">
             <span
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                processingCount > 0 ? "animate-pulse bg-[#DB9226]" : "bg-[#2F855A]",
+                processingCount > 0 ? "animate-pulse bg-warning" : "bg-success",
               )}
             />
             <span>

@@ -80,53 +80,53 @@ interface WorkspaceAccent {
 const WORKSPACE_ACCENTS: WorkspaceAccent[] = [
   {
     // Warm Terracotta (Brand core)
-    emblemBg: "bg-[#FDF1E8]",
-    emblemText: "text-[#C8754B]",
-    emblemBorder: "border-[#F1D8C5]",
+    emblemBg: "bg-[#FDF1E8] dark:bg-bg-secondary",
+    emblemText: "text-[#C8754B] dark:text-[#E89B72]",
+    emblemBorder: "border-[#F1D8C5] dark:border-line",
     emblemHover: "group-hover:border-[#C8754B] group-hover:bg-[#C8754B] group-hover:text-white",
     accentLine: "bg-[#C8754B]",
     dot: "bg-[#C8754B]",
-    hoverGlow: "group-hover:border-[#DFC2AE]",
+    hoverGlow: "group-hover:border-[#DFC2AE] dark:group-hover:border-brand/50",
   },
   {
     // Warm Honey Amber
-    emblemBg: "bg-[#FCF4E3]",
-    emblemText: "text-[#B6781E]",
-    emblemBorder: "border-[#EFE0BC]",
+    emblemBg: "bg-[#FCF4E3] dark:bg-bg-secondary",
+    emblemText: "text-[#B6781E] dark:text-[#E8B058]",
+    emblemBorder: "border-[#EFE0BC] dark:border-line",
     emblemHover: "group-hover:border-[#C98A2B] group-hover:bg-[#C98A2B] group-hover:text-white",
     accentLine: "bg-[#D19333]",
     dot: "bg-[#D19333]",
-    hoverGlow: "group-hover:border-[#E6D0A3]",
+    hoverGlow: "group-hover:border-[#E6D0A3] dark:group-hover:border-warning/50",
   },
   {
     // Muted Earthy Sage
-    emblemBg: "bg-[#EEF6F1]",
-    emblemText: "text-[#357A58]",
-    emblemBorder: "border-[#CEE3D7]",
+    emblemBg: "bg-[#EEF6F1] dark:bg-bg-secondary",
+    emblemText: "text-[#357A58] dark:text-[#5BBF8A]",
+    emblemBorder: "border-[#CEE3D7] dark:border-line",
     emblemHover: "group-hover:border-[#3D8863] group-hover:bg-[#3D8863] group-hover:text-white",
     accentLine: "bg-[#4A9470]",
     dot: "bg-[#4A9470]",
-    hoverGlow: "group-hover:border-[#BDD8C9]",
+    hoverGlow: "group-hover:border-[#BDD8C9] dark:group-hover:border-success/50",
   },
   {
     // Dusty Slate Sky
-    emblemBg: "bg-[#EFF4FA]",
-    emblemText: "text-[#3D6A99]",
-    emblemBorder: "border-[#D0DFF0]",
+    emblemBg: "bg-[#EFF4FA] dark:bg-bg-secondary",
+    emblemText: "text-[#3D6A99] dark:text-[#7EB0E0]",
+    emblemBorder: "border-[#D0DFF0] dark:border-line",
     emblemHover: "group-hover:border-[#4978AA] group-hover:bg-[#4978AA] group-hover:text-white",
     accentLine: "bg-[#5584B5]",
     dot: "bg-[#5584B5]",
-    hoverGlow: "group-hover:border-[#C0D3E8]",
+    hoverGlow: "group-hover:border-[#C0D3E8] dark:group-hover:border-[#7EB0E0]/45",
   },
   {
     // Soft Clay Plum
-    emblemBg: "bg-[#F6F0F9]",
-    emblemText: "text-[#7A5494]",
-    emblemBorder: "border-[#E3D3EC]",
+    emblemBg: "bg-[#F6F0F9] dark:bg-bg-secondary",
+    emblemText: "text-[#7A5494] dark:text-[#C19CD9]",
+    emblemBorder: "border-[#E3D3EC] dark:border-line",
     emblemHover: "group-hover:border-[#855FA0] group-hover:bg-[#855FA0] group-hover:text-white",
     accentLine: "bg-[#906BAA]",
     dot: "bg-[#906BAA]",
-    hoverGlow: "group-hover:border-[#D6C2E3]",
+    hoverGlow: "group-hover:border-[#D6C2E3] dark:group-hover:border-[#C19CD9]/45",
   },
 ]
 
@@ -354,12 +354,12 @@ export function WorkspaceHubPage() {
   ]
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF8F5] font-sans text-[#231F1D] antialiased selection:bg-[#F5D5BE] selection:text-[#231F1D]">
+    <div className="flex min-h-screen flex-col bg-bg-canvas font-sans text-ink antialiased selection:bg-brand-soft selection:text-ink">
       {/* =====================================================================
           1. TOP HEADER — Minimal Warm Cream Bar
       ===================================================================== */}
       <header
-        className="sticky top-0 z-50 border-b border-[#EAE2D9] bg-[#FAF8F5]/92 backdrop-blur-md"
+        className="sticky top-0 z-50 border-b border-line bg-bg-canvas/92 backdrop-blur-md"
         data-purpose="dashboard-top-bar"
       >
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
@@ -370,8 +370,8 @@ export function WorkspaceHubPage() {
             aria-label="Trang chủ Workspace Hub"
           >
             <PebbleBrandMark className="h-6.5 w-6.5" />
-            <span className="text-[18px] font-extrabold tracking-[-0.03em] text-[#231F1D]">
-              motivo<span className="text-[#C8754B]">.</span>
+            <span className="text-[18px] font-extrabold tracking-[-0.03em] text-ink">
+              motivo<span className="text-brand">.</span>
             </span>
           </button>
 
@@ -383,7 +383,7 @@ export function WorkspaceHubPage() {
               disabled={creatingWs}
               onClick={() => void handleQuickCreateWorkspace()}
               aria-label="Tạo nhanh workspace"
-              className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#231F1D] px-2.5 text-xs font-semibold text-[#FAF8F5] shadow-[0_2px_10px_-3px_rgba(35,31,29,0.3)] transition-colors duration-200 hover:bg-[#C8754B] disabled:opacity-60 sm:px-3.5"
+              className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-fg shadow-[0_2px_10px_-3px_rgba(35,31,29,0.3)] transition-colors duration-200 hover:bg-brand hover:text-white disabled:opacity-60 sm:px-3.5"
             >
               {creatingWs ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -406,38 +406,38 @@ export function WorkspaceHubPage() {
         className="mx-auto w-full max-w-6xl px-4 pt-6 sm:px-6"
         data-purpose="hero-and-metrics-section"
       >
-        <div className="group/hero relative overflow-hidden rounded-[28px] border border-[#EADBD0] bg-gradient-to-br from-[#FFFDFB] via-[#FAF2E8] to-[#F3D8C0]/80 px-6 py-6 ring-1 ring-inset ring-white/75 shadow-[0_18px_46px_-24px_rgba(168,82,42,0.24)] sm:px-9 sm:py-7">
+        <div className="group/hero relative overflow-hidden rounded-[28px] border border-[#EADBD0] bg-gradient-to-br from-[#FFFDFB] via-[#FAF2E8] to-[#F3D8C0]/80 px-6 py-6 ring-1 ring-inset ring-white/75 shadow-[0_18px_46px_-24px_rgba(168,82,42,0.24)] sm:px-9 sm:py-7 dark:border-line dark:from-[#26211D] dark:via-[#221D1A] dark:to-[#2F231C] dark:ring-white/5 dark:shadow-[0_18px_46px_-24px_rgba(0,0,0,0.5)]">
           {/* Subtle decorative architectural depth & warm ambient glow */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-20 right-12 h-64 w-64 rounded-full bg-[#E8A57B]/25 blur-3xl"
+            className="pointer-events-none absolute -top-20 right-12 h-64 w-64 rounded-full bg-[#E8A57B]/25 blur-3xl dark:bg-brand/15"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -right-12 -bottom-20 h-60 w-60 rounded-full border border-[#E5C6B0]/55 bg-[#F6E4D4]/55"
+            className="pointer-events-none absolute -right-12 -bottom-20 h-60 w-60 rounded-full border border-[#E5C6B0]/55 bg-[#F6E4D4]/55 dark:border-white/10 dark:bg-brand/10"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-5 right-36 hidden h-28 w-28 rounded-full border border-white/60 bg-white/25 lg:block"
+            className="pointer-events-none absolute top-5 right-36 hidden h-28 w-28 rounded-full border border-white/60 bg-white/25 lg:block dark:border-white/10 dark:bg-white/5"
           />
 
           <div className="relative z-10 grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
             {/* Left: Bold Greeting, Highlighted Username & 3 Elegant Compact Stat Cards */}
             <div className="min-w-0 lg:col-span-8">
-              <h1 className="text-[26px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#231F1D] sm:text-[32px] lg:text-[36px]">
+              <h1 className="text-[26px] leading-[1.16] font-extrabold tracking-[-0.03em] text-ink sm:text-[32px] lg:text-[36px]">
                 {greeting()},{" "}
                 <span className="relative inline-block">
-                  <span className="bg-gradient-to-r from-[#C8754B] via-[#D87C48] to-[#A44A22] bg-clip-text text-transparent">
+                  <span className="bg-gradient-to-r from-[#C8754B] via-[#D87C48] to-[#A44A22] bg-clip-text text-transparent dark:from-[#F2AA80] dark:via-[#E08D63] dark:to-[#C8754B]">
                     {user?.name || "bạn"}
                   </span>
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full bg-gradient-to-r from-[#C8754B]/65 via-[#E5A078]/45 to-transparent"
+                    className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full bg-gradient-to-r from-brand/65 via-brand/35 to-transparent"
                   />
                 </span>
               </h1>
 
-              <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-[#6E655F]">
+              <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-muted">
                 Không gian tri thức AI cá nhân — nơi tài liệu, ghi chú và hội thoại kết nối mượt mà.
               </p>
 
@@ -446,16 +446,16 @@ export function WorkspaceHubPage() {
                 {statItems.map((stat) => (
                   <div
                     key={stat.label}
-                    className="flex min-w-0 items-center gap-2.5 rounded-2xl border border-white/90 bg-white/85 px-3 py-2.5 shadow-[0_6px_18px_-10px_rgba(35,31,29,0.12)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-white sm:gap-3 sm:px-3.5"
+                    className="flex min-w-0 items-center gap-2.5 rounded-2xl border border-white/90 bg-white/85 px-3 py-2.5 shadow-[0_6px_18px_-10px_rgba(35,31,29,0.12)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-bg sm:gap-3 sm:px-3.5 dark:border-line dark:bg-bg/90"
                   >
-                    <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE9DA] to-[#F6CFB4] text-[#B55B31] sm:flex">
+                    <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE9DA] to-[#F6CFB4] text-[#B55B31] sm:flex dark:from-brand/25 dark:to-brand/10 dark:text-brand">
                       <stat.icon className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate text-[17px] leading-tight font-extrabold tracking-tight text-[#231F1D] tabular-nums sm:text-[18px]">
+                      <div className="truncate text-[17px] leading-tight font-extrabold tracking-tight text-ink tabular-nums sm:text-[18px]">
                         {stat.value}
                       </div>
-                      <div className="mt-0.5 truncate text-xs font-medium text-[#786F68]">
+                      <div className="mt-0.5 truncate text-xs font-medium text-muted">
                         {stat.label}
                       </div>
                     </div>
@@ -469,7 +469,7 @@ export function WorkspaceHubPage() {
               <div className="relative flex items-center justify-center pr-2">
                 <div
                   aria-hidden="true"
-                  className="absolute h-40 w-44 rounded-[58%_42%_52%_48%/48%_56%_44%_52%] bg-[#F4DFCC]/70"
+                  className="absolute h-40 w-44 rounded-[58%_42%_52%_48%/48%_56%_44%_52%] bg-[#F4DFCC]/70 dark:bg-brand/15"
                 />
                 <PebbleMascot mood="wave" size="lg" className="relative z-10 h-44 w-48" />
               </div>
@@ -488,10 +488,10 @@ export function WorkspaceHubPage() {
         {/* Header Row + Unified Minimal Toolbar */}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-2.5">
-            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[#231F1D] sm:text-[20px]">
+            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-ink sm:text-[20px]">
               Không gian làm việc
             </h2>
-            <span className="rounded-full bg-[#F5EBE2] px-2.5 py-0.5 text-xs font-semibold text-[#B4623B] tabular-nums">
+            <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-semibold text-brand tabular-nums">
               {hasActiveFilters
                 ? `${filteredWorkspaces.length}/${workspaces.length}`
                 : filteredWorkspaces.length}
@@ -500,15 +500,15 @@ export function WorkspaceHubPage() {
 
           {/* Unified Clean Toolbar: Search + Filter + Sort */}
           <div
-            className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#EAE2D9] bg-white p-1.5 shadow-[0_2px_10px_-6px_rgba(35,31,29,0.06)] sm:flex-nowrap"
+            className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-bg p-1.5 shadow-[0_2px_10px_-6px_rgba(35,31,29,0.06)] sm:flex-nowrap"
             role="toolbar"
             aria-label="Tìm kiếm, lọc và sắp xếp Workspace"
           >
-            <div className="relative flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-xl bg-[#FAF8F5] px-3 transition-all focus-within:bg-white focus-within:ring-2 focus-within:ring-[#C8754B]/18 sm:w-56 sm:flex-none">
+            <div className="relative flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-xl bg-bg-canvas px-3 transition-all focus-within:bg-bg focus-within:ring-2 focus-within:ring-brand/20 sm:w-56 sm:flex-none">
               {showSearchingSemantic ? (
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C8754B]" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-brand" />
               ) : (
-                <Search className="h-3.5 w-3.5 shrink-0 text-[#8D837B]" />
+                <Search className="h-3.5 w-3.5 shrink-0 text-muted" />
               )}
               <input
                 ref={searchInputRef}
@@ -521,7 +521,7 @@ export function WorkspaceHubPage() {
                     setSearchingSemantic(false)
                   }
                 }}
-                className="w-full border-none bg-transparent text-xs text-[#231F1D] placeholder-[#968C84] outline-none focus:ring-0"
+                className="w-full border-none bg-transparent text-xs text-ink placeholder:text-muted/80 outline-none focus:ring-0"
                 placeholder="Tìm kiếm Workspace..."
                 type="text"
               />
@@ -535,14 +535,14 @@ export function WorkspaceHubPage() {
                     searchInputRef.current?.focus()
                   }}
                   aria-label="Xóa từ khóa tìm kiếm"
-                  className="cursor-pointer rounded-full p-0.5 text-[#8D837B] transition-colors hover:bg-[#EFE8DF] hover:text-[#231F1D]"
+                  className="cursor-pointer rounded-full p-0.5 text-muted transition-colors hover:bg-bg-hover hover:text-ink"
                 >
                   <X className="h-3 w-3" />
                 </button>
               ) : null}
             </div>
 
-            <div className="hidden h-4 w-px bg-[#EAE2D9] sm:block" />
+            <div className="hidden h-4 w-px bg-line sm:block" />
 
             <DropdownMenu
               align="end"
@@ -552,12 +552,12 @@ export function WorkspaceHubPage() {
                   className={cn(
                     "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors",
                     docFilter !== "all"
-                      ? "bg-[#FDF1E8] text-[#A8522A]"
-                      : "text-[#5C544E] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
+                      ? "bg-brand-soft text-brand"
+                      : "text-muted hover:bg-bg-hover hover:text-ink",
                   )}
                   aria-label={`Lọc tài liệu: ${DOC_FILTER_LABELS[docFilter]}`}
                 >
-                  <Filter className="h-3.5 w-3.5 text-[#C8754B]" />
+                  <Filter className="h-3.5 w-3.5 text-brand" />
                   <span>{docFilter === "all" ? "Lọc" : DOC_FILTER_LABELS[docFilter]}</span>
                 </button>
               }
@@ -570,7 +570,7 @@ export function WorkspaceHubPage() {
                     <Check
                       className={cn(
                         "h-3.5 w-3.5",
-                        docFilter === opt ? "text-[#C8754B]" : "opacity-0",
+                        docFilter === opt ? "text-brand" : "opacity-0",
                       )}
                     />
                   }
@@ -586,12 +586,12 @@ export function WorkspaceHubPage() {
               trigger={
                 <button
                   type="button"
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-[#5C544E] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-muted transition-colors hover:bg-bg-hover hover:text-ink"
                   aria-label={`Sắp xếp: ${SORT_LABELS[sortOption]}`}
                 >
-                  <ArrowUpDown className="h-3.5 w-3.5 text-[#C8754B]" />
-                  <span className="text-[#8D837B]">Sắp xếp:</span>
-                  <span className="text-[#231F1D]">{SORT_LABELS[sortOption]}</span>
+                  <ArrowUpDown className="h-3.5 w-3.5 text-brand" />
+                  <span className="text-muted">Sắp xếp:</span>
+                  <span className="text-ink">{SORT_LABELS[sortOption]}</span>
                 </button>
               }
             >
@@ -603,7 +603,7 @@ export function WorkspaceHubPage() {
                     <Check
                       className={cn(
                         "h-3.5 w-3.5",
-                        sortOption === opt ? "text-[#C8754B]" : "opacity-0",
+                        sortOption === opt ? "text-brand" : "opacity-0",
                       )}
                     />
                   }
@@ -620,7 +620,7 @@ export function WorkspaceHubPage() {
                 onClick={resetAllFilters}
                 title="Đặt lại bộ lọc"
                 aria-label="Đặt lại bộ lọc"
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2 text-xs font-semibold text-[#C8754B] transition-colors hover:bg-[#FDF0E7]"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2 text-xs font-semibold text-brand transition-colors hover:bg-brand-soft"
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
@@ -630,14 +630,14 @@ export function WorkspaceHubPage() {
 
         {/* Empty Filter / Search State */}
         {hasActiveFilters && !showSearchingSemantic && filteredWorkspaces.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-[#EAE2D9] bg-white px-6 py-12 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDF2EA] text-[#C8754B]">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-line bg-bg px-6 py-12 text-center">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand">
               <Search className="h-4.5 w-4.5" />
             </div>
-            <h3 className="text-[15px] font-bold text-[#231F1D]">
+            <h3 className="text-[15px] font-bold text-ink">
               Không tìm thấy Workspace phù hợp
             </h3>
-            <p className="mt-1 max-w-sm text-[13px] text-[#786F68]">
+            <p className="mt-1 max-w-sm text-[13px] text-muted">
               {searchQuery.trim()
                 ? `Không có kết quả cho “${searchQuery.trim()}”. Thử từ khóa khác hoặc đặt lại bộ lọc.`
                 : "Thử thay đổi bộ lọc trạng thái tài liệu để xem các không gian khác."}
@@ -645,7 +645,7 @@ export function WorkspaceHubPage() {
             <button
               type="button"
               onClick={resetAllFilters}
-              className="mt-4 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#DDD3C7] bg-white px-4 text-xs font-semibold text-[#231F1D] transition-colors hover:border-[#231F1D] hover:bg-[#F5F0EA]"
+              className="mt-4 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-bg px-4 text-xs font-semibold text-ink transition-colors hover:border-brand/50 hover:bg-bg-hover"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Đặt lại bộ lọc</span>
@@ -666,7 +666,7 @@ export function WorkspaceHubPage() {
               <article
                 key={w.id}
                 className={cn(
-                  "group relative flex h-full min-h-[208px] flex-col rounded-2xl border border-[#EAE2D9] bg-white",
+                  "group relative flex h-full min-h-[208px] flex-col rounded-2xl border border-line bg-bg",
                   "shadow-[0_1px_2px_rgba(35,31,29,0.03),0_8px_20px_-14px_rgba(35,31,29,0.08)]",
                   "transition-[transform,box-shadow,border-color] duration-250 ease-out hover:z-20 focus-within:z-20 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-18px_rgba(35,31,29,0.18)]",
                   accent.hoverGlow,
@@ -703,14 +703,14 @@ export function WorkspaceHubPage() {
                         <span
                           title="Đã có tri thức sẵn sàng hỏi đáp AI"
                           className={cn(
-                            "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white",
+                            "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-bg",
                             accent.dot,
                           )}
                         />
                       ) : null}
                     </div>
 
-                    <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#8D837B]">
+                    <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-muted">
                       <Clock className="h-3 w-3 opacity-75" />
                       {relativeTime(w.updatedAt)}
                     </span>
@@ -718,26 +718,26 @@ export function WorkspaceHubPage() {
 
                   <div className="mt-4 w-full flex-1">
                     <h3
-                      className="truncate text-[16.5px] leading-snug font-bold tracking-[-0.02em] text-[#231F1D] transition-colors duration-200 group-hover:text-[#B4623B]"
+                      className="truncate text-[16.5px] leading-snug font-bold tracking-[-0.02em] text-ink transition-colors duration-200 group-hover:text-brand"
                       title={w.name}
                     >
                       {w.name}
                     </h3>
                     <p
-                      className="mt-1.5 line-clamp-2 min-h-[42px] text-[13px] leading-[1.6] text-[#6E655F]"
+                      className="mt-1.5 line-clamp-2 min-h-[42px] text-[13px] leading-[1.6] text-muted"
                       title={w.description || undefined}
                     >
                       {w.description || "Không gian tri thức AI độc lập cho tài liệu và hội thoại chuyên sâu."}
                     </p>
                   </div>
 
-                  <div className="mt-4 flex w-full items-center justify-between gap-2 border-t border-[#F2EBE2] pt-3.5">
-                    <div className="flex items-center gap-3.5 text-xs font-medium text-[#6E655F] tabular-nums">
+                  <div className="mt-4 flex w-full items-center justify-between gap-2 border-t border-line pt-3.5">
+                    <div className="flex items-center gap-3.5 text-xs font-medium text-muted tabular-nums">
                       <span className="inline-flex items-center gap-1.5">
                         <FileText
                           className={cn(
                             "h-3.5 w-3.5",
-                            docCount > 0 ? accent.emblemText : "text-[#A89D94]",
+                            docCount > 0 ? accent.emblemText : "text-muted/60",
                           )}
                         />
                         <span>{docCount} tài liệu</span>
@@ -746,7 +746,7 @@ export function WorkspaceHubPage() {
                         <MessageSquare
                           className={cn(
                             "h-3.5 w-3.5",
-                            convCount > 0 ? "text-[#786F68]" : "text-[#A89D94]",
+                            convCount > 0 ? "text-muted" : "text-muted/60",
                           )}
                         />
                         <span>{convCount} hội thoại</span>
@@ -755,7 +755,7 @@ export function WorkspaceHubPage() {
 
                     <ArrowUpRight
                       aria-hidden="true"
-                      className="h-4 w-4 shrink-0 text-[#C5B9AD] opacity-40 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#C8754B] group-hover:opacity-100"
+                      className="h-4 w-4 shrink-0 text-muted/50 opacity-40 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-brand group-hover:opacity-100"
                     />
                   </div>
                 </button>
@@ -766,7 +766,7 @@ export function WorkspaceHubPage() {
                     trigger={
                       <button
                         type="button"
-                        className="cursor-pointer rounded-lg p-1 text-[#968C84] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                        className="cursor-pointer rounded-lg p-1 text-muted transition-colors hover:bg-bg-hover hover:text-ink"
                         title="Tùy chọn"
                         aria-label={`Tùy chọn cho ${w.name}`}
                       >
@@ -847,19 +847,19 @@ export function WorkspaceHubPage() {
             type="button"
             disabled={creatingWs}
             onClick={() => void handleQuickCreateWorkspace()}
-            className="group flex h-full min-h-[208px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#D8CBBF] bg-[#F7F2EC]/55 p-5 text-center transition-[transform,box-shadow,border-color,background-color] duration-250 ease-out hover:-translate-y-0.5 hover:border-[#C8754B] hover:bg-white hover:shadow-[0_14px_30px_-16px_rgba(35,31,29,0.14)] disabled:opacity-60"
+            className="group flex h-full min-h-[208px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-bg-secondary/60 p-5 text-center transition-[transform,box-shadow,border-color,background-color] duration-250 ease-out hover:-translate-y-0.5 hover:border-brand hover:bg-bg hover:shadow-[0_14px_30px_-16px_rgba(35,31,29,0.14)] disabled:opacity-60"
           >
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[#F1D8C5] bg-[#FDF1E8] text-[#C8754B] transition-colors duration-200 group-hover:border-[#C8754B] group-hover:bg-[#C8754B] group-hover:text-white">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-brand/25 bg-brand-soft text-brand transition-colors duration-200 group-hover:border-brand group-hover:bg-brand group-hover:text-white">
               {creatingWs ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <Plus className="h-5 w-5 transition-transform duration-200 group-hover:rotate-90" />
               )}
             </div>
-            <h3 className="text-[15.5px] font-bold tracking-[-0.015em] text-[#231F1D]">
+            <h3 className="text-[15.5px] font-bold tracking-[-0.015em] text-ink">
               {creatingWs ? "Đang khởi tạo..." : "Tạo Workspace mới"}
             </h3>
-            <p className="mt-1 max-w-[230px] text-[13px] leading-relaxed text-[#786F68]">
+            <p className="mt-1 max-w-[230px] text-[13px] leading-relaxed text-muted">
               Bắt đầu một không gian tri thức AI độc lập cho dự án hoặc môn học mới.
             </p>
           </button>
@@ -867,12 +867,12 @@ export function WorkspaceHubPage() {
       </main>
 
       {/* Minimal Warm Footer */}
-      <footer className="mt-auto border-t border-[#EAE2D9] bg-[#FAF8F5] py-5">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-[#786F68] sm:flex-row sm:px-6">
+      <footer className="mt-auto border-t border-line bg-bg-canvas py-5">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-muted sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
             <PebbleBrandMark className="h-4.5 w-4.5" />
-            <span className="font-bold text-[#231F1D]">
-              motivo<span className="text-[#C8754B]">.</span>
+            <span className="font-bold text-ink">
+              motivo<span className="text-brand">.</span>
             </span>
             <span>— Không gian tri thức AI cá nhân</span>
           </div>

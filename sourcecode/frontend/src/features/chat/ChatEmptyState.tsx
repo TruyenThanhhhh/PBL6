@@ -10,11 +10,11 @@ export function ChatEmptyState({
 }) {
   return (
     <div className="my-auto flex flex-col items-center justify-center py-6 text-center">
-      <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[#087F73] text-white shadow-2xs">
+      <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white shadow-2xs">
         <Sparkles className="h-4.5 w-4.5" />
       </div>
 
-      <h2 className="text-xl font-bold tracking-tight text-[#172B29] sm:text-2xl">
+      <h2 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">
         Bạn muốn tìm hiểu điều gì?
       </h2>
 
@@ -24,17 +24,17 @@ export function ChatEmptyState({
             key={item.title}
             type="button"
             onClick={() => onSelectPrompt(item.prompt)}
-            className="group flex items-center justify-between gap-2.5 rounded-xl border border-[#DCE7E4] bg-[#F1F6F5] px-3.5 py-3 transition-all hover:border-[#087F73] hover:bg-white shadow-2xs"
+            className="group flex items-center justify-between gap-2.5 rounded-xl border border-line bg-bg-secondary/70 px-3.5 py-3 shadow-2xs transition-all hover:border-brand hover:bg-bg"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg bg-white text-[#087F73] border border-[#DCE7E4] group-hover:border-[#087F73]">
+              <div className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg border border-line bg-bg text-brand group-hover:border-brand/60">
                 <item.icon className="h-3.5 w-3.5" />
               </div>
-              <span className="text-xs font-semibold text-[#172B29] group-hover:text-[#087F73] truncate">
+              <span className="truncate text-xs font-semibold text-ink group-hover:text-brand">
                 {item.title}
               </span>
             </div>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#647C79] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#087F73]" />
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-brand" />
           </button>
         ))}
       </div>

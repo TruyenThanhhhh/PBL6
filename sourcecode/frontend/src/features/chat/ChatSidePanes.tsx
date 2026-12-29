@@ -34,12 +34,12 @@ export function ChatSourcesSidePane({
 }) {
   if (!open) {
     return (
-      <aside className="hidden h-full w-9 shrink-0 flex-col items-center border-r border-[#DCE7E4] bg-[#F7FAF9] py-2.5 lg:flex">
+      <aside className="hidden h-full w-9 shrink-0 flex-col items-center border-r border-line bg-bg-secondary/60 py-2.5 lg:flex">
         <Tooltip content="Mở cột Nguồn tri thức" side="right">
           <button
             type="button"
             onClick={onOpen}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE7E4] bg-white text-[#172B29] transition-colors hover:border-[#087F73] hover:text-[#087F73]"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-bg text-ink transition-colors hover:border-brand hover:text-brand"
             aria-label="Mở rộng Nguồn tri thức"
           >
             <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -66,7 +66,7 @@ export function ChatSourcesSidePane({
         />
       </div>
       <div className="fixed inset-0 z-40 flex justify-start lg:hidden">
-        <div className="relative z-10 h-full w-72 max-w-[85vw] bg-[#F7FAF9] shadow-xl">
+        <div className="relative z-10 h-full w-72 max-w-[85vw] bg-bg-secondary shadow-xl">
           <NotebookSourcesPane
             workspaceId={workspaceId}
             notebookId={notebookId}
@@ -86,7 +86,7 @@ export function ChatSourcesSidePane({
         <button
           type="button"
           aria-label="Đóng cột nguồn"
-          className="fixed inset-0 bg-[#172B29]/30"
+          className="fixed inset-0 bg-ink/30"
           onClick={onClose}
         />
       </div>
@@ -121,12 +121,12 @@ export function ChatCitationSidePane({
 }) {
   if (!open) {
     return (
-      <aside className="hidden h-full w-9 shrink-0 flex-col items-center border-l border-[#DCE7E4] bg-[#F1F6F5] py-2.5 xl:flex">
+      <aside className="hidden h-full w-9 shrink-0 flex-col items-center border-l border-line bg-bg-secondary/60 py-2.5 xl:flex">
         <Tooltip content="Mở bảng Ngữ cảnh" side="left">
           <button
             type="button"
             onClick={onOpen}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE7E4] bg-white text-[#172B29] transition-colors hover:border-[#087F73] hover:text-[#087F73]"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-bg text-ink transition-colors hover:border-brand hover:text-brand"
             aria-label="Mở rộng Context Panel"
           >
             <PanelRightOpen className="h-3.5 w-3.5" />
@@ -155,10 +155,10 @@ export function ChatCitationSidePane({
         <button
           type="button"
           aria-label="Đóng bảng ngữ cảnh"
-          className="fixed inset-0 bg-[#172B29]/30"
+          className="fixed inset-0 bg-ink/30"
           onClick={onClose}
         />
-        <div className="relative z-10 h-full w-96 max-w-[90vw] bg-[#F7FAF9]">
+        <div className="relative z-10 h-full w-96 max-w-[90vw] bg-bg-secondary">
           <CitationPanel
             citations={citations}
             workspaceDocuments={workspaceDocuments}

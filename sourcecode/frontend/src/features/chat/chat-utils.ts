@@ -130,28 +130,28 @@ export function buildSuggestionCards(
 
   return [
     {
-      icon: Compass,
-      title: "Tổng quan chủ đề",
-      description: "Khái quát các kiến thức nền tảng trong không gian.",
-      prompt: "Tóm tắt các kiến thức nền tảng trong không gian làm việc này.",
+      icon: FileText,
+      title: "Tóm tắt tài liệu",
+      description: "Tóm tắt nhanh những ý quan trọng nhất trong không gian này.",
+      prompt: "Tóm tắt nhanh các ý chính trong không gian làm việc này.",
     },
     {
-      icon: Layers,
-      title: "Kiến trúc Hybrid RAG",
-      description: "Dense vector, BM25 và Reciprocal Rank Fusion.",
-      prompt: "Phân tích sự kết hợp giữa Dense Search, BM25 và RRF trong truy xuất tri thức.",
+      icon: Compass,
+      title: "Giải thích khái niệm",
+      description: "Giải thích dễ hiểu các thuật ngữ khó trong tài liệu.",
+      prompt: "Giải thích dễ hiểu các khái niệm và thuật ngữ quan trọng trong tài liệu của tôi.",
     },
     {
       icon: Quote,
-      title: "Kiểm chứng trích dẫn",
-      description: "Đối chiếu câu trả lời với từng chunk và trang.",
-      prompt: "Làm thế nào để kiểm chứng câu trả lời AI thông qua Citation trích dẫn?",
+      title: "Tìm thông tin kèm nguồn",
+      description: "Trả lời câu hỏi và chỉ rõ đoạn trích trong tài liệu gốc.",
+      prompt: "Hãy trả lời câu hỏi dựa trên tài liệu của tôi và chỉ rõ nguồn trích dẫn.",
     },
     {
       icon: FileQuestion,
-      title: "Lộ trình ôn tập",
-      description: "Gợi ý kế hoạch đọc hiểu tài liệu hiệu quả.",
-      prompt: "Gợi ý kế hoạch đọc hiểu và ghi chú cho chủ đề nghiên cứu hiện tại.",
+      title: "Gợi ý lộ trình ôn tập",
+      description: "Lập kế hoạch đọc hiểu và ghi chú theo từng bước.",
+      prompt: "Gợi ý kế hoạch đọc hiểu và ghi chú hiệu quả cho tài liệu hiện tại.",
     },
   ]
 }

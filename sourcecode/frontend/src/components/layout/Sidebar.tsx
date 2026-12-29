@@ -100,11 +100,13 @@ export function AppSidebar() {
       location.pathname === "/studio" ||
       location.pathname === "/dashboard")
 
-  const activeNavId: "chat" | "documents" | "study" = isDocsRoute
+  const activeNavId: "chat" | "documents" | "study" | null = isDocsRoute
     ? "documents"
     : isStudyRoute
       ? "study"
-      : "chat"
+      : isChatRoute
+        ? "chat"
+        : null
 
   const navItems = [
     {
@@ -161,7 +163,7 @@ export function AppSidebar() {
       <aside
         aria-label="Thanh điều hướng Workspace Studio"
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex h-full shrink-0 flex-col border-r border-[#EAE2D9] bg-[#F5F0EA] text-[13px] transition-[width,transform] duration-200 md:static md:z-auto md:translate-x-0",
+          "fixed inset-y-0 left-0 z-40 flex h-full shrink-0 flex-col border-r border-line bg-bg-sidebar text-[13px] transition-[width,transform] duration-200 md:static md:z-auto md:translate-x-0",
           collapsed
             ? "w-[232px] md:w-[60px]"
             : "w-[232px] md:w-[17%] md:min-w-[216px] md:max-w-[260px]",
@@ -180,7 +182,7 @@ export function AppSidebar() {
               <button
                 type="button"
                 onClick={toggle}
-                className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[#786F68] transition-colors hover:bg-white hover:text-[#231F1D] md:flex"
+                className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg hover:text-ink md:flex"
                 aria-label="Mở rộng Sidebar"
               >
                 <PanelLeftOpen className="h-4 w-4" />
@@ -193,7 +195,7 @@ export function AppSidebar() {
               type="button"
               onClick={handleNewChat}
               className={cn(
-                "group inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#231F1D] text-xs font-semibold text-[#FAF8F5] shadow-[0_4px_12px_-4px_rgba(35,31,29,0.35)] transition-all duration-200 hover:bg-[#C8754B]",
+                "group inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary text-xs font-semibold text-primary-fg shadow-[0_4px_12px_-4px_rgba(35,31,29,0.35)] transition-all duration-200 hover:brightness-110",
                 collapsed ? "h-9 w-9 md:px-0" : "h-9 flex-1 px-3.5",
               )}
               aria-label="Hội thoại mới"
@@ -207,7 +209,7 @@ export function AppSidebar() {
             <Tooltip content="Thu gọn thanh bên" side="bottom">
               <button
                 type="button"
-                className="hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#786F68] transition-colors hover:bg-white/80 hover:text-[#231F1D] md:inline-flex"
+                className="hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg/80 hover:text-ink md:inline-flex"
                 onClick={toggle}
                 aria-label="Thu gọn Sidebar"
               >
@@ -219,7 +221,7 @@ export function AppSidebar() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 text-[#786F68] md:hidden"
+            className="h-7 w-7 shrink-0 text-muted md:hidden"
             onClick={() => setMobile(false)}
             aria-label="Đóng menu"
           >
@@ -239,8 +241,8 @@ export function AppSidebar() {
                 className={cn(
                   "group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-[13px] transition-all duration-200",
                   active
-                    ? "border border-[#E7DDD1] bg-white font-semibold text-[#231F1D] shadow-[0_2px_8px_rgba(35,31,29,0.05)]"
-                    : "border border-transparent font-medium text-[#6E655F] hover:bg-white/65 hover:text-[#231F1D]",
+                    ? "border border-line bg-bg font-semibold text-ink shadow-[0_2px_8px_rgba(35,31,29,0.05)]"
+                    : "border border-transparent font-medium text-muted hover:bg-bg/65 hover:text-ink",
                   collapsed && "md:justify-center md:px-1",
                 )}
               >
@@ -249,7 +251,7 @@ export function AppSidebar() {
                     "pebble-icon-tile flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg ring-1",
                     active
                       ? cn(item.tile.bg, item.tile.text, item.tile.ring)
-                      : "bg-white/75 text-[#786F68] ring-[#E6DDD2] group-hover:bg-white group-hover:text-[#231F1D]",
+                      : "bg-bg/75 text-muted ring-line group-hover:bg-bg group-hover:text-ink",
                   )}
                 >
                   <item.icon className="h-3.5 w-3.5" />
@@ -273,19 +275,19 @@ export function AppSidebar() {
         {/* 2. Conversation History */}
         <div
           className={cn(
-            "mt-1 flex-1 space-y-4 overflow-y-auto border-t border-[#EAE2D9] px-2.5 py-3",
+            "mt-1 flex-1 space-y-4 overflow-y-auto border-t border-line px-2.5 py-3",
             collapsed && "md:hidden",
           )}
         >
           <div>
             <div className="mb-1.5 flex items-center justify-between px-1.5">
-              <span className="text-[11px] font-semibold tracking-wider text-[#8D837B] uppercase">
+              <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
                 Lịch sử
               </span>
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="cursor-pointer rounded-md p-0.5 text-[#786F68] transition-colors hover:bg-white hover:text-[#C8754B]"
+                className="cursor-pointer rounded-md p-0.5 text-muted transition-colors hover:bg-bg hover:text-brand"
                 title="Hội thoại mới"
                 aria-label="Hội thoại mới"
               >
@@ -294,7 +296,7 @@ export function AppSidebar() {
             </div>
 
             {wsConversations.length === 0 ? (
-              <p className="px-1.5 text-xs text-[#8D837B]">Chưa có hội thoại</p>
+              <p className="px-1.5 text-xs text-muted">Chưa có hội thoại</p>
             ) : (
               <ul className="space-y-0.5">
                 {wsConversations.map((c) => {
@@ -305,8 +307,8 @@ export function AppSidebar() {
                       className={cn(
                         "group flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-xs transition-colors",
                         active
-                          ? "border border-[#E7DDD1] bg-white font-semibold text-[#B4623B] shadow-[0_1px_4px_rgba(35,31,29,0.04)]"
-                          : "text-[#6E655F] hover:bg-white/60 hover:text-[#231F1D]",
+                          ? "border border-line bg-bg font-semibold text-brand shadow-[0_1px_4px_rgba(35,31,29,0.04)]"
+                          : "text-muted hover:bg-bg/60 hover:text-ink",
                       )}
                     >
                       <button
@@ -326,7 +328,7 @@ export function AppSidebar() {
                           <button
                             type="button"
                             aria-label={`Tùy chọn cho ${c.title}`}
-                            className="cursor-pointer rounded-md p-0.5 text-[#8D837B] opacity-0 transition-opacity hover:text-[#231F1D] group-hover:opacity-100 focus:opacity-100"
+                            className="cursor-pointer rounded-md p-0.5 text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus:opacity-100"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -356,7 +358,7 @@ export function AppSidebar() {
         </div>
 
         {/* Footer Sidebar: Settings */}
-        <div className="shrink-0 border-t border-[#EAE2D9] p-2.5">
+        <div className="shrink-0 border-t border-line p-2.5">
           {collapsed ? (
             <Tooltip content="Cài đặt hệ thống" side="right">
               <button
@@ -366,9 +368,9 @@ export function AppSidebar() {
                   setMobile(false)
                 }}
                 className={cn(
-                  "flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[#786F68] transition-colors hover:bg-white hover:text-[#231F1D]",
+                  "flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg hover:text-ink",
                   settingsActive &&
-                    "border border-[#E7DDD1] bg-white font-semibold text-[#2A7A53] shadow-2xs",
+                    "border border-line bg-bg font-semibold text-success shadow-2xs",
                 )}
                 aria-label="Cài đặt"
               >
@@ -385,8 +387,8 @@ export function AppSidebar() {
               className={cn(
                 "group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-[13px] transition-colors",
                 settingsActive
-                  ? "border border-[#E7DDD1] bg-white font-semibold text-[#231F1D] shadow-[0_2px_8px_rgba(35,31,29,0.04)]"
-                  : "font-medium text-[#6E655F] hover:bg-white/65 hover:text-[#231F1D]",
+                  ? "border border-line bg-bg font-semibold text-ink shadow-[0_2px_8px_rgba(35,31,29,0.04)]"
+                  : "font-medium text-muted hover:bg-bg/65 hover:text-ink",
               )}
               aria-label="Cài đặt"
             >
@@ -395,7 +397,7 @@ export function AppSidebar() {
                   "pebble-icon-tile flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg ring-1",
                   settingsActive
                     ? cn(ICON_TILE_THEMES[2].bg, ICON_TILE_THEMES[2].text, ICON_TILE_THEMES[2].ring)
-                    : "bg-white/75 text-[#786F68] ring-[#E6DDD2] group-hover:bg-white group-hover:text-[#231F1D]",
+                    : "bg-bg/75 text-muted ring-line group-hover:bg-bg group-hover:text-ink",
                 )}
               >
                 <Settings className="h-3.5 w-3.5" />

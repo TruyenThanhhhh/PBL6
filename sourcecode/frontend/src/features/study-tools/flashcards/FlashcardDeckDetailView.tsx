@@ -100,25 +100,25 @@ export function FlashcardDeckDetailView({
   return (
     <div className="space-y-5">
       {/* Header bộ thẻ */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[#DCE7E4] pb-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[#EAE2D9] pb-4">
         <div className="min-w-0 space-y-1">
           <button
             type="button"
             onClick={onBackToList}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#087F73] hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C8754B] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Danh sách bộ thẻ
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg sm:text-xl font-bold text-[#172B29] break-words">
+            <h2 className="text-lg sm:text-xl font-bold text-[#231F1D] break-words">
               {activeDeck.title}
             </h2>
             <button
               type="button"
               onClick={() => onOpenRenameDeck(activeDeck)}
-              className="rounded-lg p-1 text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
+              className="rounded-lg p-1 text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]"
               title="Đổi tên bộ thẻ"
               aria-label="Đổi tên bộ thẻ"
             >
@@ -128,7 +128,7 @@ export function FlashcardDeckDetailView({
             {activeDeck.isMock ? <Badge tone="neutral">Mô phỏng</Badge> : null}
           </div>
 
-          <p className="text-xs text-[#647C79]">
+          <p className="text-xs text-[#786F68]">
             {totalCards} thẻ · {activeDeck.documentName || "Toàn bộ workspace"}
             {dueCount > 0 ? ` · ${dueCount} thẻ đến hạn ôn SRS` : ""}
           </p>
@@ -149,7 +149,7 @@ export function FlashcardDeckDetailView({
             size="sm"
             className={cn(
               "rounded-full",
-              manageMode ? "bg-[#087F73] text-white hover:bg-[#076b61]" : "",
+              manageMode ? "bg-[#C8754B] text-white hover:bg-[#B4623B]" : "",
             )}
             leftIcon={<ListChecks className="h-3.5 w-3.5" />}
             onClick={onToggleManageMode}
@@ -172,9 +172,9 @@ export function FlashcardDeckDetailView({
 
       {/* 3 khối chỉ số tiến độ */}
       <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-[#DCE7E4] bg-[#F9FCFB] px-4 py-3 text-center">
-          <div className="text-xl sm:text-2xl font-bold text-[#172B29]">{totalCards}</div>
-          <div className="mt-0.5 text-[11px] font-medium text-[#647C79]">Tổng thẻ</div>
+        <div className="rounded-2xl border border-[#EAE2D9] bg-[#F5F0EA] px-4 py-3 text-center">
+          <div className="text-xl sm:text-2xl font-bold text-[#231F1D]">{totalCards}</div>
+          <div className="mt-0.5 text-[11px] font-medium text-[#786F68]">Tổng thẻ</div>
         </div>
         <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3 text-center">
           <div className="text-xl sm:text-2xl font-bold text-emerald-700">

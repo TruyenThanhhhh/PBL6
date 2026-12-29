@@ -387,7 +387,7 @@ export function DocumentUploadPanel({
   }
 
   return (
-    <section aria-label="Tải lên tài liệu" className="motivo-card mb-6 p-4">
+    <section aria-label="Tải lên tài liệu" className="motivo-card mb-4 p-3">
       {updatingMetadata ? (
         <div className="mb-3 flex items-center gap-2 rounded-lg border border-brand/25 bg-brand-soft/60 px-3 py-2 text-xs font-medium text-ink">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
@@ -421,16 +421,22 @@ export function DocumentUploadPanel({
           setDrag(false)
           enqueueFiles(e.dataTransfer.files)
         }}
-        className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-4 py-7 text-center text-sm transition-colors ${
-          drag ? "border-ink bg-bg-hover" : "border-line bg-bg-secondary/60"
+        className={`flex flex-col gap-3 rounded-lg border border-dashed px-4 py-3 text-sm transition-colors sm:flex-row sm:items-center sm:justify-between ${
+          drag ? "border-brand bg-brand-soft/40" : "border-line bg-bg-secondary/60"
         }`}
       >
-        <FileUp className="mb-2 h-5 w-5 text-muted" />
-        <p className="font-medium text-ink">Kéo thả tệp vào đây để đưa vào danh sách chờ</p>
-        <p className="mt-1 text-xs text-muted">
-          Hỗ trợ: {ACCEPTED_EXTENSIONS.join(", ")} · Tối đa {formatBytes(MAX_FILE_SIZE_BYTES)} / tệp
-        </p>
-        <div className="mt-3">
+        <div className="flex min-w-0 items-center gap-3 text-left">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-bg text-brand">
+            <FileUp className="h-4.5 w-4.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold text-ink">Kéo thả tệp vào đây để tải lên</p>
+            <p className="truncate text-xs text-muted">
+              Hỗ trợ: {ACCEPTED_EXTENSIONS.join(", ")} · Tối đa {formatBytes(MAX_FILE_SIZE_BYTES)} / tệp
+            </p>
+          </div>
+        </div>
+        <div className="shrink-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -648,7 +654,7 @@ export function DocumentUploadPanel({
                             item.progress >= 48
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 font-medium"
                               : item.progress >= 25
-                                ? "border-teal-300 bg-teal-50 text-teal-800 font-semibold animate-pulse"
+                                ? "border-brand/40 bg-brand-soft text-brand font-semibold animate-pulse"
                                 : "border-line bg-bg-secondary text-muted"
                           )}
                         >
@@ -660,7 +666,7 @@ export function DocumentUploadPanel({
                             item.progress >= 68
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 font-medium"
                               : item.progress >= 48
-                                ? "border-teal-300 bg-teal-50 text-teal-800 font-semibold animate-pulse"
+                                ? "border-brand/40 bg-brand-soft text-brand font-semibold animate-pulse"
                                 : "border-line bg-bg-secondary text-muted"
                           )}
                         >
@@ -672,7 +678,7 @@ export function DocumentUploadPanel({
                             item.progress >= 98
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 font-medium"
                               : item.progress >= 68
-                                ? "border-teal-300 bg-teal-50 text-teal-800 font-semibold animate-pulse"
+                                ? "border-brand/40 bg-brand-soft text-brand font-semibold animate-pulse"
                                 : "border-line bg-bg-secondary text-muted"
                           )}
                         >

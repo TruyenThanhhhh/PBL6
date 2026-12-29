@@ -74,24 +74,24 @@ export function QuizListView({
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#172B29]">Trắc nghiệm AI</h2>
-          <p className="mt-0.5 text-xs text-[#647C79]">
+          <h2 className="text-lg font-bold text-[#231F1D]">Trắc nghiệm AI</h2>
+          <p className="mt-0.5 text-xs text-[#786F68]">
             Tạo bài kiểm tra từ tài liệu của bạn với đáp án, giải thích và trích dẫn nguồn gốc.
           </p>
         </div>
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F1F6F5] text-[#087F73]">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F5F0EA] text-[#C8754B]">
           <ClipboardList className="h-4.5 w-4.5" />
         </div>
       </div>
 
       {/* Form tạo bộ câu hỏi mới */}
-      <div className="rounded-2xl border border-[#DCE7E4] bg-[#FBFDFC] p-5 space-y-4">
-        <h3 className="text-sm font-bold text-[#172B29]">Tạo bộ câu hỏi mới</h3>
+      <div className="rounded-2xl border border-[#EAE2D9] bg-[#F5F0EA] p-5 space-y-4">
+        <h3 className="text-sm font-bold text-[#231F1D]">Tạo bộ câu hỏi mới</h3>
 
         <div className="space-y-1.5">
           <label
             htmlFor="quiz-focus-input"
-            className="block text-xs font-medium text-[#647C79]"
+            className="block text-xs font-medium text-[#786F68]"
           >
             Chủ đề (không bắt buộc)
           </label>
@@ -109,7 +109,7 @@ export function QuizListView({
           <div className="space-y-1.5">
             <label
               htmlFor="quiz-doc-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Tài liệu nguồn
             </label>
@@ -132,7 +132,7 @@ export function QuizListView({
           <div className="space-y-1.5">
             <label
               htmlFor="quiz-difficulty-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Độ khó
             </label>
@@ -154,7 +154,7 @@ export function QuizListView({
           <div className="space-y-1.5">
             <label
               htmlFor="quiz-count-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Số câu hỏi
             </label>
@@ -176,7 +176,7 @@ export function QuizListView({
           <div className="space-y-1.5">
             <label
               htmlFor="quiz-timer-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Giới hạn thời gian
             </label>
@@ -197,16 +197,16 @@ export function QuizListView({
         </div>
 
         {isGenerating && streamProgress ? (
-          <div className="rounded-xl border border-[#DCE7E4] bg-white px-3.5 py-2.5 space-y-1.5">
+          <div className="rounded-xl border border-[#EAE2D9] bg-white px-3.5 py-2.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-[#172B29]">{streamProgress.label}</span>
-              <span className="font-semibold text-[#087F73]">
+              <span className="font-medium text-[#231F1D]">{streamProgress.label}</span>
+              <span className="font-semibold text-[#C8754B]">
                 {streamProgress.completed}/{streamProgress.total} câu
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8F3F1]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F9EBE2]">
               <div
-                className="h-full rounded-full bg-[#087F73] transition-all duration-300"
+                className="h-full rounded-full bg-[#C8754B] transition-all duration-300"
                 style={{
                   width: `${Math.max(
                     8,
@@ -240,7 +240,7 @@ export function QuizListView({
             leftIcon={<Sparkles className="h-3.5 w-3.5" />}
             loading={isGenerating}
             onClick={onGenerate}
-            className="bg-[#087F73] hover:bg-[#076b61] text-white"
+            className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
           >
             {isGenerating ? "Đang tạo Quiz..." : "Tạo Quiz AI"}
           </Button>
@@ -250,19 +250,19 @@ export function QuizListView({
       {/* Danh sách bộ đề đã tạo */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-[#172B29]">
+          <h3 className="text-sm font-bold text-[#231F1D]">
             Bộ đề của tôi ({quizzes.length})
           </h3>
 
-          <div className="inline-flex rounded-full border border-[#DCE7E4] bg-white p-0.5 text-xs">
+          <div className="inline-flex rounded-full border border-[#EAE2D9] bg-white p-0.5 text-xs">
             <button
               type="button"
               onClick={() => onListFilterChange("all")}
               className={cn(
                 "rounded-full px-3 py-1 font-medium transition-colors",
                 listFilter === "all"
-                  ? "bg-[#172B29] text-white"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-[#231F1D] text-white"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               Tất cả ({quizzes.length})
@@ -273,8 +273,8 @@ export function QuizListView({
               className={cn(
                 "rounded-full px-3 py-1 font-medium transition-colors",
                 listFilter === "todo"
-                  ? "bg-[#172B29] text-white"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-[#231F1D] text-white"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               Chưa làm ({todoCount})
@@ -285,8 +285,8 @@ export function QuizListView({
               className={cn(
                 "rounded-full px-3 py-1 font-medium transition-colors",
                 listFilter === "done"
-                  ? "bg-[#172B29] text-white"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-[#231F1D] text-white"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               Đã làm ({doneCount})
@@ -295,12 +295,12 @@ export function QuizListView({
         </div>
 
         {quizzes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-5 text-center text-xs text-[#647C79]">
+          <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#F5F0EA] px-4 py-5 text-center text-xs text-[#786F68]">
             Chưa có bộ đề nào trong workspace này. Hãy thiết lập ở khung phía trên và bấm{" "}
-            <strong className="text-[#172B29]">Tạo Quiz AI</strong> để bắt đầu.
+            <strong className="text-[#231F1D]">Tạo Quiz AI</strong> để bắt đầu.
           </p>
         ) : filteredQuizzes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-5 text-center text-xs text-[#647C79]">
+          <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#F5F0EA] px-4 py-5 text-center text-xs text-[#786F68]">
             Không có bộ đề nào ở trạng thái này.
           </p>
         ) : (
@@ -318,12 +318,12 @@ export function QuizListView({
               return (
                 <div
                   key={q.id}
-                  className="rounded-2xl border border-[#DCE7E4] bg-white p-4 transition-all hover:border-[#087F73]/40 hover:shadow-xs space-y-3"
+                  className="rounded-2xl border border-[#EAE2D9] bg-white p-4 transition-all hover:border-[#C8754B]/40 hover:shadow-xs space-y-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
-                      <h4 className="text-sm font-bold text-[#172B29]">{q.title}</h4>
-                      <p className="text-xs text-[#647C79]">
+                      <h4 className="text-sm font-bold text-[#231F1D]">{q.title}</h4>
+                      <p className="text-xs text-[#786F68]">
                         {q.questions.length} câu · Độ khó {DIFFICULTY_LABEL[q.difficulty].toLowerCase()}{" "}
                         · {q.documentName || "Toàn bộ workspace"}
                         {q.timeLimitMinutes ? ` · ${q.timeLimitMinutes} phút` : ""}
@@ -336,7 +336,7 @@ export function QuizListView({
                         {hasScore ? "Đã làm" : "Chưa làm"}
                       </Badge>
                       {hasScore ? (
-                        <span className="text-xs font-bold text-[#087F73]">
+                        <span className="text-xs font-bold text-[#C8754B]">
                           {displayScore}/{displayTotal} điểm
                         </span>
                       ) : null}
@@ -344,7 +344,7 @@ export function QuizListView({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-[#647C79]">
+                    <span className="text-[11px] text-[#786F68]">
                       {q.createdAt ? `Tạo ${relativeTime(q.createdAt)}` : "Bộ đề có sẵn"}
                     </span>
 
@@ -353,7 +353,7 @@ export function QuizListView({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-[#647C79] hover:text-red-600"
+                        className="h-8 w-8 text-[#786F68] hover:text-red-600"
                         onClick={() => onRequestDeleteQuiz(q)}
                         aria-label={`Xóa bộ đề ${q.title}`}
                       >
@@ -382,7 +382,7 @@ export function QuizListView({
                         <Button
                           size="sm"
                           onClick={() => onOpenQuiz(q)}
-                          className="bg-[#087F73] text-white hover:bg-[#076b61]"
+                          className="bg-[#C8754B] text-white hover:bg-[#B4623B]"
                         >
                           <span>Làm bài</span>
                           <ArrowRight className="h-3.5 w-3.5" />

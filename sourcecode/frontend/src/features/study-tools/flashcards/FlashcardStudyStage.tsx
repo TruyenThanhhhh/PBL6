@@ -76,7 +76,7 @@ export function FlashcardStudyStage({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid flex-1 grid-cols-3 rounded-full bg-[#F1F6F5] p-1">
+        <div className="grid flex-1 grid-cols-3 rounded-full bg-[#F5F0EA] p-1">
           {(
             [
               { id: "all", label: `Tất cả (${totalCards})` },
@@ -91,8 +91,8 @@ export function FlashcardStudyStage({
               className={cn(
                 "rounded-full px-3 py-1.5 text-xs font-semibold transition-all",
                 studyFilter === item.id
-                  ? "bg-white text-[#172B29] shadow-xs"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-white text-[#231F1D] shadow-xs"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               {item.label}
@@ -106,8 +106,8 @@ export function FlashcardStudyStage({
           className={cn(
             "inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors shrink-0",
             smartReview
-              ? "border-[#087F73]/40 bg-[#E6F3F1] text-[#087F73]"
-              : "border-[#DCE7E4] bg-white text-[#647C79] hover:text-[#172B29]",
+              ? "border-[#C8754B]/40 bg-[#F9EBE2] text-[#C8754B]"
+              : "border-[#EAE2D9] bg-white text-[#786F68] hover:text-[#231F1D]",
           )}
           title="Ưu tiên thẻ đánh dấu Cần ôn và thẻ đến hạn Spaced Repetition lên đầu"
         >
@@ -117,8 +117,8 @@ export function FlashcardStudyStage({
       </div>
 
       {!currentCard ? (
-        <div className="rounded-2xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-6 py-10 text-center space-y-3">
-          <p className="text-sm font-semibold text-[#172B29]">
+        <div className="rounded-2xl border border-dashed border-[#EAE2D9] bg-[#F5F0EA] px-6 py-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#231F1D]">
             {totalCards === 0
               ? "Bộ thẻ này chưa có thẻ nào."
               : studyFilter === "review"
@@ -131,7 +131,7 @@ export function FlashcardStudyStage({
                 size="sm"
                 leftIcon={<Plus className="h-3.5 w-3.5" />}
                 onClick={onAddCard}
-                className="bg-[#087F73] hover:bg-[#076b61] text-white"
+                className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
               >
                 Thêm thẻ đầu tiên
               </Button>
@@ -150,21 +150,21 @@ export function FlashcardStudyStage({
         <div className="mx-auto max-w-2xl space-y-4">
           {/* Bộ đếm + thanh tiến trình phiên học */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-[#647C79]">
+            <div className="flex items-center justify-between text-xs text-[#786F68]">
               <span>
                 Thẻ{" "}
-                <strong className="text-[#172B29]">
+                <strong className="text-[#231F1D]">
                   {safeCardIdx + 1} / {filteredStudyCards.length}
                 </strong>
               </span>
               <span className="inline-flex items-center gap-1.5 text-[11px]">
-                <Clock className="h-3 w-3 text-[#087F73]" />
+                <Clock className="h-3 w-3 text-[#C8754B]" />
                 {formatSrsBadge(currentCard, nowTick)}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EAF2F0]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F9EBE2]">
               <div
-                className="h-full rounded-full bg-[#087F73] transition-all duration-300"
+                className="h-full rounded-full bg-[#C8754B] transition-all duration-300"
                 style={{
                   width: `${Math.round(((safeCardIdx + 1) / filteredStudyCards.length) * 100)}%`,
                 }}
@@ -186,8 +186,8 @@ export function FlashcardStudyStage({
             className={cn(
               "group relative flex min-h-[270px] sm:min-h-[300px] w-full cursor-pointer flex-col justify-between rounded-3xl border-2 p-5 sm:p-7 transition-all duration-200 select-none",
               flipped
-                ? "border-[#087F73] bg-gradient-to-b from-[#F4FAF9] to-white shadow-md shadow-[#087F73]/10"
-                : "border-[#DCE7E4] bg-white shadow-xs hover:border-[#087F73]/50 hover:shadow-md",
+                ? "border-[#C8754B] bg-gradient-to-b from-[#F5F0EA] to-white shadow-md shadow-[#C8754B]/10"
+                : "border-[#EAE2D9] bg-white shadow-xs hover:border-[#C8754B]/50 hover:shadow-md",
             )}
           >
             <div className="flex items-center justify-between gap-2">
@@ -211,8 +211,8 @@ export function FlashcardStudyStage({
                 className={cn(
                   "rounded-full px-3 py-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider",
                   flipped
-                    ? "bg-[#087F73] text-white"
-                    : "bg-[#F1F6F5] text-[#647C79]",
+                    ? "bg-[#C8754B] text-white"
+                    : "bg-[#F5F0EA] text-[#786F68]",
                 )}
               >
                 {flipped ? styleMeta.backHeader : styleMeta.frontHeader}
@@ -225,7 +225,7 @@ export function FlashcardStudyStage({
                 <button
                   type="button"
                   onClick={() => onEditCard(currentCard)}
-                  className="rounded-lg p-1.5 text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#087F73]"
+                  className="rounded-lg p-1.5 text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#C8754B]"
                   title="Chỉnh sửa thẻ này"
                   aria-label="Chỉnh sửa thẻ này"
                 >
@@ -234,7 +234,7 @@ export function FlashcardStudyStage({
                 <button
                   type="button"
                   onClick={() => onDeleteCard(currentCard)}
-                  className="rounded-lg p-1.5 text-[#647C79] hover:bg-red-50 hover:text-red-600"
+                  className="rounded-lg p-1.5 text-[#786F68] hover:bg-red-50 hover:text-red-600"
                   title="Xóa thẻ này"
                   aria-label="Xóa thẻ này"
                 >
@@ -246,7 +246,7 @@ export function FlashcardStudyStage({
             <div className="my-auto py-4 text-center space-y-3">
               <p
                 className={cn(
-                  "font-bold leading-relaxed text-[#172B29] break-words",
+                  "font-bold leading-relaxed text-[#231F1D] break-words",
                   flipped ? "text-base sm:text-xl" : "text-xl sm:text-2xl",
                 )}
               >
@@ -254,9 +254,9 @@ export function FlashcardStudyStage({
               </p>
 
               {flipped && currentCard.example ? (
-                <div className="mx-auto max-w-lg rounded-xl border border-[#DCE7E4] bg-white/90 px-3.5 py-2 text-xs text-[#647C79]">
-                  <span className="font-semibold text-[#087F73]">Ví dụ / Ngữ cảnh: </span>
-                  <span className="text-[#172B29]">{currentCard.example}</span>
+                <div className="mx-auto max-w-lg rounded-xl border border-[#EAE2D9] bg-white/90 px-3.5 py-2 text-xs text-[#786F68]">
+                  <span className="font-semibold text-[#C8754B]">Ví dụ / Ngữ cảnh: </span>
+                  <span className="text-[#231F1D]">{currentCard.example}</span>
                 </div>
               ) : null}
 
@@ -268,7 +268,7 @@ export function FlashcardStudyStage({
                   {citationHref ? (
                     <Link
                       to={citationHref}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE7E4] bg-white px-3 py-1 text-[11px] font-medium text-[#087F73] hover:bg-[#E6F3F1] transition-colors"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE2D9] bg-white px-3 py-1 text-[11px] font-medium text-[#C8754B] hover:bg-[#F9EBE2] transition-colors"
                     >
                       <BookOpen className="h-3 w-3" />
                       <span>
@@ -278,7 +278,7 @@ export function FlashcardStudyStage({
                       <ExternalLink className="h-3 w-3" />
                     </Link>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE7E4] bg-white px-3 py-1 text-[11px] text-[#647C79]">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE2D9] bg-white px-3 py-1 text-[11px] text-[#786F68]">
                       <BookOpen className="h-3 w-3" />
                       <span>
                         {currentCard.citation.documentName} · Trang{" "}
@@ -290,7 +290,7 @@ export function FlashcardStudyStage({
               ) : null}
             </div>
 
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#647C79]">
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#786F68]">
               <RotateCcw className="h-3 w-3" />
               <span>
                 {flipped
@@ -326,7 +326,7 @@ export function FlashcardStudyStage({
                 size="sm"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
                 onClick={() => onMarkStatus(currentCard, "remembered")}
-                className="rounded-full bg-[#087F73] px-5 text-white shadow-xs hover:bg-[#076b61]"
+                className="rounded-full bg-[#C8754B] px-5 text-white shadow-xs hover:bg-[#B4623B]"
               >
                 Đã nhớ
               </Button>

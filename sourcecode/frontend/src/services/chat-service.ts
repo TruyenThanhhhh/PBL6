@@ -126,33 +126,33 @@ export interface AIModelOption {
 export const AI_MODEL_OPTIONS: AIModelOption[] = [
   {
     id: "auto",
-    label: "Tự động (Thông minh)",
+    label: "Tự động",
     provider: "ollama-local",
-    description: "Tự chọn model tối ưu theo phần cứng và độ khó câu hỏi.",
+    description: "Tự chọn mô hình phù hợp nhất",
   },
   {
     id: "gemma3:4b",
-    label: "Gemma 3 4B · Tiếng Việt chuẩn & Vision",
+    label: "Gemma 3 (4B)",
     provider: "ollama-local",
-    description: "Diễn đạt tiếng Việt tự nhiên, không rò tiếng Trung/Hàn, hỗ trợ đọc ảnh trực tiếp và vừa khít 4GB VRAM.",
+    description: "Tiếng Việt tự nhiên, đọc được ảnh",
   },
   {
     id: "qwen2.5:3b",
-    label: "Nhanh & Nhẹ (Qwen 3B · Eco)",
+    label: "Qwen 2.5 (3B)",
     provider: "ollama-local",
-    description: "Tối ưu cho máy yếu/4GB VRAM — phản hồi rất nhanh.",
+    description: "Nhanh, nhẹ máy",
   },
   {
     id: "qwen2.5:7b",
-    label: "Chính xác sâu (Qwen 7B)",
+    label: "Qwen 2.5 (7B)",
     provider: "ollama-local",
-    description: "Chất lượng ngôn ngữ & suy luận cao hơn cho tài liệu phức tạp.",
+    description: "Chi tiết, chuyên sâu hơn",
   },
   {
     id: "llama3.2:3b",
-    label: "Đa năng (Llama 3.2)",
+    label: "Llama 3.2 (3B)",
     provider: "ollama-local",
-    description: "Phù hợp để tóm tắt ngắn gọn và đối chiếu thông tin.",
+    description: "Tóm tắt gọn, đa dụng",
   },
 ]
 

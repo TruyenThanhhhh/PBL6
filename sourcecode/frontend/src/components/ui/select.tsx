@@ -14,13 +14,19 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   state?: FieldValidationState
 }
 
-export function Select({ className, state = "default", children, ...props }: SelectProps) {
+export function Select({ className, state = "default", style, children, ...props }: SelectProps) {
   return (
     <div className="relative inline-flex w-full items-center">
       <select
         aria-invalid={state === "error" || undefined}
+        style={{
+          WebkitAppearance: "none",
+          MozAppearance: "none",
+          appearance: "none",
+          ...style,
+        }}
         className={cn(
-          "h-9 w-full appearance-none rounded-md border bg-bg pl-3 pr-8 text-sm text-ink transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
+          "h-9 w-full appearance-none rounded-md border bg-bg pl-3 pr-8 py-0 text-sm leading-normal text-ink transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
           stateClasses[state],
           className,
         )}
@@ -47,6 +53,7 @@ export function SelectDropdown({
   placeholder = "Chọn một mục...",
   disabled = false,
   state = "default",
+  ariaLabel,
   onChange,
   className,
 }: {
@@ -55,6 +62,7 @@ export function SelectDropdown({
   placeholder?: string
   disabled?: boolean
   state?: FieldValidationState
+  ariaLabel?: string
   onChange: (value: string) => void
   className?: string
 }) {
@@ -85,6 +93,7 @@ export function SelectDropdown({
       <button
         type="button"
         disabled={disabled}
+        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -103,7 +112,7 @@ export function SelectDropdown({
       {open ? (
         <div
           role="listbox"
-          className="absolute left-0 top-[calc(100%+4px)] z-40 max-h-60 w-full overflow-y-auto rounded-md border border-line bg-bg p-1"
+          className="absolute left-0 top-[calc(100%+4px)] z-40 max-h-60 w-full overflow-y-auto rounded-md border border-line bg-bg p-1 shadow-lg"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value
