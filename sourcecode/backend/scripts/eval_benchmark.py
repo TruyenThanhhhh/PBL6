@@ -232,9 +232,211 @@ async def run_benchmark(model_id: str, workspace_id: str) -> dict:
     return report
 
 
+def run_offline_golden_benchmark() -> dict:
+    """Chạy bộ benchmark định lượng khép kín (không cần Ollama/DB cục bộ có sẵn)."""
+    import math
+    import sqlite3
+    import tempfile
+    from unittest.mock import patch
+
+    from app import database
+    from app.services import document_diff_service, reasoning_service, retrieval_service
+
+    def _p95(vals: list[float]) -> float:
+        if not vals:
+            return 0.0
+        s = sorted(vals)
+        idx = min(len(s) - 1, max(0, math.ceil(0.95 * len(s)) - 1))
+        return round(s[idx], 2)
+
+    report: dict = {
+        "mode": "offline_golden",
+        "intents": [],
+        "retrieval": [],
+        "sandbox": [],
+        "version_diff": [],
+        "summary": {},
+    }
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = Path(tmpdir) / "golden_eval.db"
+        with (
+            patch.object(database, "DATABASE_PATH", db_path),
+            patch("app.config.ENABLE_DENSE_RETRIEVAL", False),
+            patch("app.config.RERANK_ENABLED", False),
+        ):
+            database.init_db()
+            conn = database.get_db_connection()
+            ws_id = "ws-golden-eval"
+            try:
+                conn.execute(
+                    "INSERT INTO workspaces (id, name, description, owner_user_id) VALUES (?, ?, ?, NULL)",
+                    (ws_id, "Golden Eval Workspace", "Offline benchmark"),
+                )
+
+                golden_docs = [
+                    (
+                        "doc-hdt",
+                        "hang-dang-thuc-dang-nho.pdf",
+                        [
+                            (1, "Hằng đẳng thức số 1 (Bình phương của một tổng): (a + b)^2 = a^2 + 2ab + b^2."),
+                            (2, "Hằng đẳng thức số 7 (Hiệu hai lập phương): a^3 - b^3 = (a - b)(a^2 + ab + b^2)."),
+                        ],
+                    ),
+                    (
+                        "doc-n3",
+                        "mimikara-n3-vocab.xlsx",
+                        [
+                            (1, "Bài 3 | 後半 (こうはん): phần cuối, nửa sau | 飾り (かざり): đồ trang trí | 遊び (あそび): trò chơi."),
+                            (2, "Bài 4 | 集まり (あつまり): cuộc tụ họp | 教え (おしえ): lời dạy | 踊り (おどり): điệu nhảy."),
+                        ],
+                    ),
+                    (
+                        "doc-law-v1",
+                        "thong-tu-gia-v1.pdf",
+                        [
+                            (1, "Điều 1. Phạm vi điều chỉnh: Quy định mức trần giá dịch vụ là 100.000 VNĐ/lượt áp dụng từ năm 2024."),
+                        ],
+                    ),
+                    (
+                        "doc-law-v2",
+                        "thong-tu-gia-v2.pdf",
+                        [
+                            (1, "Điều 1. Phạm vi điều chỉnh: Quy định mức trần giá dịch vụ là 120.000 VNĐ/lượt áp dụng từ năm 2026."),
+                        ],
+                    ),
+                ]
+                for doc_id, fname, pages in golden_docs:
+                    ftype = Path(fname).suffix.lstrip(".") or "pdf"
+                    conn.execute(
+                        "INSERT INTO documents (id, workspace_id, file_name, file_type, file_path, file_size, status, total_pages, total_chunks) "
+                        "VALUES (?, ?, ?, ?, ?, ?, 'indexed', ?, ?)",
+                        (doc_id, ws_id, fname, ftype, f"/tmp/{fname}", 1024, len(pages), len(pages)),
+                    )
+                    for idx, (pnum, text) in enumerate(pages):
+                        conn.execute(
+                            "INSERT INTO document_chunks (id, document_id, workspace_id, chunk_index, page_number, content) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (f"{doc_id}-c{idx}", doc_id, ws_id, idx, pnum, text),
+                        )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # 1. Intent Classification
+            for cid, q, exp in INTENT_CASES:
+                got = intent_service.classify_chat_intent(q).kind
+                report["intents"].append({"id": cid, "ok": got == exp, "expected": exp, "got": got})
+
+            # 2. Retrieval Recall@4 & Out-of-Scope Abstention
+            retrieval_cases = [
+                ("RET_HDT7", "hằng đẳng thức số 7 hiệu hai lập phương", "doc-hdt", "a^3 - b^3", True),
+                ("RET_HDT1", "bình phương của một tổng", "doc-hdt", "(a + b)^2", True),
+                ("RET_CJK_N3", "後半 nghĩa là gì", "doc-n3", "こうはん", True),
+                ("RET_LAW_2026", "mức trần giá dịch vụ năm 2026", "doc-law-v2", "120.000", True),
+                ("RET_OOS_FERMAT", "định lý Fermat lớn chứng minh", None, "", False),
+            ]
+            ret_latencies: list[float] = []
+            for cid, q, sdoc, expected_needle, should_hit in retrieval_cases:
+                t0 = time.perf_counter()
+                hits = retrieval_service.search_relevant_chunks(ws_id, q, top_k=4, document_id=sdoc)
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                ret_latencies.append(elapsed_ms)
+                joined = " ".join(str(h.get("content") or "") for h in hits)
+                if should_hit:
+                    ok = bool(hits) and (expected_needle.lower() in joined.lower())
+                else:
+                    ok = len(hits) == 0
+                report["retrieval"].append({"id": cid, "ok": ok, "hits": len(hits), "elapsed_ms": elapsed_ms})
+
+            # 3. Python Sandbox Math Verification
+            sandbox_cases = [
+                (
+                    "SB_ALGEBRA",
+                    {"hieu_x_y": 5, "xy": 6},
+                    [
+                        "x3_tru_y3 = hieu_x_y ** 3 + 3 * xy * hieu_x_y",
+                        "B = x3_tru_y3 + hieu_x_y ** 2",
+                    ],
+                    "240",
+                ),
+                (
+                    "SB_CYLINDER",
+                    {"R": 7, "h": 10},
+                    ["V = round(pi * (R ** 2) * h, 2)"],
+                    "1539.38",
+                ),
+                (
+                    "SB_FRUSTUM",
+                    {"R": 15, "r": 10, "h": 24},
+                    ["V = round((1 / 3) * pi * h * (R**2 + R * r + r**2), 2)"],
+                    "11938.05",
+                ),
+            ]
+            sb_latencies: list[float] = []
+            for cid, vars_dict, exprs, expected_val in sandbox_cases:
+                t0 = time.perf_counter()
+                res = asyncio.run(reasoning_service.evaluate_python_sandbox_async(vars_dict, exprs))
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                sb_latencies.append(elapsed_ms)
+                final_val = str(res.get("final_result") if res.get("final_result") is not None else "")
+                ok = bool(res.get("ok")) and (expected_val in final_val)
+                report["sandbox"].append({"id": cid, "ok": ok, "got": final_val[:80], "elapsed_ms": elapsed_ms})
+
+            # 4. Version Diff Detection
+            diff_res = document_diff_service.compute_document_diff(
+                ws_id, old_document_id="doc-law-v1", new_document_id="doc-law-v2"
+            )
+            diff_blob = json.dumps(diff_res, ensure_ascii=False)
+            diff_ok = bool(diff_res) and ("120.000" in diff_blob) and ("100.000" in diff_blob)
+            report["version_diff"].append({"id": "DIFF_LAW_V1_V2", "ok": diff_ok})
+
+    all_items = report["intents"] + report["retrieval"] + report["sandbox"] + report["version_diff"]
+    passed = sum(1 for item in all_items if item["ok"])
+    total = len(all_items)
+    report["summary"] = {
+        "passed": passed,
+        "total": total,
+        "pass_rate_pct": round((passed / total) * 100.0, 1) if total else 0.0,
+        "intent_passed": sum(1 for x in report["intents"] if x["ok"]),
+        "intent_total": len(report["intents"]),
+        "retrieval_passed": sum(1 for x in report["retrieval"] if x["ok"]),
+        "retrieval_total": len(report["retrieval"]),
+        "sandbox_passed": sum(1 for x in report["sandbox"] if x["ok"]),
+        "sandbox_total": len(report["sandbox"]),
+        "version_diff_passed": sum(1 for x in report["version_diff"] if x["ok"]),
+        "version_diff_total": len(report["version_diff"]),
+        "retrieval_p95_ms": _p95(ret_latencies),
+        "sandbox_p95_ms": _p95(sb_latencies),
+    }
+    print(
+        f"=== OFFLINE GOLDEN BENCHMARK: {passed}/{total} ({report['summary']['pass_rate_pct']}%) | "
+        f"Intent {report['summary']['intent_passed']}/{report['summary']['intent_total']} | "
+        f"Retrieval {report['summary']['retrieval_passed']}/{report['summary']['retrieval_total']} (P95 {report['summary']['retrieval_p95_ms']}ms) | "
+        f"Sandbox {report['summary']['sandbox_passed']}/{report['summary']['sandbox_total']} (P95 {report['summary']['sandbox_p95_ms']}ms) | "
+        f"VersionDiff {report['summary']['version_diff_passed']}/{report['summary']['version_diff_total']} ===",
+        flush=True,
+    )
+    return report
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run 20-case automated AI evaluation benchmark.")
+    parser = argparse.ArgumentParser(description="Run automated AI evaluation benchmark.")
     parser.add_argument("--model", default="auto", help="Model ID (auto, qwen2.5:3b, gemma3:4b, qwen2.5:7b)")
     parser.add_argument("--workspace", default=DEFAULT_WS_ID, help="Workspace ID")
+    parser.add_argument(
+        "--offline-golden",
+        action="store_true",
+        help="Run self-contained offline golden benchmark without requiring Ollama or local DB fixtures.",
+    )
+    parser.add_argument("--json-out", default="", help="Optional path to save JSON benchmark report.")
+    parser.add_argument("--strict", action="store_true", help="Exit with code 1 if pass rate < 100%%.")
     args = parser.parse_args()
-    asyncio.run(run_benchmark(args.model, args.workspace))
+    if args.offline_golden:
+        result = run_offline_golden_benchmark()
+    else:
+        result = asyncio.run(run_benchmark(args.model, args.workspace))
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.strict and args.offline_golden and result["summary"]["passed"] < result["summary"]["total"]:
+        sys.exit(1)

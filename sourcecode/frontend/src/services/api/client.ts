@@ -89,6 +89,14 @@ function mapHardwareProfile(raw: Record<string, unknown> | undefined): HardwareP
   }
 }
 
+function mapStageLatency(raw?: Record<string, unknown>) {
+  return {
+    avgMs: Number(raw?.avg_ms ?? 0),
+    p50Ms: Number(raw?.p50_ms ?? 0),
+    p95Ms: Number(raw?.p95_ms ?? 0),
+  }
+}
+
 export async function fetchSystemStatus(): Promise<SystemStatus> {
   const data = await request<{
     status: string
@@ -99,7 +107,17 @@ export async function fetchSystemStatus(): Promise<SystemStatus> {
       message?: string
     }
     hardware_profile?: Record<string, unknown>
+    ai_queue?: Record<string, unknown>
+    dense_retrieval?: Record<string, unknown>
+    observability?: Record<string, unknown>
   }>("/api/v1/status")
+
+  const rawObs = data.observability
+  const rawLat = (rawObs?.latency ?? {}) as Record<string, Record<string, unknown>>
+  const rawQc = (rawObs?.query_cache ?? {}) as Record<string, unknown>
+  const rawQueue = data.ai_queue
+  const rawDense = data.dense_retrieval
+
   return {
     backendOnline: true,
     ollamaRunning: Boolean(data.ollama?.running),
@@ -109,6 +127,46 @@ export async function fetchSystemStatus(): Promise<SystemStatus> {
     usingMock: false,
     message: data.ollama?.message ?? "Backend đang phản hồi.",
     hardwareProfile: mapHardwareProfile(data.hardware_profile),
+    aiQueue: rawQueue
+      ? {
+          maxConcurrency: Number(rawQueue.max_concurrency ?? 1),
+          active: Number(rawQueue.active ?? 0),
+          waiting: Number(rawQueue.waiting ?? 0),
+        }
+      : undefined,
+    denseRetrieval: rawDense
+      ? {
+          enabled: Boolean(rawDense.enabled),
+          model: String(rawDense.model ?? ""),
+          activeBackend: String(rawDense.active_backend ?? rawDense.configured_backend ?? "sentence_transformers"),
+          loaded: Boolean(rawDense.loaded),
+          loading: Boolean(rawDense.loading),
+          lastLoadSeconds: rawDense.last_load_seconds != null ? Number(rawDense.last_load_seconds) : null,
+        }
+      : undefined,
+    observability: rawObs
+      ? {
+          totalTurns: Number(rawObs.total_turns ?? 0),
+          recentSampleSize: Number(rawObs.recent_sample_size ?? 0),
+          turnCacheHits: Number(rawObs.turn_cache_hits ?? 0),
+          turnCacheHitRatePct: Number(rawObs.turn_cache_hit_rate_pct ?? 0),
+          latency: {
+            retrievalMs: mapStageLatency(rawLat.retrieval_ms),
+            rerankMs: mapStageLatency(rawLat.rerank_ms),
+            sandboxMs: mapStageLatency(rawLat.sandbox_ms),
+            llmMs: mapStageLatency(rawLat.llm_ms),
+            totalMs: mapStageLatency(rawLat.total_ms),
+          },
+          queryCache: {
+            entries: Number(rawQc.entries ?? 0),
+            maxEntries: Number(rawQc.max_entries ?? 128),
+            ttlSeconds: Number(rawQc.ttl_seconds ?? 300),
+            hits: Number(rawQc.hits ?? 0),
+            misses: Number(rawQc.misses ?? 0),
+            hitRatePct: Number(rawQc.hit_rate_pct ?? 0),
+          },
+        }
+      : undefined,
   }
 }
 

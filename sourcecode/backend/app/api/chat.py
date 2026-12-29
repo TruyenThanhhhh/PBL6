@@ -27,7 +27,9 @@ from app.config import (
 )
 from app.database import get_db_connection
 from app.observability import get_request_id
+from app.observability import get_observability_snapshot
 from app.services.ai_router import answer_query, stream_query
+from app.services.query_cache_service import query_answer_cache
 from app.services.concurrency_service import format_sse_queue_event, ollama_queue
 from app.services.embedding_service import get_embedding_runtime_status, unload_embedding_model
 from app.services.hardware_profile_service import (
@@ -219,6 +221,10 @@ async def get_system_status(
         "hardware_profile": hardware_profile,
         "memory_status": hardware_profile.get("memory_status"),
         "ai_queue": ollama_queue.get_status(),
+        "observability": {
+            **get_observability_snapshot(),
+            "query_cache": query_answer_cache.stats(),
+        },
         "web_search_enabled": WEB_SEARCH_ENABLED,
         "google_auth_enabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
         "can_manage_system": bool(

@@ -1419,6 +1419,113 @@ export function SettingsPage() {
                   </Badge>
                 </div>
               </div>
+
+              {currentStatus.backendOnline && currentStatus.observability ? (
+                <div className="space-y-4 rounded-xl border border-line bg-bg-secondary/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">
+                        Hiệu năng &amp; Observability (Realtime)
+                      </h3>
+                      <p className="text-[11px] text-muted">
+                        Đo lường độ trễ từng tầng RAG (Avg / P50 / P95), tỷ lệ Query Cache Hit và hàng đợi AI.
+                      </p>
+                    </div>
+                    <Badge tone="neutral">
+                      {currentStatus.observability.totalTurns} lượt truy vấn
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-lg border border-line bg-white p-3">
+                      <div className="text-[11px] text-muted">Query Cache Hit</div>
+                      <div className="mt-0.5 text-base font-semibold text-ink">
+                        {currentStatus.observability.queryCache.hitRatePct}%
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        {currentStatus.observability.queryCache.hits} hit ·{" "}
+                        {currentStatus.observability.queryCache.entries}/
+                        {currentStatus.observability.queryCache.maxEntries} mục
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-line bg-white p-3">
+                      <div className="text-[11px] text-muted">Hàng đợi Ollama</div>
+                      <div className="mt-0.5 text-base font-semibold text-ink">
+                        {currentStatus.aiQueue?.active ?? 0}/
+                        {currentStatus.aiQueue?.maxConcurrency ?? 1}
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        Đang chờ: {currentStatus.aiQueue?.waiting ?? 0} yêu cầu
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-line bg-white p-3">
+                      <div className="text-[11px] text-muted">Embedding BGE-M3</div>
+                      <div className="mt-0.5 text-base font-semibold text-ink">
+                        {currentStatus.denseRetrieval?.loaded
+                          ? "Warm"
+                          : currentStatus.denseRetrieval?.loading
+                            ? "Đang nạp"
+                            : "Cold"}
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        {currentStatus.denseRetrieval?.activeBackend ?? "cpu"}
+                        {currentStatus.denseRetrieval?.lastLoadSeconds != null
+                          ? ` · ${currentStatus.denseRetrieval.lastLoadSeconds}s`
+                          : ""}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-line bg-white p-3">
+                      <div className="text-[11px] text-muted">Tổng độ trễ (P50)</div>
+                      <div className="mt-0.5 text-base font-semibold text-ink">
+                        {Math.round(currentStatus.observability.latency.totalMs.p50Ms)} ms
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        P95: {Math.round(currentStatus.observability.latency.totalMs.p95Ms)} ms
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-line bg-white">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-line bg-bg-secondary/40 text-[11px] text-muted">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Tầng xử lý</th>
+                          <th className="px-3 py-2 font-medium text-right">Trung bình</th>
+                          <th className="px-3 py-2 font-medium text-right">P50</th>
+                          <th className="px-3 py-2 font-medium text-right">P95</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {(
+                          [
+                            ["Hybrid Retrieval (FTS5 + Dense)", currentStatus.observability.latency.retrievalMs],
+                            ["Cross-Encoder Reranker", currentStatus.observability.latency.rerankMs],
+                            ["Python Sandbox Verification", currentStatus.observability.latency.sandboxMs],
+                            ["LLM Generation", currentStatus.observability.latency.llmMs],
+                            ["Tổng thời gian lượt (Total)", currentStatus.observability.latency.totalMs],
+                          ] as const
+                        ).map(([label, stat]) => (
+                          <tr key={label}>
+                            <td className="px-3 py-2 font-medium text-ink">{label}</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-muted">
+                              {stat.avgMs.toFixed(1)} ms
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">
+                              {stat.p50Ms.toFixed(1)} ms
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">
+                              {stat.p95Ms.toFixed(1)} ms
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
