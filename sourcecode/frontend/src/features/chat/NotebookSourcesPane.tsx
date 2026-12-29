@@ -486,7 +486,7 @@ export function NotebookSourcesPane({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => onAskQuestion(q)}
-                                  className="block w-full rounded-md border border-[#EAE2D9]/80 bg-white px-2 py-1.5 text-left text-[11px] leading-snug text-[#231F1D] transition hover:border-[#C8754B] hover:bg-[#EBF6F3] disabled:opacity-50"
+                                  className="block w-full rounded-md border border-[#EAE2D9]/80 bg-white px-2 py-1.5 text-left text-[11px] leading-snug text-[#231F1D] transition hover:border-[#C8754B] hover:bg-[#FDF2EA] disabled:opacity-50"
                                 >
                                   {q}
                                 </button>

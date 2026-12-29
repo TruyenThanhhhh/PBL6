@@ -625,7 +625,7 @@ export function DocumentUploadPanel({
                       {/* Thanh Progress Bar với gradient & animation mượt mà */}
                       <div className="h-2 w-full overflow-hidden rounded-full bg-[#F9EBE2]">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#B4623B] via-[#C8754B] to-[#14B8A6] transition-all duration-300 ease-out shadow-xs"
+                          className="h-full rounded-full bg-gradient-to-r from-[#B4623B] via-[#C8754B] to-[#E08D63] transition-all duration-300 ease-out shadow-xs"
                           style={{ width: `${Math.max(5, item.progress)}%` }}
                         />
                       </div>

@@ -368,7 +368,7 @@ export function CitationPanel({
                       "rounded-xl border bg-white p-3 transition-all",
                       isActive
                         ? "border-[#C8754B] ring-2 ring-[#C8754B]/15 shadow-xs"
-                        : "border-[#EAE2D9] hover:border-[#B4CDC7]",
+                        : "border-[#EAE2D9] hover:border-[#C8754B]/40",
                     )}
                   >
                     {/* Header thẻ nguồn */}
@@ -387,7 +387,7 @@ export function CitationPanel({
                             "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
                             isActive
                               ? "bg-[#C8754B] text-white"
-                              : "bg-[#E8F4F2] text-[#C8754B]",
+                              : "bg-[#F9EBE2] text-[#C8754B]",
                           )}
                         >
                           {refId}
@@ -427,7 +427,7 @@ export function CitationPanel({
                           className={cn(
                             "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors",
                             speakingKey === `cite-${refId}`
-                              ? "bg-[#E8F4F2] text-[#C8754B]"
+                              ? "bg-[#F9EBE2] text-[#C8754B]"
                               : "text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
                           )}
                         >
@@ -475,7 +475,7 @@ export function CitationPanel({
                           <button
                             type="button"
                             onClick={() => handleToggleExpand(refId)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#C8754B] hover:bg-[#E8F4F2]"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#C8754B] hover:bg-[#F9EBE2]"
                           >
                             {isExpanded ? (
                               <>
@@ -709,7 +709,7 @@ export function CitationPanel({
                         className={cn(
                           "rounded-xl border p-3.5 transition-all",
                           isTarget
-                            ? "border-[#C8754B] bg-[#E8F4F2]/75 ring-2 ring-[#C8754B]/25"
+                            ? "border-[#C8754B] bg-[#F9EBE2]/75 ring-2 ring-[#C8754B]/25"
                             : "border-[#EAE2D9] bg-white",
                         )}
                       >

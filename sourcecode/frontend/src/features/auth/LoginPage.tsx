@@ -83,7 +83,31 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
-  const [error, setError] = useState("")
+  const [error, setError] = useState(() => {
+    const authError = searchParams.get("auth_error")
+    if (authError === "google_auth_failed") {
+      return "Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email."
+    }
+    if (authError === "google_profile_invalid") {
+      return "Tài khoản Google chưa xác minh email."
+    }
+    return ""
+  })
+  const searchKey = searchParams.toString()
+  const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
+  if (searchKey !== prevSearchKey) {
+    setPrevSearchKey(searchKey)
+    const reqMode = searchParams.get("mode")
+    if (reqMode === "register" || reqMode === "login") {
+      setMode(reqMode)
+    }
+    const authError = searchParams.get("auth_error")
+    if (authError === "google_auth_failed") {
+      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
+    } else if (authError === "google_profile_invalid") {
+      setError("Tài khoản Google chưa xác minh email.")
+    }
+  }
   const [submitting, setSubmitting] = useState(false)
   const [googleEnabled, setGoogleEnabled] = useState(false)
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
@@ -98,19 +122,6 @@ export function LoginPage() {
     setCheckingBackend(false)
     return online
   }
-
-  useEffect(() => {
-    const reqMode = searchParams.get("mode")
-    if (reqMode === "register" || reqMode === "login") {
-      setMode(reqMode)
-    }
-    const authError = searchParams.get("auth_error")
-    if (authError === "google_auth_failed") {
-      setError("Xác thực Google không thành công. Vui lòng thử lại hoặc đăng nhập bằng email.")
-    } else if (authError === "google_profile_invalid") {
-      setError("Tài khoản Google chưa xác minh email.")
-    }
-  }, [searchParams])
 
   useEffect(() => {
     let active = true
@@ -462,10 +473,10 @@ export function LoginPage() {
                   />
                   <button
                     type="button"
-                    tabIndex={-1}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D]"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8754B]"
                     aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    aria-pressed={showPassword}
                   >
                     {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -488,10 +499,10 @@ export function LoginPage() {
                     />
                     <button
                       type="button"
-                      tabIndex={-1}
                       onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D]"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[#8D837B] hover:text-[#231F1D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8754B]"
                       aria-label={showConfirmPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      aria-pressed={showConfirmPassword}
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="h-3.5 w-3.5" />

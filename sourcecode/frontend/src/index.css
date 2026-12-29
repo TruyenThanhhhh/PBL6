@@ -286,7 +286,8 @@ select {
   .animate-pebble-float-slow,
   .animate-pebble-wave,
   .animate-pebble-spark,
-  .animate-pebble-blink {
+  .animate-pebble-blink,
+  .animate-pebble-pop {
     animation: none;
   }
 }

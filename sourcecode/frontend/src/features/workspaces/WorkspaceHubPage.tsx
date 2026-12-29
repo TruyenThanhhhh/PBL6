@@ -382,7 +382,7 @@ export function WorkspaceHubPage() {
               type="button"
               disabled={creatingWs}
               onClick={() => void handleQuickCreateWorkspace()}
-              aria-label="Tạo Workspace mới"
+              aria-label="Tạo nhanh workspace"
               className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#231F1D] px-2.5 text-xs font-semibold text-[#FAF8F5] shadow-[0_2px_10px_-3px_rgba(35,31,29,0.3)] transition-colors duration-200 hover:bg-[#C8754B] disabled:opacity-60 sm:px-3.5"
             >
               {creatingWs ? (
@@ -619,6 +619,7 @@ export function WorkspaceHubPage() {
                 type="button"
                 onClick={resetAllFilters}
                 title="Đặt lại bộ lọc"
+                aria-label="Đặt lại bộ lọc"
                 className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2 text-xs font-semibold text-[#C8754B] transition-colors hover:bg-[#FDF0E7]"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -664,179 +665,178 @@ export function WorkspaceHubPage() {
             return (
               <article
                 key={w.id}
-                onClick={() => handleEnterWorkspace(w, false)}
                 className={cn(
-                  "group relative flex h-full min-h-[208px] cursor-pointer flex-col overflow-hidden rounded-2xl border border-[#EAE2D9] bg-white p-5",
+                  "group relative flex h-full min-h-[208px] flex-col rounded-2xl border border-[#EAE2D9] bg-white",
                   "shadow-[0_1px_2px_rgba(35,31,29,0.03),0_8px_20px_-14px_rgba(35,31,29,0.08)]",
                   "transition-[transform,box-shadow,border-color] duration-250 ease-out hover:z-20 focus-within:z-20 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-18px_rgba(35,31,29,0.18)]",
                   accent.hoverGlow,
                 )}
               >
-                {/* Subtle category color top indicator (replaces noisy text tags) */}
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "pointer-events-none absolute inset-x-0 top-0 h-[2.5px] opacity-35 transition-opacity duration-250 group-hover:opacity-100",
+                    "pointer-events-none absolute inset-x-4 top-0 z-10 h-[2.5px] rounded-full opacity-35 transition-opacity duration-250 group-hover:opacity-100",
                     accent.accentLine,
                   )}
                 />
 
-                {/* Top Bar: AI Knowledge Emblem + Last Activity + Overflow Menu */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="relative">
-                    <div
-                      className={cn(
-                        "flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200",
-                        accent.emblemBg,
-                        accent.emblemText,
-                        accent.emblemBorder,
-                        accent.emblemHover,
-                      )}
-                    >
-                      <AIWorkspaceEmblem category={w.category} index={idx} />
-                    </div>
-                    {/* Subtle live knowledge dot when workspace has indexed docs */}
-                    {docCount > 0 ? (
-                      <span
-                        title="Đã có tri thức sẵn sàng hỏi đáp AI"
+                <button
+                  type="button"
+                  onClick={() => handleEnterWorkspace(w, false)}
+                  aria-label={`Mở không gian làm việc ${w.name}`}
+                  className="flex h-full min-h-[208px] w-full cursor-pointer flex-col rounded-2xl p-5 text-left focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  <div className="flex w-full items-center justify-between gap-2 pr-7">
+                    <div className="relative">
+                      <div
                         className={cn(
-                          "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white",
-                          accent.dot,
+                          "flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200",
+                          accent.emblemBg,
+                          accent.emblemText,
+                          accent.emblemBorder,
+                          accent.emblemHover,
                         )}
-                      />
-                    ) : null}
-                  </div>
+                      >
+                        <AIWorkspaceEmblem category={w.category} index={idx} />
+                      </div>
+                      {docCount > 0 ? (
+                        <span
+                          title="Đã có tri thức sẵn sàng hỏi đáp AI"
+                          className={cn(
+                            "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white",
+                            accent.dot,
+                          )}
+                        />
+                      ) : null}
+                    </div>
 
-                  <div className="flex items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#8D837B]">
                       <Clock className="h-3 w-3 opacity-75" />
                       {relativeTime(w.updatedAt)}
                     </span>
+                  </div>
 
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <DropdownMenu
-                        align="end"
-                        trigger={
-                          <button
-                            type="button"
-                            className="cursor-pointer rounded-lg p-1 text-[#968C84] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
-                            title="Tùy chọn"
-                            aria-label={`Tùy chọn cho ${w.name}`}
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        }
-                      >
-                        <DropdownMenuItem
-                          icon={<FolderKanban className="h-3.5 w-3.5" />}
-                          onClick={() => handleEnterWorkspace(w, false)}
-                        >
-                          Mở Workspace
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          icon={<MessageSquare className="h-3.5 w-3.5" />}
-                          onClick={() => handleEnterWorkspace(w, true)}
-                        >
-                          Hỏi đáp AI trong workspace
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => setEditTarget(w)}
-                        >
-                          Đổi tên &amp; mô tả
-                        </DropdownMenuItem>
-                        {authenticated && docCount > 0 ? (
-                          <DropdownMenuItem
-                            icon={<Sparkles className="h-3.5 w-3.5" />}
-                            onClick={async () => {
-                              toast({
-                                title: "AI đang phân tích tài liệu...",
-                                description: `Đang tổng hợp tiêu đề & mô tả cho "${w.name}".`,
-                                tone: "info",
-                              })
-                              try {
-                                const res = await generateWorkspaceMetadataApi(w.id)
-                                if (res.workspace) {
-                                  mergeWorkspaces([res.workspace])
-                                  setSemanticResults((prev) =>
-                                    prev
-                                      ? prev.map((item) => (item.id === w.id ? res.workspace! : item))
-                                      : null,
-                                  )
-                                  toast({
-                                    title: res.source === "ai" ? "Đã cập nhật bằng AI" : "Đã cập nhật metadata",
-                                    description: res.workspace.name,
-                                    tone: res.source === "ai" ? "success" : "warning",
-                                  })
-                                }
-                              } catch (err) {
-                                toast({
-                                  title: "Không thể tạo lại mô tả AI",
-                                  description: err instanceof Error ? err.message : "Lỗi kết nối backend",
-                                  tone: "error",
-                                })
-                              }
-                            }}
-                          >
-                            Tạo lại tiêu đề &amp; mô tả AI
-                          </DropdownMenuItem>
-                        ) : null}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          tone="danger"
-                          icon={<Trash2 className="h-3.5 w-3.5" />}
-                          onClick={() => setDeleteTarget(w)}
-                        >
-                          Xóa workspace
-                        </DropdownMenuItem>
-                      </DropdownMenu>
+                  <div className="mt-4 w-full flex-1">
+                    <h3
+                      className="truncate text-[16.5px] leading-snug font-bold tracking-[-0.02em] text-[#231F1D] transition-colors duration-200 group-hover:text-[#B4623B]"
+                      title={w.name}
+                    >
+                      {w.name}
+                    </h3>
+                    <p
+                      className="mt-1.5 line-clamp-2 min-h-[42px] text-[13px] leading-[1.6] text-[#6E655F]"
+                      title={w.description || undefined}
+                    >
+                      {w.description || "Không gian tri thức AI độc lập cho tài liệu và hội thoại chuyên sâu."}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex w-full items-center justify-between gap-2 border-t border-[#F2EBE2] pt-3.5">
+                    <div className="flex items-center gap-3.5 text-xs font-medium text-[#6E655F] tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileText
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            docCount > 0 ? accent.emblemText : "text-[#A89D94]",
+                          )}
+                        />
+                        <span>{docCount} tài liệu</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <MessageSquare
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            convCount > 0 ? "text-[#786F68]" : "text-[#A89D94]",
+                          )}
+                        />
+                        <span>{convCount} hội thoại</span>
+                      </span>
                     </div>
+
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-[#C5B9AD] opacity-40 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#C8754B] group-hover:opacity-100"
+                    />
                   </div>
-                </div>
+                </button>
 
-                {/* Prominent Workspace Title + Concise Description */}
-                <div className="mt-4 flex-1">
-                  <h3
-                    className="truncate text-[16.5px] leading-snug font-bold tracking-[-0.02em] text-[#231F1D] transition-colors duration-200 group-hover:text-[#B4623B]"
-                    title={w.name}
+                <div className="absolute top-4 right-4 z-20">
+                  <DropdownMenu
+                    align="end"
+                    trigger={
+                      <button
+                        type="button"
+                        className="cursor-pointer rounded-lg p-1 text-[#968C84] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                        title="Tùy chọn"
+                        aria-label={`Tùy chọn cho ${w.name}`}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    }
                   >
-                    {w.name}
-                  </h3>
-                  <p
-                    className="mt-1.5 line-clamp-2 min-h-[42px] text-[13px] leading-[1.6] text-[#6E655F]"
-                    title={w.description || undefined}
-                  >
-                    {w.description || "Không gian tri thức AI độc lập cho tài liệu và hội thoại chuyên sâu."}
-                  </p>
-                </div>
-
-                {/* Clean Footer: Document Count + AI Conversation Count (click card anywhere to open) */}
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#F2EBE2] pt-3.5">
-                  <div className="flex items-center gap-3.5 text-xs font-medium text-[#6E655F] tabular-nums">
-                    <span className="inline-flex items-center gap-1.5">
-                      <FileText
-                        className={cn(
-                          "h-3.5 w-3.5",
-                          docCount > 0 ? accent.emblemText : "text-[#A89D94]",
-                        )}
-                      />
-                      <span>{docCount} tài liệu</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <MessageSquare
-                        className={cn(
-                          "h-3.5 w-3.5",
-                          convCount > 0 ? "text-[#786F68]" : "text-[#A89D94]",
-                        )}
-                      />
-                      <span>{convCount} hội thoại</span>
-                    </span>
-                  </div>
-
-                  <ArrowUpRight
-                    aria-hidden="true"
-                    className="h-4 w-4 shrink-0 text-[#C5B9AD] opacity-40 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#C8754B] group-hover:opacity-100"
-                  />
+                    <DropdownMenuItem
+                      icon={<FolderKanban className="h-3.5 w-3.5" />}
+                      onClick={() => handleEnterWorkspace(w, false)}
+                    >
+                      Mở Workspace
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<MessageSquare className="h-3.5 w-3.5" />}
+                      onClick={() => handleEnterWorkspace(w, true)}
+                    >
+                      Hỏi đáp AI trong workspace
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<Pencil className="h-3.5 w-3.5" />}
+                      onClick={() => setEditTarget(w)}
+                    >
+                      Đổi tên &amp; mô tả
+                    </DropdownMenuItem>
+                    {authenticated && docCount > 0 ? (
+                      <DropdownMenuItem
+                        icon={<Sparkles className="h-3.5 w-3.5" />}
+                        onClick={async () => {
+                          toast({
+                            title: "AI đang phân tích tài liệu...",
+                            description: `Đang tổng hợp tiêu đề & mô tả cho "${w.name}".`,
+                            tone: "info",
+                          })
+                          try {
+                            const res = await generateWorkspaceMetadataApi(w.id)
+                            if (res.workspace) {
+                              mergeWorkspaces([res.workspace])
+                              setSemanticResults((prev) =>
+                                prev
+                                  ? prev.map((item) => (item.id === w.id ? res.workspace! : item))
+                                  : null,
+                              )
+                              toast({
+                                title: res.source === "ai" ? "Đã cập nhật bằng AI" : "Đã cập nhật metadata",
+                                description: res.workspace.name,
+                                tone: res.source === "ai" ? "success" : "warning",
+                              })
+                            }
+                          } catch (err) {
+                            toast({
+                              title: "Không thể tạo lại mô tả AI",
+                              description: err instanceof Error ? err.message : "Lỗi kết nối backend",
+                              tone: "error",
+                            })
+                          }
+                        }}
+                      >
+                        Tạo lại tiêu đề &amp; mô tả AI
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      tone="danger"
+                      icon={<Trash2 className="h-3.5 w-3.5" />}
+                      onClick={() => setDeleteTarget(w)}
+                    >
+                      Xóa workspace
+                    </DropdownMenuItem>
+                  </DropdownMenu>
                 </div>
               </article>
             )

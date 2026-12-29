@@ -963,7 +963,7 @@ export function StudyToolsPage() {
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                   loading={isGeneratingSummary}
                   onClick={handleGenerateSummary}
-                  className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                  className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                 >
                   {isGeneratingSummary ? "Đang tóm tắt..." : "Tạo tóm tắt AI"}
                 </Button>
@@ -995,7 +995,7 @@ export function StudyToolsPage() {
                       size="sm"
                       loading={isGeneratingSummary}
                       onClick={handleGenerateSummary}
-                      className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                      className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                     >
                       {isGeneratingSummary ? "Đang tóm tắt..." : "Bắt đầu tóm tắt AI"}
                     </Button>
@@ -1042,7 +1042,7 @@ export function StudyToolsPage() {
                         "h-7 text-xs",
                         savedSummaryId
                           ? "border-[#C8754B]/40 bg-[#F9EBE2] text-[#C8754B] opacity-100"
-                          : "bg-[#C8754B] text-white hover:bg-[#076b61]",
+                          : "bg-[#C8754B] text-white hover:bg-[#B4623B]",
                       )}
                       onClick={() => void handleSaveSummaryToHistory()}
                     >
@@ -1221,7 +1221,7 @@ export function StudyToolsPage() {
                       updatedAt: nowIso(),
                     })
                   }
-                  className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                  className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                 >
                   + Ghi chú mới
                 </Button>
@@ -1249,7 +1249,7 @@ export function StudyToolsPage() {
                           updatedAt: nowIso(),
                         })
                       }
-                      className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                      className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                     >
                       Tạo ghi chú mới
                     </Button>
@@ -1381,7 +1381,7 @@ export function StudyToolsPage() {
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                   loading={isGeneratingMindmap}
                   onClick={handleGenerateMindmap}
-                  className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
+                  className="bg-[#C8754B] hover:bg-[#B4623B] text-white shrink-0"
                 >
                   Tạo Mindmap AI
                 </Button>
@@ -1399,7 +1399,7 @@ export function StudyToolsPage() {
                     size="sm"
                     loading={isGeneratingMindmap}
                     onClick={handleGenerateMindmap}
-                    className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                    className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                   >
                     Tạo Mindmap AI
                   </Button>
@@ -1436,7 +1436,7 @@ export function StudyToolsPage() {
                 leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                 loading={isGeneratingPlan}
                 onClick={handleGenerateStudyPlan}
-                className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
+                className="bg-[#C8754B] hover:bg-[#B4623B] text-white shrink-0"
               >
                 Tạo lộ trình AI
               </Button>
@@ -1461,7 +1461,7 @@ export function StudyToolsPage() {
                 type="submit"
                 size="sm"
                 disabled={!newTaskTitle.trim()}
-                className="bg-[#C8754B] hover:bg-[#076b61] text-white shrink-0"
+                className="bg-[#C8754B] hover:bg-[#B4623B] text-white shrink-0"
               >
                 Thêm nhiệm vụ
               </Button>
@@ -1478,7 +1478,7 @@ export function StudyToolsPage() {
                     size="sm"
                     loading={isGeneratingPlan}
                     onClick={handleGenerateStudyPlan}
-                    className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+                    className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
                   >
                     Tạo lộ trình AI
                   </Button>
@@ -1642,7 +1642,7 @@ export function StudyToolsPage() {
                 >
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#C8754B] hover:bg-[#076b61] text-white">
+                <Button type="submit" className="bg-[#C8754B] hover:bg-[#B4623B] text-white">
                   Lưu ghi chú
                 </Button>
               </div>
@@ -1684,7 +1684,7 @@ export function StudyToolsPage() {
             <Button
               type="submit"
               disabled={!branchLabel.trim()}
-              className="bg-[#C8754B] hover:bg-[#076b61] text-white"
+              className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
             >
               Thêm nhánh
             </Button>

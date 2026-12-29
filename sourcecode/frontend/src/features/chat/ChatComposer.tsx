@@ -151,7 +151,7 @@ export function ChatComposer({
     <div className="border-t border-[#EAE2D9]/80 bg-[#FAF8F5] px-4 pt-2 pb-4 md:px-8">
       <div className="mx-auto max-w-3xl">
         {/* Khung nhập liệu phong cách Pebble ấm áp */}
-        <div className="overflow-hidden rounded-[22px] border border-[#E5DBD0] bg-white shadow-[0_8px_24px_-12px_rgba(35,31,29,0.1)] transition-all focus-within:border-[#C8754B] focus-within:ring-3 focus-within:ring-[#C8754B]/14">
+        <div className="rounded-[22px] border border-[#E5DBD0] bg-white shadow-[0_8px_24px_-12px_rgba(35,31,29,0.1)] transition-all focus-within:border-[#C8754B] focus-within:ring-3 focus-within:ring-[#C8754B]/14">
           {/* Chip tài liệu đính kèm (chỉ hiển thị khi có đính kèm) */}
           {attachedDocs.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 border-b border-[#EAE2D9] bg-[#F5F0EA] px-3 py-1.5 text-xs">

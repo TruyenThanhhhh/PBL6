@@ -27,12 +27,12 @@ export function AppShell() {
   }, [theme])
 
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#FAF8F5] font-sans text-[#231F1D] antialiased">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-bg-canvas font-sans text-ink antialiased">
       <AppHeader />
       <ConnectionBanner />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <AppSidebar />
-        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#FAF8F5]">
+        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-bg-canvas">
           <Suspense fallback={<OutletLoadingFallback />}>
             <Outlet />
           </Suspense>

@@ -38,7 +38,7 @@ export function OllamaStatusPill({ className }: { className?: string }) {
     : !status.ollamaRunning
       ? "Chưa chạy"
       : !localLlmModel || localLlmModel === "auto"
-        ? status.ollamaModels[0] || "Tự động"
+        ? status.ollamaModels[0] || "Tự động (Smart)"
         : localLlmModel
 
   const tooltipText = isOllamaOnline
@@ -101,6 +101,7 @@ export function UserProfileMenu() {
           type="button"
           className="flex h-8 cursor-pointer items-center gap-2 rounded-full border border-[#E7DED3] bg-white p-0.5 text-left shadow-[0_1px_4px_rgba(35,31,29,0.03)] transition-colors hover:border-[#C8754B]/50 hover:bg-[#F5F0EA] sm:pr-3"
           title="Hồ sơ & Cài đặt hệ thống"
+          aria-label="Hồ sơ người dùng"
         >
           <div className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-[#C8754B] text-xs font-bold text-white">
             {(user?.name || user?.email || "KH").slice(0, 2).toUpperCase()}

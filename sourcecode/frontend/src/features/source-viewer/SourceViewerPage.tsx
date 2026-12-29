@@ -641,8 +641,8 @@ export function SourceViewerPage() {
                       data-target-citation={isTargetChunk ? "true" : undefined}
                       className={`rounded-xl border p-4 transition-all duration-200 ${
                         isTargetChunk
-                          ? "border-[#C8754B] bg-[#E8F4F2]/80 ring-2 ring-[#C8754B]/30 shadow-sm"
-                          : "border-[#EAE2D9] bg-white hover:border-[#B4CDC7]"
+                          ? "border-[#C8754B] bg-[#F9EBE2]/80 ring-2 ring-[#C8754B]/30 shadow-sm"
+                          : "border-[#EAE2D9] bg-white hover:border-[#C8754B]/40"
                       }`}
                     >
                       <div className="mb-1.5 flex items-center justify-between text-xs text-[#786F68]">
@@ -721,7 +721,7 @@ export function SourceViewerPage() {
                   }}
                   className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                     isTarget
-                      ? "border-[#C8754B] bg-[#E8F4F2] font-semibold text-[#C8754B] shadow-2xs"
+                      ? "border-[#C8754B] bg-[#F9EBE2] font-semibold text-[#C8754B] shadow-2xs"
                       : c.page === selectedPage && !q.trim()
                         ? "border-[#EAE2D9] bg-[#F5F0EA] font-semibold text-[#231F1D]"
                         : "border-transparent bg-white text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]"
