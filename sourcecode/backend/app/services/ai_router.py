@@ -23,6 +23,7 @@ from app.services.llm_service import (
     is_conversational_query,
     stream_rag_answer,
 )
+from app.services.query_cache_service import query_answer_cache
 from app.services.reasoning_service import stream_autonomous_reasoning
 from app.services.retrieval_service import (
     search_relevant_chunks,
@@ -471,6 +472,28 @@ async def _retrieve_sources_parallel(
         record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
 
 
+def _is_query_cacheable(
+    *,
+    query: str,
+    mode: str,
+    intent_kind: str,
+    history: List[Dict[str, str]],
+    image_base64: Optional[str],
+    bypass_cache: bool,
+    should_web: bool,
+) -> bool:
+    if bypass_cache or history or image_base64:
+        return False
+    if intent_kind in _STREAM_DELEGATED_INTENTS or intent_kind == "chitchat":
+        return False
+    if should_web or (mode or "").lower() == "web":
+        return False
+    q_low = (query or "").lower()
+    if any(kw in q_low for kw in TIME_SENSITIVE_KEYWORDS):
+        return False
+    return bool((query or "").strip())
+
+
 async def answer_query(
     workspace_id: str,
     query: str,
@@ -484,6 +507,7 @@ async def answer_query(
     mode: str = "auto",
     reasoning_mode: Optional[str] = "auto",
     user_id: Optional[str] = None,
+    bypass_cache: bool = False,
 ) -> Dict[str, Any]:
     query = _sanitize_incoming_query(query)
     history = (history or [])[-8:]
@@ -566,7 +590,36 @@ async def answer_query(
     _, metrics_token = init_stage_metrics()
     t_total = time.perf_counter()
     selected_model = (VISION_MODEL if image_base64 else (model or DEFAULT_LLM_MODEL))
+    cacheable = _is_query_cacheable(
+        query=query,
+        mode=mode,
+        intent_kind=intent.kind,
+        history=history,
+        image_base64=image_base64,
+        bypass_cache=bypass_cache,
+        should_web=should_web,
+    )
+    cache_key = (
+        query_answer_cache.build_key(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            selected_document_id=selected_document_id,
+            document_ids=document_ids,
+            mode=mode,
+            model=selected_model,
+            reasoning_mode=reasoning_mode or "auto",
+            query=query,
+        )
+        if cacheable
+        else None
+    )
     try:
+        if cache_key is not None:
+            cached = query_answer_cache.get(cache_key)
+            if cached is not None:
+                cached["cache_hit"] = True
+                return cached
+
         local_sources, web_sources = await _retrieve_sources_parallel(
             workspace_id=workspace_id,
             query=query,
@@ -616,7 +669,10 @@ async def answer_query(
             "selected_document_id": selected_document_id,
             "web_search": network_status,
             "network_fallback": should_web and not web_sources and not is_chitchat,
+            "cache_hit": False,
         })
+        if cache_key is not None and str(result.get("answer") or "").strip():
+            query_answer_cache.set(cache_key, result)
         return result
     finally:
         metrics = get_stage_metrics()
@@ -651,6 +707,7 @@ async def stream_query(
     is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
     reasoning_mode: Optional[str] = "auto",
     user_id: Optional[str] = None,
+    bypass_cache: bool = False,
 ) -> AsyncGenerator[str, None]:
     query = _sanitize_incoming_query(query)
     history = (history or [])[-8:]
@@ -695,6 +752,49 @@ async def stream_query(
         is_chitchat = intent.kind == "chitchat"
         should_web, should_local = _resolve_routing_modes(mode, query, include_web)
         should_web_parallel = bool(should_web and intent.kind != "compose_document")
+        cacheable = _is_query_cacheable(
+            query=query,
+            mode=mode,
+            intent_kind=intent.kind,
+            history=history,
+            image_base64=image_base64,
+            bypass_cache=bypass_cache,
+            should_web=should_web_parallel,
+        )
+        cache_key = (
+            query_answer_cache.build_key(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                selected_document_id=selected_document_id,
+                document_ids=document_ids,
+                mode=mode,
+                model=selected_model,
+                reasoning_mode=reasoning_mode or "auto",
+                query=query,
+            )
+            if cacheable
+            else None
+        )
+        if cache_key is not None:
+            cached = query_answer_cache.get(cache_key)
+            if cached is not None:
+                cached_answer = str(cached.get("answer") or "")
+                cached_citations = cached.get("citations") or []
+                cached_model = str(cached.get("model_used") or selected_model)
+                cached_engine = str(cached.get("engine") or "query_cache")
+                if collector is not None:
+                    collector["full_answer"] = cached_answer
+                    collector["citations"] = cached_citations
+                    collector["model_used"] = cached_model
+                    collector["engine"] = cached_engine
+                    collector["cache_hit"] = True
+                if cached_citations:
+                    yield f"data: {json.dumps({'citations': cached_citations}, ensure_ascii=False)}\n\n"
+                if cached_answer:
+                    yield f"data: {json.dumps({'token': cached_answer, 'cache_hit': True}, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
         will_run_local = bool(
             should_local
             and not is_chitchat
@@ -778,6 +878,7 @@ async def stream_query(
             return
 
         task_tier = "fast" if reasoning_mode == "fast" else ("deep" if reasoning_mode == "deep" else "standard")
+        stream_collector = collector if collector is not None else {}
         t_llm = time.perf_counter()
         try:
             async for chunk in stream_rag_answer(
@@ -787,7 +888,7 @@ async def stream_query(
                 web_sources,
                 history=history,
                 image_base64=image_base64,
-                collector=collector,
+                collector=stream_collector,
                 is_disconnected=is_disconnected,
                 task_tier=task_tier,
                 user_id=user_id,
@@ -795,6 +896,27 @@ async def stream_query(
                 yield chunk
         finally:
             record_stage_latency("llm_ms", (time.perf_counter() - t_llm) * 1000.0)
+        if (
+            cache_key is not None
+            and not (is_disconnected and await is_disconnected())
+            and str(stream_collector.get("full_answer") or "").strip()
+        ):
+            query_answer_cache.set(
+                cache_key,
+                {
+                    "answer": str(stream_collector.get("full_answer") or ""),
+                    "citations": stream_collector.get("citations") or [],
+                    "model_used": stream_collector.get("model_used") or selected_model,
+                    "engine": stream_collector.get("engine") or "ollama_local",
+                    "workspace_id": workspace_id,
+                    "mode_requested": mode,
+                    "intent": intent.kind,
+                    "retrieval": "local" if local_sources else "no_matches",
+                    "selected_document_id": selected_document_id,
+                    "web_search": "not_requested",
+                    "network_fallback": False,
+                },
+            )
     finally:
         metrics = get_stage_metrics()
         if collector is not None:

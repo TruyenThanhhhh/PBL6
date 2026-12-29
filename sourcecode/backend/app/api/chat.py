@@ -86,6 +86,7 @@ class ChatQueryRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     image_base64: Optional[str] = Field(default=None, max_length=7_000_000)
     image_mime_type: Optional[Literal["image/png", "image/jpeg", "image/webp"]] = None
+    bypass_cache: bool = False
 
     @model_validator(mode="after")
     def validate_image_payload(self):
@@ -107,6 +108,7 @@ class ChatStreamRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     image_base64: Optional[str] = Field(default=None, max_length=7_000_000)
     image_mime_type: Optional[Literal["image/png", "image/jpeg", "image/webp"]] = None
+    bypass_cache: bool = False
 
     @model_validator(mode="after")
     def validate_image_payload(self):
@@ -413,6 +415,7 @@ async def stream_chat_knowledge_base(
                     is_disconnected=request.is_disconnected,
                     reasoning_mode=req.reasoning_mode or "auto",
                     user_id=user["id"],
+                    bypass_cache=req.bypass_cache,
                 ):
                     if chunk.strip() == "data: [DONE]":
                         elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
@@ -528,6 +531,7 @@ async def query_knowledge_base(
             mode=req.mode or "auto",
             reasoning_mode=req.reasoning_mode or "auto",
             user_id=user["id"],
+            bypass_cache=req.bypass_cache,
         )
     elapsed = round(max(0.01, time.perf_counter() - started_at), 2)
     result["latency_seconds"] = elapsed

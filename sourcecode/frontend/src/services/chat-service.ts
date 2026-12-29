@@ -228,6 +228,7 @@ export interface SendChatRequest {
   history?: Array<{ role: "user" | "assistant"; content: string }>
   imageBase64?: string
   imageMimeType?: "image/png" | "image/jpeg" | "image/webp"
+  bypassCache?: boolean
   signal?: AbortSignal
   onStreamChunk?: (partialContent: string) => void
   onStreamProgress?: (progress: StreamProgressPayload) => void
@@ -316,6 +317,7 @@ async function tryStreamOrQueryBackend(
       history: req.history?.length ? req.history.slice(-10) : undefined,
       image_base64: req.imageBase64 ?? undefined,
       image_mime_type: req.imageMimeType ?? undefined,
+      bypass_cache: req.bypassCache ? true : undefined,
     }),
     signal: req.signal,
   })
@@ -479,6 +481,7 @@ async function tryStreamOrQueryBackend(
       history: req.history?.length ? req.history.slice(-10) : undefined,
       image_base64: req.imageBase64 ?? undefined,
       image_mime_type: req.imageMimeType ?? undefined,
+      bypass_cache: req.bypassCache ? true : undefined,
     }),
     signal: req.signal,
   })

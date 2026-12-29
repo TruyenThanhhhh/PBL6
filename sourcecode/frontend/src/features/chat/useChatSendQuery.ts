@@ -213,6 +213,7 @@ export function useChatSendQuery({
         query: effectiveQuery,
         mode,
         reasoningMode,
+        bypassCache: Boolean(regenerateAssistantId),
         modelId: localLlmModel,
         backendOnline,
         contextDocuments: workspaceDocuments,

@@ -21,14 +21,20 @@ _VECTOR_CACHE_LOCK = threading.Lock()
 
 
 def invalidate_workspace_vector_cache(workspace_id: Optional[str] = None) -> None:
-    """Xóa bộ nhớ đệm ma trận vector của workspace khi có thay đổi tài liệu."""
+    """Xóa bộ nhớ đệm ma trận vector và tăng workspace_data_version để vô hiệu hóa query cache khi tài liệu thay đổi."""
     with _VECTOR_CACHE_LOCK:
         if workspace_id is None:
             _VECTOR_CACHE.clear()
-            return
-        keys = [k for k in _VECTOR_CACHE if k[1] == workspace_id]
-        for k in keys:
-            _VECTOR_CACHE.pop(k, None)
+        else:
+            keys = [k for k in _VECTOR_CACHE if k[1] == workspace_id]
+            for k in keys:
+                _VECTOR_CACHE.pop(k, None)
+    try:
+        from app.services.query_cache_service import query_answer_cache
+
+        query_answer_cache.bump_workspace_version(workspace_id)
+    except Exception:
+        logger.debug("Không thể đồng bộ workspace_data_version trong query_answer_cache", exc_info=True)
 
 
 def _cosine(left: List[float], right: List[float]) -> float:
@@ -100,7 +106,8 @@ def _get_workspace_vector_index(cursor: Any, workspace_id: str) -> Dict[str, Any
         if np is not None:
             vec = np.frombuffer(blob, dtype=np.float32, count=dims)
             v_norm = float(np.linalg.norm(vec))
-            norm_vec = (vec / v_norm).astype(np.float32) if v_norm > 0 else np.zeros(dims, dtype=np.float32)
+            # Chuẩn hóa L2 và nén sang float16 để giảm 50% RAM cho Vector Matrix Cache
+            norm_vec = (vec / v_norm).astype(np.float16) if v_norm > 0 else np.zeros(dims, dtype=np.float16)
         else:
             raw_list = unpack_vector(blob, dims)
             v_norm = math.sqrt(sum(x * x for x in raw_list))
@@ -115,7 +122,7 @@ def _get_workspace_vector_index(cursor: Any, workspace_id: str) -> Dict[str, Any
     buckets: Dict[int, Dict[str, Any]] = {}
     for dims, bucket in raw_buckets.items():
         if np is not None:
-            matrix = np.vstack(bucket["vecs"]).astype(np.float32)
+            matrix = np.vstack(bucket["vecs"])
             doc_ids_arr = np.asarray(bucket["doc_ids"], dtype=object)
             latest_arr = np.asarray(bucket["is_latest"], dtype=bool)
         else:
@@ -179,7 +186,7 @@ def _search_dense_candidates(
         if not np.any(mask):
             return []
         sub_indices = np.flatnonzero(mask)
-        scores = matrix[sub_indices] @ q_vec
+        scores = matrix[sub_indices].astype(np.float32, copy=False) @ q_vec
         for local_pos, orig_idx in enumerate(sub_indices):
             score = float(scores[local_pos])
             if score >= SIMILARITY_CUTOFF:
