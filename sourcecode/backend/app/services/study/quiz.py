@@ -25,6 +25,18 @@ from app.services.study.vocab_parser import _extract_vocab_entries
 
 logger = logging.getLogger(__name__)
 
+_ABSTENTION_OPTION_RE = re.compile(
+    r"(?i)(?:không\s+(?:có|được\s+đề\s+cập|đề\s+cập)|chưa\s+được\s+đề\s+cập)"
+    r".{0,80}(?:tài\s+liệu|đoạn\s+(?:này|nguồn)|nguồn)|"
+    r"(?:tài\s+liệu|đoạn\s+(?:này|nguồn)|nguồn)"
+    r".{0,80}(?:không\s+(?:có|được\s+đề\s+cập|đề\s+cập)|chưa\s+được\s+đề\s+cập)"
+)
+
+
+def _has_abstention_option(options: List[str]) -> bool:
+    """Nhận diện phương án kiểu từ chối thay vì một đáp án trắc nghiệm thực sự."""
+    return any(_ABSTENTION_OPTION_RE.search(option) for option in options)
+
 
 def _salvage_json_question_dicts(raw_text: str) -> List[Dict[str, Any]]:
     """Cứu dữ liệu các object câu hỏi hoàn chỉnh ngay cả khi chuỗi JSON bị cắt cụt ở cuối."""
@@ -155,6 +167,11 @@ def _extract_and_normalize_llm_questions(
                 cleaned_opts.append(opt_s)
         options = cleaned_opts[:4]
         if len(options) < 2:
+            continue
+
+        # Một số model đưa lựa chọn kiểu "Không có trong tài liệu" vào đề.
+        # Bỏ cả câu để bộ fallback sinh lại câu có các phương án trả lời thực sự.
+        if _has_abstention_option(options):
             continue
 
         ans_idx = _resolve_answer_index(q, options)
@@ -326,11 +343,10 @@ def _build_prose_grounded_questions(
     if len(statements) < 2:
         return []
 
-    stmt_texts = [s[0] for s in statements]
     fallback_distractors = [
-        "Thông tin này không được đề cập hoặc trái ngược với nội dung tài liệu nguồn.",
-        "Nội dung chỉ áp dụng ngoài phạm vi tài liệu đang xét.",
-        "Nhận định suy diễn không có bằng chứng trong các trang tài liệu.",
+        "Đoạn tài liệu khẳng định kết quả ngược lại với nhận định này.",
+        "Tài liệu quy nguyên nhân chính cho một yếu tố khác.",
+        "Nhận định này đảo ngược mối quan hệ giữa các ý trong tài liệu.",
     ]
 
     generated: List[Dict[str, Any]] = []
@@ -354,11 +370,7 @@ def _build_prose_grounded_questions(
         if prompt.lower() in existing_prompts:
             continue
 
-        other_pool = [
-            f"Không đề cập trong đoạn này: {t[:120]}"
-            for t in stmt_texts
-            if t.lower() != stmt.lower()
-        ] + fallback_distractors
+        other_pool = fallback_distractors
         distractors = _pick_distinct_distractors(other_pool, stmt, 3, i * 3 + 1)
         if len(distractors) < 3:
             continue
@@ -457,6 +469,8 @@ async def generate_ai_quiz(
         "Nhiệm vụ của bạn là đọc kỹ các đoạn nguồn [Nguồn 1], [Nguồn 2]... và soạn câu hỏi trắc nghiệm "
         "(Multiple Choice Questions) bằng tiếng Việt kiểm tra trực tiếp kiến thức/từ vựng có trong tài liệu.\n"
         "TUYỆT ĐỐI KHÔNG hỏi các câu ngoài phạm vi tài liệu nguồn, KHÔNG hỏi bằng tiếng Anh.\n\n"
+        "Mỗi lựa chọn phải là một phương án trả lời cụ thể. KHÔNG dùng lựa chọn kiểu "
+        "'Không có trong tài liệu', 'Không được đề cập' hoặc 'Không biết'. Nếu không đủ dữ kiện, hãy bỏ câu đó.\n\n"
         "BẠN PHẢI TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ DẠNG:\n"
         "{\n"
         '  "questions": [\n'
