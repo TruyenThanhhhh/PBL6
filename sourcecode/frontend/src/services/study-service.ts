@@ -549,7 +549,7 @@ export function generateStudyQuiz(
     prompt: `Theo tài liệu "${refDoc?.fileName ?? sourceLabel}", nội dung nào sau đây được đề cập chính xác (câu #${idx + 1})?`,
     options: [
       stmt.slice(0, 160),
-      "Thông tin không có trong tài liệu nguồn đang chọn",
+      "Đoạn văn nêu kết luận ngược lại với thông tin này",
       "Nội dung suy diễn ngoài phạm vi tài liệu",
       "Nhận định trái ngược với nội dung văn bản gốc",
     ],
