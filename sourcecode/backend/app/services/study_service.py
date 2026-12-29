@@ -54,6 +54,7 @@ from app.services.study.quiz import (
     _resolve_answer_index,
     _salvage_json_question_dicts,
     generate_ai_quiz,
+    stream_ai_quiz,
 )
 from app.services.study.summary import (
     _prepare_summary_prompts,
@@ -73,6 +74,7 @@ __all__ = [
     "generate_ai_summary",
     "stream_ai_summary",
     "generate_ai_quiz",
+    "stream_ai_quiz",
     "generate_ai_flashcards",
     "generate_ai_mindmap",
     "generate_ai_notes",

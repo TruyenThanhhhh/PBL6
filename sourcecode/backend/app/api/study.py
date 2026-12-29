@@ -28,6 +28,7 @@ from app.services.study_service import (
     generate_ai_mindmap,
     generate_ai_notes,
     generate_ai_plan,
+    stream_ai_quiz,
     stream_ai_summary,
 )
 
@@ -226,6 +227,51 @@ async def create_study_quiz(
             )
 
     return await _run_until_disconnect(request, _run())
+
+
+@router.post("/quiz/stream")
+async def create_study_quiz_stream(
+    req: StudyQuizRequest,
+    request: Request,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Stream tiến độ và từng lô câu hỏi Quiz theo thời gian thực (SSE).
+    """
+    _assert_study_access(req, user)
+
+    async def queued_quiz_stream():
+        reservation = ollama_queue.reserve()
+        try:
+            if reservation.queued:
+                yield format_sse_queue_event(reservation.position, stream_kind="quiz")
+            async with ollama_queue.acquire(
+                is_disconnected=request.is_disconnected,
+                reservation=reservation,
+            ):
+                async for chunk in stream_ai_quiz(
+                    workspace_id=req.workspace_id,
+                    document_id=req.document_id,
+                    document_ids=req.document_ids,
+                    difficulty=req.difficulty,
+                    question_count=req.question_count,
+                    focus_prompt=req.focus_prompt,
+                    model=req.model or DEFAULT_LLM_MODEL,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    yield chunk
+        finally:
+            ollama_queue.release_reservation(reservation)
+
+    return StreamingResponse(
+        queued_quiz_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/flashcards")

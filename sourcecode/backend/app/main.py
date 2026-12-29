@@ -17,7 +17,14 @@ from app.api.chat import router as chat_router
 from app.api.auth import router as auth_router
 from app.api.study import router as study_router
 from app.api.research import router as research_router
-from app.config import APP_SECRET_KEY, SESSION_HTTPS_ONLY, TRUSTED_HOSTS
+from app.config import (
+    APP_ENV,
+    APP_SECRET_KEY,
+    CORS_ALLOWED_ORIGINS,
+    DEFAULT_APP_SECRET_KEY,
+    SESSION_HTTPS_ONLY,
+    TRUSTED_HOSTS,
+)
 from app.observability import (
     RequestIdMiddleware,
     configure_structured_logging,
@@ -138,10 +145,22 @@ class _SSESafeGZipMiddleware:
 # Nén GZip payload JSON >= 1KB (bỏ qua SSE /stream)
 app.add_middleware(_SSESafeGZipMiddleware, minimum_size=1000)
 
-# CORS Middleware cho phép kết nối từ mọi frontend
+# Kiểm tra cấu hình bảo mật khóa bí mật khi khởi động
+if APP_SECRET_KEY == DEFAULT_APP_SECRET_KEY:
+    if APP_ENV == "production":
+        raise RuntimeError(
+            "APP_SECRET_KEY không được để giá trị mặc định trong môi trường production. "
+            "Vui lòng thiết lập biến môi trường APP_SECRET_KEY."
+        )
+    logger.warning(
+        "⚠️ APP_SECRET_KEY đang dùng giá trị mặc định cho môi trường dev. "
+        "Hãy cấu hình APP_SECRET_KEY riêng trước khi triển khai thực tế."
+    )
+
+# CORS Middleware giới hạn rõ danh sách origin hợp lệ khi bật allow_credentials=True
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

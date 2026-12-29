@@ -48,6 +48,11 @@ export function QuizSection({
   const [questionCount, setQuestionCount] = useState<number>(10)
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<number>(0)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [streamProgress, setStreamProgress] = useState<{
+    label: string
+    completed: number
+    total: number
+  } | null>(null)
   const quizAbortRef = useRef<AbortController | null>(null)
 
   // Danh sách bộ đề
@@ -233,12 +238,25 @@ export function QuizSection({
     }
 
     try {
+      setStreamProgress({
+        label: "Đang kết nối AI và trích xuất tài liệu...",
+        completed: 0,
+        total: questionCount,
+      })
       const generated = await generateStudyQuizAsync(
         ctx,
         difficulty,
         questionCount,
         usedFocus,
         controller.signal,
+        (prog) => {
+          if (controller.signal.aborted) return
+          setStreamProgress({
+            label: prog.label,
+            completed: prog.completed,
+            total: prog.total || questionCount,
+          })
+        },
       )
       if (controller.signal.aborted) return
 
@@ -291,6 +309,7 @@ export function QuizSection({
       if (quizAbortRef.current === controller) {
         quizAbortRef.current = null
         setIsGenerating(false)
+        setStreamProgress(null)
       }
     }
   }
@@ -417,10 +436,12 @@ export function QuizSection({
       timeLimitMinutes={timeLimitMinutes}
       onTimeLimitMinutesChange={setTimeLimitMinutes}
       isGenerating={isGenerating}
+      streamProgress={streamProgress}
       onCancelGenerate={() => {
         quizAbortRef.current?.abort()
         quizAbortRef.current = null
         setIsGenerating(false)
+        setStreamProgress(null)
         toast({ title: "Đã hủy tạo Quiz AI", tone: "info" })
       }}
       onGenerate={() => void runGenerateQuiz()}
