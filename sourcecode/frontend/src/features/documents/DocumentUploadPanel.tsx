@@ -546,7 +546,7 @@ export function DocumentUploadPanel({
 
                       {/* Tùy chọn nâng cấp phiên bản mới nếu trùng tên tài liệu đã có */}
                       {item.replaceDocumentId && item.uploadState === "staged" ? (
-                        <label className="mt-1.5 flex cursor-pointer items-center gap-2 rounded border border-[#DCE7E4] bg-[#F1F6F5] px-2 py-1 text-[11px] text-[#172B29]">
+                        <label className="mt-1.5 flex cursor-pointer items-center gap-2 rounded border border-[#EAE2D9] bg-[#F5F0EA] px-2 py-1 text-[11px] text-[#231F1D]">
                           <input
                             type="checkbox"
                             checked={Boolean(item.updateAsNewVersion)}
@@ -574,8 +574,8 @@ export function DocumentUploadPanel({
 
                       {/* Phụ đề trạng thái động khi đang xử lý */}
                       {isUploading && (
-                        <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#0F766E]">
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0F766E]" />
+                        <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#B4623B]">
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#B4623B]" />
                           <span className="truncate">{item.stageLabel || "Đang xử lý tài liệu trên máy chủ..."}</span>
                         </div>
                       )}
@@ -596,7 +596,7 @@ export function DocumentUploadPanel({
 
                     <div className="flex shrink-0 items-center gap-2">
                       {isUploading ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
+                        <Loader2 className="h-4 w-4 animate-spin text-[#B4623B]" />
                       ) : isDone ? (
                         <CheckCircle2 className="h-4 w-4 text-success" />
                       ) : null}
@@ -619,13 +619,13 @@ export function DocumentUploadPanel({
                         <span className="text-[11px] font-medium text-muted">
                           Tiến trình xử lý Hybrid RAG
                         </span>
-                        <span className="text-xs font-bold text-[#0F766E]">{item.progress}%</span>
+                        <span className="text-xs font-bold text-[#B4623B]">{item.progress}%</span>
                       </div>
 
                       {/* Thanh Progress Bar với gradient & animation mượt mà */}
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#E6F4F1]">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#F9EBE2]">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#14B8A6] transition-all duration-300 ease-out shadow-xs"
+                          className="h-full rounded-full bg-gradient-to-r from-[#B4623B] via-[#C8754B] to-[#E08D63] transition-all duration-300 ease-out shadow-xs"
                           style={{ width: `${Math.max(5, item.progress)}%` }}
                         />
                       </div>

@@ -1,33 +1,40 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
-  Activity,
-  ArrowRight,
+  ArrowUpRight,
   ArrowUpDown,
+  BookOpen,
+  Brain,
+  Check,
+  Clock,
+  Compass,
+  Cpu,
+  Database,
+  FileText,
+  Filter,
   FolderKanban,
-  Info,
+  GraduationCap,
   Layers,
+  LayoutGrid,
   Loader2,
-  LogOut,
   MessageSquare,
-  Moon,
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
-  Settings,
-  Sliders,
   Sparkles,
-  Sun,
   Trash2,
+  X,
 } from "lucide-react"
 import { ConfirmDialog, NameDialog } from "@/components/common/NameDialog"
+import { PebbleBrandMark, PebbleMascot } from "@/components/common/PebbleMascot"
+import { OllamaStatusPill, UserProfileMenu } from "@/components/layout/HeaderControls"
 import {
   DropdownMenu,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  Tooltip,
 } from "@/components/ui"
 import { useSystemStatus } from "@/hooks/useSystemStatus"
 import { useAuthSession } from "@/hooks/useAuthSession"
@@ -37,105 +44,127 @@ import {
   searchWorkspacesSemanticApi,
   updateWorkspaceApi,
 } from "@/services/api"
-import { logout } from "@/services/auth-service"
 import { useAppStore } from "@/store/app-store"
 import { formatBytes, greeting, relativeTime } from "@/utils/format"
 import { createQuickWorkspaceFlow, hasDuplicateName } from "@/features/workspaces/workspace-utils"
 import type { Workspace } from "@/types"
 import { cn } from "@/utils/cn"
 
-type SortOption = "updated" | "name" | "documents"
+type SortOption = "newest" | "oldest" | "name-asc" | "name-desc" | "documents"
+type DocFilterOption = "all" | "has-docs" | "empty"
 
-/* ============================================================================
-   BỘ ICON SVG TỐI GIẢN, CHUYÊN NGHIỆP (STROKE 1.65PX CHUẨN EDITORIAL / MOTIVO)
-============================================================================ */
-
-function IconStatWorkspace() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4.5 w-4.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="7.5" height="7.5" rx="2" />
-      <rect x="13.5" y="3" width="7.5" height="7.5" rx="2" />
-      <rect x="3" y="13.5" width="7.5" height="7.5" rx="2" />
-      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" />
-    </svg>
-  )
+const SORT_LABELS: Record<SortOption, string> = {
+  newest: "Mới nhất",
+  oldest: "Cũ nhất",
+  "name-asc": "Tên A–Z",
+  "name-desc": "Tên Z–A",
+  documents: "Nhiều tài liệu",
 }
 
-function IconStatDocuments() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4.5 w-4.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14.5 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6.5L14.5 2Z" />
-      <path d="M14 2v5h5" />
-      <path d="M9 13h6" />
-      <path d="M9 17h4" />
-    </svg>
-  )
+const DOC_FILTER_LABELS: Record<DocFilterOption, string> = {
+  all: "Tất cả",
+  "has-docs": "Có tài liệu",
+  empty: "Chưa có tài liệu",
 }
 
-function IconStatChunks() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4.5 w-4.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3 8.5 4.75L12 12.5 3.5 7.75 12 3Z" />
-      <path d="m3.5 12.25 8.5 4.75 8.5-4.75" />
-      <path d="m3.5 16.75 8.5 4.75 8.5-4.75" />
-    </svg>
-  )
+interface WorkspaceAccent {
+  emblemBg: string
+  emblemText: string
+  emblemBorder: string
+  emblemHover: string
+  accentLine: string
+  dot: string
+  hoverGlow: string
 }
 
-function IconStatStorage() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4.5 w-4.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-      <ellipse cx="12" cy="5" rx="8" ry="3" />
-      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
-      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
-    </svg>
-  )
+const WORKSPACE_ACCENTS: WorkspaceAccent[] = [
+  {
+    // Warm Terracotta (Brand core)
+    emblemBg: "bg-[#FDF1E8]",
+    emblemText: "text-[#C8754B]",
+    emblemBorder: "border-[#F1D8C5]",
+    emblemHover: "group-hover:border-[#C8754B] group-hover:bg-[#C8754B] group-hover:text-white",
+    accentLine: "bg-[#C8754B]",
+    dot: "bg-[#C8754B]",
+    hoverGlow: "group-hover:border-[#DFC2AE]",
+  },
+  {
+    // Warm Honey Amber
+    emblemBg: "bg-[#FCF4E3]",
+    emblemText: "text-[#B6781E]",
+    emblemBorder: "border-[#EFE0BC]",
+    emblemHover: "group-hover:border-[#C98A2B] group-hover:bg-[#C98A2B] group-hover:text-white",
+    accentLine: "bg-[#D19333]",
+    dot: "bg-[#D19333]",
+    hoverGlow: "group-hover:border-[#E6D0A3]",
+  },
+  {
+    // Muted Earthy Sage
+    emblemBg: "bg-[#EEF6F1]",
+    emblemText: "text-[#357A58]",
+    emblemBorder: "border-[#CEE3D7]",
+    emblemHover: "group-hover:border-[#3D8863] group-hover:bg-[#3D8863] group-hover:text-white",
+    accentLine: "bg-[#4A9470]",
+    dot: "bg-[#4A9470]",
+    hoverGlow: "group-hover:border-[#BDD8C9]",
+  },
+  {
+    // Dusty Slate Sky
+    emblemBg: "bg-[#EFF4FA]",
+    emblemText: "text-[#3D6A99]",
+    emblemBorder: "border-[#D0DFF0]",
+    emblemHover: "group-hover:border-[#4978AA] group-hover:bg-[#4978AA] group-hover:text-white",
+    accentLine: "bg-[#5584B5]",
+    dot: "bg-[#5584B5]",
+    hoverGlow: "group-hover:border-[#C0D3E8]",
+  },
+  {
+    // Soft Clay Plum
+    emblemBg: "bg-[#F6F0F9]",
+    emblemText: "text-[#7A5494]",
+    emblemBorder: "border-[#E3D3EC]",
+    emblemHover: "group-hover:border-[#855FA0] group-hover:bg-[#855FA0] group-hover:text-white",
+    accentLine: "bg-[#906BAA]",
+    dot: "bg-[#906BAA]",
+    hoverGlow: "group-hover:border-[#D6C2E3]",
+  },
+]
+
+function getWorkspaceAccent(category: string | undefined, index: number): WorkspaceAccent {
+  switch (category) {
+    case "Nghiên cứu":
+      return WORKSPACE_ACCENTS[0]
+    case "Ngoại ngữ":
+      return WORKSPACE_ACCENTS[1]
+    case "Đại học":
+      return WORKSPACE_ACCENTS[2]
+    case "Kỹ thuật":
+      return WORKSPACE_ACCENTS[3]
+    case "Dự án":
+      return WORKSPACE_ACCENTS[4]
+    default:
+      return WORKSPACE_ACCENTS[index % WORKSPACE_ACCENTS.length]
+  }
 }
 
 /**
- * Icon chuyên nghiệp cho từng thẻ Workspace (nét mảnh, hình học hiện đại)
+ * AI Knowledge Workspace emblem — avoids traditional folder look.
  */
-function WorkspaceGlyph({ category, index }: { category?: string; index: number }) {
-  const key = category || ["Dự án", "Kỹ thuật", "Nghiên cứu", "Đại học"][index % 4]
-  switch (key) {
+function AIWorkspaceEmblem({ category, index }: { category?: string; index: number }) {
+  switch (category) {
     case "Kỹ thuật":
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="16 18 22 12 16 6" />
-          <polyline points="8 6 2 12 8 18" />
-          <line x1="13.5" y1="4" x2="10.5" y2="20" />
-        </svg>
-      )
+      return <Cpu className="h-4.5 w-4.5" />
     case "Nghiên cứu":
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-          <path d="M8.5 11h5" />
-          <path d="M11 8.5v5" />
-        </svg>
-      )
+      return <Compass className="h-4.5 w-4.5" />
     case "Ngoại ngữ":
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a2.5 2.5 0 0 1 0-5H20" />
-          <path d="M8.5 7h7" />
-          <path d="M8.5 11h4" />
-        </svg>
-      )
+      return <BookOpen className="h-4.5 w-4.5" />
     case "Đại học":
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M2 6a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4a2 2 0 0 1-2-2V6Z" />
-          <path d="M22 6a2 2 0 0 0-2-2h-5a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h5a2 2 0 0 0 2-2V6Z" />
-        </svg>
-      )
-    default:
-      return (
-        <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.17a2 2 0 0 1 1.41.59l1.34 1.34a2 2 0 0 0 1.41.59H18.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z" />
-        </svg>
-      )
+      return <GraduationCap className="h-4.5 w-4.5" />
+    default: {
+      const icons = [Sparkles, Brain, Layers, BookOpen]
+      const Icon = icons[index % icons.length]
+      return <Icon className="h-4.5 w-4.5" />
+    }
   }
 }
 
@@ -154,14 +183,12 @@ export function WorkspaceHubPage() {
   const deleteWorkspace = useAppStore((s) => s.deleteWorkspace)
   const createConversation = useAppStore((s) => s.createConversation)
   const status = useAppStore((s) => s.status)
-  const theme = useAppStore((s) => s.theme)
-  const setTheme = useAppStore((s) => s.setTheme)
-  const localLlmModel = useAppStore((s) => s.localLlmModel)
   const toast = useAppStore((s) => s.toast)
 
-  // Search & Sort
+  // Search, Filter & Sort state
   const [searchQuery, setSearchQuery] = useState("")
-  const [sortOption, setSortOption] = useState<SortOption>("updated")
+  const [docFilter, setDocFilter] = useState<DocFilterOption>("all")
+  const [sortOption, setSortOption] = useState<SortOption>("newest")
   const [semanticResults, setSemanticResults] = useState<Workspace[] | null>(null)
   const [searchingSemantic, setSearchingSemantic] = useState(false)
 
@@ -206,19 +233,12 @@ export function WorkspaceHubPage() {
   const showSearchingSemantic =
     Boolean(searchQuery.trim() && authenticated && status.backendOnline && searchingSemantic)
 
-  // Calculate Metrics
+  // Compact Metrics (3 key stats)
   const totalDocs = useMemo(() => {
     const backendSum = workspaces.reduce((acc, w) => acc + (w.docCount ?? 0), 0)
     const hasBackendCounts = workspaces.some((w) => w.docCount !== undefined)
     return hasBackendCounts ? backendSum : documents.length
   }, [workspaces, documents.length])
-
-  const totalChunks = useMemo(
-    () => documents.reduce((acc, d) => acc + (d.totalChunks || 0), 0),
-    [documents],
-  )
-  const formattedChunks =
-    totalChunks >= 1000 ? `${(totalChunks / 1000).toFixed(1)}k` : `${totalChunks}`
 
   const totalSizeBytes = useMemo(
     () => documents.reduce((acc, d) => acc + (d.fileSize || 0), 0),
@@ -226,36 +246,62 @@ export function WorkspaceHubPage() {
   )
   const totalSizeDisplay = formatBytes(totalSizeBytes)
 
+  const hasActiveFilters = Boolean(searchQuery.trim()) || docFilter !== "all"
+
+  const resetAllFilters = () => {
+    setSearchQuery("")
+    setDocFilter("all")
+    setSemanticResults(null)
+    setSearchingSemantic(false)
+    searchInputRef.current?.focus()
+  }
+
   // Filtered and Sorted Workspaces
   const filteredWorkspaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (q && activeSemanticResults !== null) {
-      return activeSemanticResults
-    }
+    const baseList =
+      q && activeSemanticResults !== null
+        ? activeSemanticResults
+        : workspaces.filter((w) => {
+            if (!q) return true
+            const matchName = w.name.toLowerCase().includes(q)
+            const matchDesc = (w.description || "").toLowerCase().includes(q)
+            return matchName || matchDesc
+          })
 
-    const list = workspaces.filter((w) => {
-      if (q) {
-        const matchName = w.name.toLowerCase().includes(q)
-        const matchDesc = (w.description || "").toLowerCase().includes(q)
-        if (!matchName && !matchDesc) return false
+    const filtered = baseList.filter((w) => {
+      if (docFilter !== "all") {
+        const count = w.docCount ?? documents.filter((d) => d.workspaceId === w.id).length
+        if (docFilter === "has-docs" && count === 0) return false
+        if (docFilter === "empty" && count > 0) return false
       }
       return true
     })
 
-    return [...list].sort((a, b) => {
-      if (sortOption === "name") {
-        return a.name.localeCompare(b.name, "vi")
-      }
-      if (sortOption === "documents") {
-        const aDocs = a.docCount ?? documents.filter((d) => d.workspaceId === a.id).length
-        const bDocs = b.docCount ?? documents.filter((d) => d.workspaceId === b.id).length
-        return bDocs - aDocs
-      }
-      return b.updatedAt.localeCompare(a.updatedAt)
-    })
-  }, [workspaces, searchQuery, activeSemanticResults, sortOption, documents])
+    if (q && activeSemanticResults !== null && sortOption === "newest") {
+      return filtered
+    }
 
-  // Actions: Mở thẳng Workspace Studio (trung tâm là Chat AI)
+    return [...filtered].sort((a, b) => {
+      switch (sortOption) {
+        case "name-asc":
+          return a.name.localeCompare(b.name, "vi")
+        case "name-desc":
+          return b.name.localeCompare(a.name, "vi")
+        case "oldest":
+          return a.updatedAt.localeCompare(b.updatedAt)
+        case "documents": {
+          const aDocs = a.docCount ?? documents.filter((d) => d.workspaceId === a.id).length
+          const bDocs = b.docCount ?? documents.filter((d) => d.workspaceId === b.id).length
+          return bDocs - aDocs
+        }
+        default:
+          return b.updatedAt.localeCompare(a.updatedAt)
+      }
+    })
+  }, [workspaces, searchQuery, activeSemanticResults, docFilter, sortOption, documents])
+
+  // Actions: Enter Workspace Studio
   const handleEnterWorkspace = (w: Workspace, forceNewChat = false, silent = false) => {
     setCurrent(w.id)
     if (!silent) {
@@ -301,293 +347,131 @@ export function WorkspaceHubPage() {
       ? "Đã có không gian cùng tên."
       : null
 
+  const statItems = [
+    { label: "Workspace", value: String(workspaces.length), icon: LayoutGrid },
+    { label: "Tài liệu", value: String(totalDocs), icon: FileText },
+    { label: "Dung lượng", value: totalSizeDisplay, icon: Database },
+  ]
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F1F5F4] text-[#0B1716] antialiased selection:bg-[#BCECE0] selection:text-[#0B1716]">
+    <div className="flex min-h-screen flex-col bg-[#FAF8F5] font-sans text-[#231F1D] antialiased selection:bg-[#F5D5BE] selection:text-[#231F1D]">
       {/* =====================================================================
-          PHẦN 1: THANH DASHBOARD (TOP HEADER)
+          1. TOP HEADER — Minimal Warm Cream Bar
       ===================================================================== */}
       <header
-        className="sticky top-0 z-50 border-b border-[#D5E6E2] bg-white/90 backdrop-blur-md"
+        className="sticky top-0 z-50 border-b border-[#EAE2D9] bg-[#FAF8F5]/92 backdrop-blur-md"
         data-purpose="dashboard-top-bar"
       >
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          {/* Brand Logo kiểu Motivo */}
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <button
             type="button"
             onClick={() => navigate("/hub")}
-            className="group flex items-center gap-2.5 text-left"
+            className="group flex shrink-0 cursor-pointer items-center gap-2 text-left"
             aria-label="Trang chủ Workspace Hub"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0F766E] text-white shadow-xs transition-transform duration-200 group-hover:scale-105">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                className="h-4.5 w-4.5"
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 2.5v19M3.8 7.25l16.4 9.5M20.2 7.25l-16.4 9.5"
-                  stroke="currentColor"
-                  strokeWidth="2.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </span>
-            <span className="font-sans text-xl font-bold tracking-tight text-[#0B1716]">
-              motivo<span className="text-[#0D9488]">.</span>
+            <PebbleBrandMark className="h-6.5 w-6.5" />
+            <span className="text-[18px] font-extrabold tracking-[-0.03em] text-[#231F1D]">
+              motivo<span className="text-[#C8754B]">.</span>
             </span>
           </button>
 
-          {/* Right Controls: Ollama Status + New Workspace CTA + User Profile Dropdown */}
-          <div className="flex items-center gap-3">
-            {/* Trạng thái AI Local phản ánh đúng kết nối thực tế */}
-            {(() => {
-              const isOllamaOnline = Boolean(status.backendOnline && status.ollamaRunning)
-              const isBackendOnly = Boolean(status.backendOnline && !status.ollamaRunning)
-              const pillState = isOllamaOnline ? "online" : isBackendOnly ? "degraded" : "offline"
-              const label = isOllamaOnline
-                ? status.ollamaModels[0] ||
-                  (!localLlmModel || localLlmModel === "auto" ? "Tự động (Smart)" : localLlmModel)
-                : isBackendOnly
-                  ? "Chưa chạy"
-                  : "Ngoại tuyến"
-              return (
-                <button
-                  type="button"
-                  onClick={() => navigate("/settings?section=status")}
-                  data-ollama-state={pillState}
-                  aria-label={`Trạng thái Ollama: ${label}`}
-                  className={cn(
-                    "hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:flex",
-                    isOllamaOnline
-                      ? "border-[#CBE4DF] bg-[#F4FAF9] text-[#37524F] hover:border-[#0D9488]"
-                      : isBackendOnly
-                        ? "border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400"
-                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-400",
-                  )}
-                >
-                  <span className="relative flex h-2 w-2">
-                    {isOllamaOnline ? (
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    ) : null}
-                    <span
-                      className={cn(
-                        "relative inline-flex h-2 w-2 rounded-full",
-                        isOllamaOnline
-                          ? "bg-[#10B981]"
-                          : isBackendOnly
-                            ? "bg-amber-500"
-                            : "bg-slate-400",
-                      )}
-                    />
-                  </span>
-                  <span className="text-[11px] opacity-80">Ollama:</span>
-                  <span className="font-mono text-[11px] font-semibold">
-                    {label}
-                  </span>
-                </button>
-              )
-            })()}
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <OllamaStatusPill />
 
-            {/* Nút tạo Workspace mới kiểu pill đen đặc trưng của Motivo */}
             <button
               type="button"
               disabled={creatingWs}
               onClick={() => void handleQuickCreateWorkspace()}
-              className="group inline-flex items-center gap-2.5 rounded-full bg-[#0B1315] py-1.5 pr-2 pl-4 text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#0F766E] disabled:opacity-60"
+              aria-label="Tạo nhanh workspace"
+              className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#231F1D] px-2.5 text-xs font-semibold text-[#FAF8F5] shadow-[0_2px_10px_-3px_rgba(35,31,29,0.3)] transition-colors duration-200 hover:bg-[#C8754B] disabled:opacity-60 sm:px-3.5"
             >
-              <span>{creatingWs ? "Đang tạo..." : "Workspace mới"}</span>
-              <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/25 transition-transform group-hover:rotate-90">
-                {creatingWs ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-              </span>
+              {creatingWs ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5 transition-transform duration-200 group-hover:rotate-90" />
+              )}
+              <span className="hidden sm:inline">{creatingWs ? "Đang tạo..." : "Workspace mới"}</span>
             </button>
 
-            {/* Droplist Hồ sơ người dùng (Tích hợp Cài đặt hệ thống) */}
-            <DropdownMenu
-              align="end"
-              trigger={
-                <button
-                  type="button"
-                  className="flex items-center gap-2 rounded-full border border-[#CBE4DF] bg-white p-1 pr-3 text-left shadow-2xs transition-colors hover:border-[#0D9488]/50 hover:bg-[#F4FAF9]"
-                  title="Hồ sơ & Cài đặt hệ thống"
-                >
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0F766E] text-xs font-bold text-white">
-                    {(user?.name || user?.email || "KH").slice(0, 2).toUpperCase()}
-                  </div>
-                  <span className="hidden max-w-[140px] truncate text-xs font-semibold text-[#0B1716] sm:inline">
-                    {user?.name || (authenticated ? "Tài khoản" : "Khách")}
-                  </span>
-                </button>
-              }
-            >
-              <DropdownMenuLabel>
-                {authenticated
-                  ? `${user?.name || user?.email} · Đã đăng nhập`
-                  : "Chưa đăng nhập · Dữ liệu mô phỏng"}
-              </DropdownMenuLabel>
-              {authenticated ? (
-                <DropdownMenuItem
-                  icon={<Settings className="h-3.5 w-3.5" />}
-                  onClick={() => navigate("/settings")}
-                >
-                  Cài đặt tài khoản
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem
-                  icon={<Settings className="h-3.5 w-3.5" />}
-                  onClick={() => navigate("/login")}
-                >
-                  Đăng nhập / Đăng ký
-                </DropdownMenuItem>
-              )}
-
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Cài đặt hệ thống</DropdownMenuLabel>
-              <DropdownMenuItem
-                icon={<Activity className="h-3.5 w-3.5" />}
-                onClick={() => navigate("/settings?section=status")}
-              >
-                Trạng thái hệ thống &amp; AI
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                icon={<Sliders className="h-3.5 w-3.5" />}
-                onClick={() => navigate("/settings")}
-              >
-                Cấu hình mô hình LLM &amp; RAG
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                icon={<Layers className="h-3.5 w-3.5" />}
-                onClick={() => navigate("/design-system")}
-              >
-                Giao diện &amp; Design System
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                icon={
-                  theme === "dark" ? (
-                    <Sun className="h-3.5 w-3.5" />
-                  ) : (
-                    <Moon className="h-3.5 w-3.5" />
-                  )
-                }
-                onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              >
-                {theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-              </DropdownMenuItem>
-              {authenticated ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    icon={<LogOut className="h-3.5 w-3.5" />}
-                    onClick={async () => {
-                      const revoked = await logout()
-                      navigate("/login")
-                      if (!revoked) toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
-                    }}
-                  >
-                    Đăng xuất
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenu>
+            <UserProfileMenu />
           </div>
         </div>
       </header>
 
       {/* =====================================================================
-          PHẦN 2: KHUNG CHÀO MỪNG (TRÁI) & 4 Ô THỐNG KÊ HÌNH VUÔNG 2x2 (PHẢI)
-          Giữ nguyên chiều cao vùng nền như cũ, tăng nhẹ kích thước 4 ô thống kê
+          2. WELCOME HERO SECTION — Prominent Warm Cream-to-Terracotta Gradient,
+             Bold Greeting + Highlighted Username, 3 Compact Stat Cards & 3D Mascot
       ===================================================================== */}
       <section
-        className="relative flex min-h-[212px] items-center overflow-hidden border-b border-[#D2E5E1] bg-gradient-to-br from-[#DCF2EE] via-[#E8F6F3] to-[#DFF0FA] py-8"
+        className="mx-auto w-full max-w-6xl px-4 pt-6 sm:px-6"
         data-purpose="hero-and-metrics-section"
       >
-        {/* Hiệu ứng ánh sáng nền kiểu Motivo */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-20 left-1/3 h-72 w-72 rounded-full bg-[#99F6E4]/40 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute right-10 bottom-0 h-64 w-64 rounded-full bg-[#BAE6FD]/45 blur-3xl"
-        />
+        <div className="group/hero relative overflow-hidden rounded-[28px] border border-[#EADBD0] bg-gradient-to-br from-[#FFFDFB] via-[#FAF2E8] to-[#F3D8C0]/80 px-6 py-6 ring-1 ring-inset ring-white/75 shadow-[0_18px_46px_-24px_rgba(168,82,42,0.24)] sm:px-9 sm:py-7">
+          {/* Subtle decorative architectural depth & warm ambient glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-20 right-12 h-64 w-64 rounded-full bg-[#E8A57B]/25 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -bottom-20 h-60 w-60 rounded-full border border-[#E5C6B0]/55 bg-[#F6E4D4]/55"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-5 right-36 hidden h-28 w-28 rounded-full border border-white/60 bg-white/25 lg:block"
+          />
 
-        <div className="relative mx-auto w-full max-w-6xl px-6">
-          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
-            {/* Bên trái: Lời chào với Tên nổi bật + Slogan ngắn gọn */}
-            <div className="space-y-3.5 lg:col-span-7">
-              <h1 className="font-editorial-serif text-4xl leading-[1.15] font-medium tracking-tight text-[#0B1716] sm:text-5xl">
+          <div className="relative z-10 grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+            {/* Left: Bold Greeting, Highlighted Username & 3 Elegant Compact Stat Cards */}
+            <div className="min-w-0 lg:col-span-8">
+              <h1 className="text-[26px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#231F1D] sm:text-[32px] lg:text-[36px]">
                 {greeting()},{" "}
-                <span className="bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#0284C7] bg-clip-text font-semibold italic text-transparent underline decoration-[#0D9488]/35 decoration-2 underline-offset-8">
-                  {user?.name || "bạn"}
+                <span className="relative inline-block">
+                  <span className="bg-gradient-to-r from-[#C8754B] via-[#D87C48] to-[#A44A22] bg-clip-text text-transparent">
+                    {user?.name || "bạn"}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full bg-gradient-to-r from-[#C8754B]/65 via-[#E5A078]/45 to-transparent"
+                  />
                 </span>
               </h1>
 
-              <p className="max-w-lg text-base font-medium leading-relaxed text-[#2C4A47] sm:text-lg">
-                Không gian tri thức tách biệt — Tập trung tối đa, hiệu quả vượt trội.
+              <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-[#6E655F]">
+                Không gian tri thức AI cá nhân — nơi tài liệu, ghi chú và hội thoại kết nối mượt mà.
               </p>
+
+              {/* 3 Elegant Compact Stat Cards */}
+              <div className="mt-5 grid max-w-lg grid-cols-3 gap-2.5 sm:gap-3">
+                {statItems.map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="flex min-w-0 items-center gap-2.5 rounded-2xl border border-white/90 bg-white/85 px-3 py-2.5 shadow-[0_6px_18px_-10px_rgba(35,31,29,0.12)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-white sm:gap-3 sm:px-3.5"
+                  >
+                    <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE9DA] to-[#F6CFB4] text-[#B55B31] sm:flex">
+                      <stat.icon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-[17px] leading-tight font-extrabold tracking-tight text-[#231F1D] tabular-nums sm:text-[18px]">
+                        {stat.value}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-medium text-[#786F68]">
+                        {stat.label}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
 
-            {/* Bên phải: 4 ô thống kê 2x2 được tăng kích thước vừa vặn, cân đối */}
-            <div className="grid w-full max-w-[376px] grid-cols-2 gap-3 lg:col-span-5 lg:ml-auto">
-              {/* Ô 1: Workspace */}
-              <div className="flex items-center gap-3.5 rounded-2xl border border-white/95 bg-white/92 px-4 py-3 shadow-[0_6px_20px_-6px_rgba(11,35,32,0.06)] backdrop-blur-xs">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#DFF5F0] text-[#0F766E]">
-                  <IconStatWorkspace />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-sans text-lg leading-tight font-bold text-[#0B1716] sm:text-[19px]">
-                    {workspaces.length}
-                  </div>
-                  <div className="mt-0.5 truncate text-xs font-medium text-[#5C7875]">
-                    Workspace
-                  </div>
-                </div>
-              </div>
-
-              {/* Ô 2: Tài liệu */}
-              <div className="flex items-center gap-3.5 rounded-2xl border border-white/95 bg-white/92 px-4 py-3 shadow-[0_6px_20px_-6px_rgba(11,35,32,0.06)] backdrop-blur-xs">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E0F2FE] text-[#0284C7]">
-                  <IconStatDocuments />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-sans text-lg leading-tight font-bold text-[#0B1716] sm:text-[19px]">
-                    {totalDocs}
-                  </div>
-                  <div className="mt-0.5 truncate text-xs font-medium text-[#5C7875]">
-                    Tài liệu
-                  </div>
-                </div>
-              </div>
-
-              {/* Ô 3: Chunks */}
-              <div className="flex items-center gap-3.5 rounded-2xl border border-white/95 bg-white/92 px-4 py-3 shadow-[0_6px_20px_-6px_rgba(11,35,32,0.06)] backdrop-blur-xs">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5]">
-                  <IconStatChunks />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-sans text-lg leading-tight font-bold text-[#0B1716] sm:text-[19px]">
-                    {formattedChunks}
-                  </div>
-                  <div className="mt-0.5 truncate text-xs font-medium text-[#5C7875]">
-                    Chunks
-                  </div>
-                </div>
-              </div>
-
-              {/* Ô 4: Bộ nhớ */}
-              <div className="flex items-center gap-3.5 rounded-2xl border border-white/95 bg-white/92 px-4 py-3 shadow-[0_6px_20px_-6px_rgba(11,35,32,0.06)] backdrop-blur-xs">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#CCFBF1] text-[#0F766E]">
-                  <IconStatStorage />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate font-sans text-lg leading-tight font-bold text-[#0B1716] sm:text-[19px]">
-                    {totalSizeDisplay}
-                  </div>
-                  <div className="mt-0.5 truncate text-xs font-medium text-[#5C7875]">
-                    Bộ nhớ
-                  </div>
-                </div>
+            {/* Right: Cute 3D Clay Mascot Companion */}
+            <div className="hidden items-center justify-end lg:col-span-4 lg:flex">
+              <div className="relative flex items-center justify-center pr-2">
+                <div
+                  aria-hidden="true"
+                  className="absolute h-40 w-44 rounded-[58%_42%_52%_48%/48%_56%_44%_52%] bg-[#F4DFCC]/70"
+                />
+                <PebbleMascot mood="wave" size="lg" className="relative z-10 h-44 w-48" />
               </div>
             </div>
           </div>
@@ -595,33 +479,36 @@ export function WorkspaceHubPage() {
       </section>
 
       {/* =====================================================================
-          PHẦN 3: CÁC WORKSPACE GẦN ĐÂY (RECENT WORKSPACES SECTION)
-          Thiết kế chuyên nghiệp chuẩn SaaS (Linear / Motivo):
-          - Icon vector nét mảnh tinh tế, không dùng khối màu AI lòe loẹt
-          - Khoảng cách chữ (Typography & Spacing) chặt chẽ, dễ đọc
+          3. AI KNOWLEDGE WORKSPACES — Clean Toolbar + Minimal Modern AI Cards
       ===================================================================== */}
       <main
-        className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-6 py-10"
+        className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 py-6 sm:px-6 sm:py-7"
         data-purpose="recent-workspaces-section"
       >
-        {/* Header của Phần 3 + Thanh Tìm kiếm & Sắp xếp */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
-            <h2 className="font-editorial-serif text-2xl font-medium text-[#0B1716] sm:text-[28px]">
-              Không gian làm việc gần đây
+        {/* Header Row + Unified Minimal Toolbar */}
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[#231F1D] sm:text-[20px]">
+              Không gian làm việc
             </h2>
-            <span className="rounded-full bg-[#DFF5F0] px-2.5 py-0.5 text-xs font-bold text-[#0F766E]">
-              {filteredWorkspaces.length}
+            <span className="rounded-full bg-[#F5EBE2] px-2.5 py-0.5 text-xs font-semibold text-[#B4623B] tabular-nums">
+              {hasActiveFilters
+                ? `${filteredWorkspaces.length}/${workspaces.length}`
+                : filteredWorkspaces.length}
             </span>
           </div>
 
-          {/* Thanh Tìm kiếm & Nút Sắp xếp */}
-          <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
-            <div className="relative flex w-full items-center gap-2 rounded-full border border-[#C8DED9] bg-white px-4 py-2 shadow-2xs transition-all focus-within:border-[#0F766E] focus-within:ring-2 focus-within:ring-[#0F766E]/15 sm:w-72">
+          {/* Unified Clean Toolbar: Search + Filter + Sort */}
+          <div
+            className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#EAE2D9] bg-white p-1.5 shadow-[0_2px_10px_-6px_rgba(35,31,29,0.06)] sm:flex-nowrap"
+            role="toolbar"
+            aria-label="Tìm kiếm, lọc và sắp xếp Workspace"
+          >
+            <div className="relative flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-xl bg-[#FAF8F5] px-3 transition-all focus-within:bg-white focus-within:ring-2 focus-within:ring-[#C8754B]/18 sm:w-56 sm:flex-none">
               {showSearchingSemantic ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#0F766E]" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C8754B]" />
               ) : (
-                <Search className="h-4 w-4 shrink-0 text-[#647D7A]" />
+                <Search className="h-3.5 w-3.5 shrink-0 text-[#8D837B]" />
               )}
               <input
                 ref={searchInputRef}
@@ -634,240 +521,358 @@ export function WorkspaceHubPage() {
                     setSearchingSemantic(false)
                   }
                 }}
-                className="w-full border-none bg-transparent font-sans text-xs text-[#0B1716] placeholder-[#7A9490] outline-none focus:ring-0"
+                className="w-full border-none bg-transparent text-xs text-[#231F1D] placeholder-[#968C84] outline-none focus:ring-0"
                 placeholder="Tìm kiếm Workspace..."
                 type="text"
               />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("")
+                    setSemanticResults(null)
+                    setSearchingSemantic(false)
+                    searchInputRef.current?.focus()
+                  }}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="cursor-pointer rounded-full p-0.5 text-[#8D837B] transition-colors hover:bg-[#EFE8DF] hover:text-[#231F1D]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
             </div>
+
+            <div className="hidden h-4 w-px bg-[#EAE2D9] sm:block" />
 
             <DropdownMenu
               align="end"
               trigger={
                 <button
                   type="button"
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[#C8DED9] bg-white px-3.5 py-2 text-xs font-semibold text-[#233D3A] shadow-2xs transition hover:border-[#0F766E] hover:bg-[#F4FAF9]"
+                  className={cn(
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors",
+                    docFilter !== "all"
+                      ? "bg-[#FDF1E8] text-[#A8522A]"
+                      : "text-[#5C544E] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
+                  )}
+                  aria-label={`Lọc tài liệu: ${DOC_FILTER_LABELS[docFilter]}`}
                 >
-                  <ArrowUpDown className="h-3.5 w-3.5 text-[#0F766E]" />
-                  <span>
-                    {sortOption === "updated"
-                      ? "Cập nhật gần nhất"
-                      : sortOption === "name"
-                        ? "Tên A-Z"
-                        : "Số tài liệu"}
-                  </span>
+                  <Filter className="h-3.5 w-3.5 text-[#C8754B]" />
+                  <span>{docFilter === "all" ? "Lọc" : DOC_FILTER_LABELS[docFilter]}</span>
                 </button>
               }
             >
-              <DropdownMenuItem onClick={() => setSortOption("updated")}>
-                Cập nhật gần nhất
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setSortOption("name")}>
-                Tên A-Z
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setSortOption("documents")}>
-                Nhiều tài liệu nhất
-              </DropdownMenuItem>
+              <DropdownMenuLabel>Tài liệu trong Workspace</DropdownMenuLabel>
+              {(Object.keys(DOC_FILTER_LABELS) as DocFilterOption[]).map((opt) => (
+                <DropdownMenuItem
+                  key={opt}
+                  icon={
+                    <Check
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        docFilter === opt ? "text-[#C8754B]" : "opacity-0",
+                      )}
+                    />
+                  }
+                  onClick={() => setDocFilter(opt)}
+                >
+                  {DOC_FILTER_LABELS[opt]}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenu>
+
+            <DropdownMenu
+              align="end"
+              trigger={
+                <button
+                  type="button"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-[#5C544E] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                  aria-label={`Sắp xếp: ${SORT_LABELS[sortOption]}`}
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5 text-[#C8754B]" />
+                  <span className="text-[#8D837B]">Sắp xếp:</span>
+                  <span className="text-[#231F1D]">{SORT_LABELS[sortOption]}</span>
+                </button>
+              }
+            >
+              <DropdownMenuLabel>Sắp xếp theo</DropdownMenuLabel>
+              {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
+                <DropdownMenuItem
+                  key={opt}
+                  icon={
+                    <Check
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        sortOption === opt ? "text-[#C8754B]" : "opacity-0",
+                      )}
+                    />
+                  }
+                  onClick={() => setSortOption(opt)}
+                >
+                  {SORT_LABELS[opt]}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenu>
+
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                title="Đặt lại bộ lọc"
+                aria-label="Đặt lại bộ lọc"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2 text-xs font-semibold text-[#C8754B] transition-colors hover:bg-[#FDF0E7]"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            ) : null}
           </div>
         </div>
 
-        {/* Lưới thẻ Workspace chuyên nghiệp */}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        {/* Empty Filter / Search State */}
+        {hasActiveFilters && !showSearchingSemantic && filteredWorkspaces.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-[#EAE2D9] bg-white px-6 py-12 text-center">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDF2EA] text-[#C8754B]">
+              <Search className="h-4.5 w-4.5" />
+            </div>
+            <h3 className="text-[15px] font-bold text-[#231F1D]">
+              Không tìm thấy Workspace phù hợp
+            </h3>
+            <p className="mt-1 max-w-sm text-[13px] text-[#786F68]">
+              {searchQuery.trim()
+                ? `Không có kết quả cho “${searchQuery.trim()}”. Thử từ khóa khác hoặc đặt lại bộ lọc.`
+                : "Thử thay đổi bộ lọc trạng thái tài liệu để xem các không gian khác."}
+            </p>
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="mt-4 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#DDD3C7] bg-white px-4 text-xs font-semibold text-[#231F1D] transition-colors hover:border-[#231F1D] hover:bg-[#F5F0EA]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Đặt lại bộ lọc</span>
+            </button>
+          </div>
+        ) : null}
+
+        {/* Balanced AI Workspace Grid: 3 cols Desktop, 2 Tablet, 1 Mobile */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
           {filteredWorkspaces.map((w, idx) => {
             const wsDocs = documents.filter((d) => d.workspaceId === w.id)
             const wsConvs = conversations.filter((c) => c.workspaceId === w.id)
             const docCount = w.docCount ?? wsDocs.length
             const convCount = w.conversationCount ?? wsConvs.length
+            const accent = getWorkspaceAccent(w.category, idx)
 
             return (
               <article
                 key={w.id}
                 className={cn(
-                  "group relative flex flex-col justify-between rounded-2xl border border-[#CEDFD9] bg-white p-5",
-                  "shadow-[0_4px_20px_-4px_rgba(11,25,23,0.06),0_1px_3px_rgba(11,25,23,0.03)]",
-                  "transition-all duration-200 hover:z-20 focus-within:z-20 hover:-translate-y-1 hover:border-[#0F766E]/60 hover:shadow-[0_16px_36px_-10px_rgba(15,118,110,0.16)]",
-                  "focus-within:ring-2 focus-within:ring-[#0F766E]/40",
+                  "group relative flex h-full min-h-[208px] flex-col rounded-2xl border border-[#EAE2D9] bg-white",
+                  "shadow-[0_1px_2px_rgba(35,31,29,0.03),0_8px_20px_-14px_rgba(35,31,29,0.08)]",
+                  "transition-[transform,box-shadow,border-color] duration-250 ease-out hover:z-20 focus-within:z-20 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-18px_rgba(35,31,29,0.18)]",
+                  accent.hoverGlow,
                 )}
               >
-                <div>
-                  {/* Hàng trên: Icon nét mảnh tinh tế + Tên Workspace & Icon (i) mô tả + Menu 3 chấm */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5E8E3] bg-[#F2F9F7] text-[#0F6E66] transition-colors duration-200 group-hover:border-[#0B1315] group-hover:bg-[#0B1315] group-hover:text-white">
-                        <WorkspaceGlyph category={w.category} index={idx} />
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "pointer-events-none absolute inset-x-4 top-0 z-10 h-[2.5px] rounded-full opacity-35 transition-opacity duration-250 group-hover:opacity-100",
+                    accent.accentLine,
+                  )}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => handleEnterWorkspace(w, false)}
+                  aria-label={`Mở không gian làm việc ${w.name}`}
+                  className="flex h-full min-h-[208px] w-full cursor-pointer flex-col rounded-2xl p-5 text-left focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  <div className="flex w-full items-center justify-between gap-2 pr-7">
+                    <div className="relative">
+                      <div
+                        className={cn(
+                          "flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200",
+                          accent.emblemBg,
+                          accent.emblemText,
+                          accent.emblemBorder,
+                          accent.emblemHover,
+                        )}
+                      >
+                        <AIWorkspaceEmblem category={w.category} index={idx} />
                       </div>
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <h3 className="min-w-0 truncate text-[15px] sm:text-[16px] leading-snug font-bold tracking-[-0.01em] text-[#0B1716] transition-colors group-hover:text-[#0F766E]">
-                            <button
-                              type="button"
-                              onClick={() => handleEnterWorkspace(w, false)}
-                              aria-label={`Mở không gian làm việc ${w.name}`}
-                              className="max-w-full cursor-pointer truncate text-left focus:outline-none focus-visible:underline after:absolute after:inset-0 after:z-0 after:rounded-2xl after:content-['']"
-                            >
-                              {w.name}
-                            </button>
-                          </h3>
-                          <span className="relative z-10 inline-flex shrink-0">
-                            <Tooltip
-                              side="bottom"
-                              content={
-                                w.description ||
-                                "Chưa có mô tả. Tải tài liệu lên để AI tự động tạo mô tả."
-                              }
-                              className="w-64 max-w-[75vw] whitespace-normal rounded-lg px-3 py-2 text-left text-[11.5px] leading-relaxed font-normal shadow-lg"
-                            >
-                              <button
-                                type="button"
-                                aria-label={`Xem mô tả workspace ${w.name}`}
-                                className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full text-[#7A9490] transition-colors hover:bg-[#E6F4F1] hover:text-[#0F766E] focus:outline-hidden"
-                              >
-                                <Info className="h-3.5 w-3.5" />
-                              </button>
-                            </Tooltip>
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-[#6E8582]">
-                          Cập nhật {relativeTime(w.updatedAt)}
-                        </span>
-                      </div>
+                      {docCount > 0 ? (
+                        <span
+                          title="Đã có tri thức sẵn sàng hỏi đáp AI"
+                          className={cn(
+                            "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white",
+                            accent.dot,
+                          )}
+                        />
+                      ) : null}
                     </div>
 
-                    <div className="relative z-10">
-                      <DropdownMenu
-                        align="end"
-                        trigger={
-                          <button
-                            type="button"
-                            className="rounded-lg p-1.5 text-[#7A9490] transition hover:bg-[#EFF6F5] hover:text-[#0B1716]"
-                            title="Tùy chọn"
-                            aria-label={`Tùy chọn cho ${w.name}`}
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        }
-                      >
-                        <DropdownMenuItem
-                          icon={<FolderKanban className="h-3.5 w-3.5" />}
-                          onClick={() => handleEnterWorkspace(w, false)}
-                        >
-                          Mở Workspace
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          icon={<MessageSquare className="h-3.5 w-3.5" />}
-                          onClick={() => handleEnterWorkspace(w, true)}
-                        >
-                          Hỏi đáp AI trong workspace
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => setEditTarget(w)}
-                        >
-                          Đổi tên &amp; mô tả
-                        </DropdownMenuItem>
-                        {authenticated && docCount > 0 ? (
-                          <DropdownMenuItem
-                            icon={<Sparkles className="h-3.5 w-3.5" />}
-                            onClick={async () => {
-                              toast({
-                                title: "AI đang phân tích tài liệu...",
-                                description: `Đang tổng hợp tiêu đề & mô tả cho "${w.name}".`,
-                                tone: "info",
-                              })
-                              try {
-                                const res = await generateWorkspaceMetadataApi(w.id)
-                                if (res.workspace) {
-                                  mergeWorkspaces([res.workspace])
-                                  setSemanticResults((prev) =>
-                                    prev
-                                      ? prev.map((item) => (item.id === w.id ? res.workspace! : item))
-                                      : null,
-                                  )
-                                  toast({
-                                    title: res.source === "ai" ? "Đã cập nhật bằng AI" : "Đã cập nhật metadata",
-                                    description: res.workspace.name,
-                                    tone: res.source === "ai" ? "success" : "warning",
-                                  })
-                                }
-                              } catch (err) {
-                                toast({
-                                  title: "Không thể tạo lại mô tả AI",
-                                  description: err instanceof Error ? err.message : "Lỗi kết nối backend",
-                                  tone: "error",
-                                })
-                              }
-                            }}
-                          >
-                            Tạo lại tiêu đề &amp; mô tả AI
-                          </DropdownMenuItem>
-                        ) : null}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          tone="danger"
-                          icon={<Trash2 className="h-3.5 w-3.5" />}
-                          onClick={() => setDeleteTarget(w)}
-                        >
-                          Xóa workspace
-                        </DropdownMenuItem>
-                      </DropdownMenu>
-                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#8D837B]">
+                      <Clock className="h-3 w-3 opacity-75" />
+                      {relativeTime(w.updatedAt)}
+                    </span>
                   </div>
 
-                  {/* Mô tả với khoảng cách chuẩn xác */}
-                  <div className="mt-3.5">
-                    <p className="line-clamp-2 min-h-[38px] text-[13px] leading-[1.55] text-[#526B68]">
-                      {w.description || "Không gian làm việc với tài liệu và trợ lý RAG."}
+                  <div className="mt-4 w-full flex-1">
+                    <h3
+                      className="truncate text-[16.5px] leading-snug font-bold tracking-[-0.02em] text-[#231F1D] transition-colors duration-200 group-hover:text-[#B4623B]"
+                      title={w.name}
+                    >
+                      {w.name}
+                    </h3>
+                    <p
+                      className="mt-1.5 line-clamp-2 min-h-[42px] text-[13px] leading-[1.6] text-[#6E655F]"
+                      title={w.description || undefined}
+                    >
+                      {w.description || "Không gian tri thức AI độc lập cho tài liệu và hội thoại chuyên sâu."}
                     </p>
                   </div>
-                </div>
 
-                {/* Chân thẻ: Thông số gọn sạch bên trái + Nút "Mở" bên phải */}
-                <div className="mt-5 flex items-center justify-between border-t border-[#EBF2F0] pt-3.5">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[#526B68]">
-                    <span>{docCount} tài liệu</span>
-                    <span className="text-[#CBDAD7]">&bull;</span>
-                    <span>{convCount} hội thoại</span>
+                  <div className="mt-4 flex w-full items-center justify-between gap-2 border-t border-[#F2EBE2] pt-3.5">
+                    <div className="flex items-center gap-3.5 text-xs font-medium text-[#6E655F] tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileText
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            docCount > 0 ? accent.emblemText : "text-[#A89D94]",
+                          )}
+                        />
+                        <span>{docCount} tài liệu</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <MessageSquare
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            convCount > 0 ? "text-[#786F68]" : "text-[#A89D94]",
+                          )}
+                        />
+                        <span>{convCount} hội thoại</span>
+                      </span>
+                    </div>
+
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-[#C5B9AD] opacity-40 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#C8754B] group-hover:opacity-100"
+                    />
                   </div>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleEnterWorkspace(w, false)}
-                    className="group/btn relative z-10 inline-flex items-center gap-1.5 rounded-full bg-[#0B1315] px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:bg-[#0F766E]"
+                <div className="absolute top-4 right-4 z-20">
+                  <DropdownMenu
+                    align="end"
+                    trigger={
+                      <button
+                        type="button"
+                        className="cursor-pointer rounded-lg p-1 text-[#968C84] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                        title="Tùy chọn"
+                        aria-label={`Tùy chọn cho ${w.name}`}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    }
                   >
-                    <span>Mở</span>
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />
-                  </button>
+                    <DropdownMenuItem
+                      icon={<FolderKanban className="h-3.5 w-3.5" />}
+                      onClick={() => handleEnterWorkspace(w, false)}
+                    >
+                      Mở Workspace
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<MessageSquare className="h-3.5 w-3.5" />}
+                      onClick={() => handleEnterWorkspace(w, true)}
+                    >
+                      Hỏi đáp AI trong workspace
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<Pencil className="h-3.5 w-3.5" />}
+                      onClick={() => setEditTarget(w)}
+                    >
+                      Đổi tên &amp; mô tả
+                    </DropdownMenuItem>
+                    {authenticated && docCount > 0 ? (
+                      <DropdownMenuItem
+                        icon={<Sparkles className="h-3.5 w-3.5" />}
+                        onClick={async () => {
+                          toast({
+                            title: "AI đang phân tích tài liệu...",
+                            description: `Đang tổng hợp tiêu đề & mô tả cho "${w.name}".`,
+                            tone: "info",
+                          })
+                          try {
+                            const res = await generateWorkspaceMetadataApi(w.id)
+                            if (res.workspace) {
+                              mergeWorkspaces([res.workspace])
+                              setSemanticResults((prev) =>
+                                prev
+                                  ? prev.map((item) => (item.id === w.id ? res.workspace! : item))
+                                  : null,
+                              )
+                              toast({
+                                title: res.source === "ai" ? "Đã cập nhật bằng AI" : "Đã cập nhật metadata",
+                                description: res.workspace.name,
+                                tone: res.source === "ai" ? "success" : "warning",
+                              })
+                            }
+                          } catch (err) {
+                            toast({
+                              title: "Không thể tạo lại mô tả AI",
+                              description: err instanceof Error ? err.message : "Lỗi kết nối backend",
+                              tone: "error",
+                            })
+                          }
+                        }}
+                      >
+                        Tạo lại tiêu đề &amp; mô tả AI
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      tone="danger"
+                      icon={<Trash2 className="h-3.5 w-3.5" />}
+                      onClick={() => setDeleteTarget(w)}
+                    >
+                      Xóa workspace
+                    </DropdownMenuItem>
+                  </DropdownMenu>
                 </div>
               </article>
             )
           })}
 
-          {/* Thẻ Tạo Workspace mới */}
+          {/* Create New AI Workspace Card */}
           <button
             type="button"
             disabled={creatingWs}
             onClick={() => void handleQuickCreateWorkspace()}
-            className="group flex min-h-[210px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#B2D0CA] bg-white/65 p-5 text-center transition-all duration-200 hover:-translate-y-1 hover:border-[#0F766E] hover:bg-white hover:shadow-md disabled:opacity-60"
+            className="group flex h-full min-h-[208px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#D8CBBF] bg-[#F7F2EC]/55 p-5 text-center transition-[transform,box-shadow,border-color,background-color] duration-250 ease-out hover:-translate-y-0.5 hover:border-[#C8754B] hover:bg-white hover:shadow-[0_14px_30px_-16px_rgba(35,31,29,0.14)] disabled:opacity-60"
           >
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[#D5E8E3] bg-[#F2F9F7] text-[#0F6E66] transition-colors duration-200 group-hover:border-[#0B1315] group-hover:bg-[#0B1315] group-hover:text-white">
-              {creatingWs ? <Loader2 className="h-5 w-5 animate-spin" /> : <Plus className="h-5 w-5" />}
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[#F1D8C5] bg-[#FDF1E8] text-[#C8754B] transition-colors duration-200 group-hover:border-[#C8754B] group-hover:bg-[#C8754B] group-hover:text-white">
+              {creatingWs ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Plus className="h-5 w-5 transition-transform duration-200 group-hover:rotate-90" />
+              )}
             </div>
-            <h3 className="text-[15px] font-bold text-[#0B1716]">
-              {creatingWs ? "Đang tạo Workspace..." : "Tạo Workspace mới"}
+            <h3 className="text-[15.5px] font-bold tracking-[-0.015em] text-[#231F1D]">
+              {creatingWs ? "Đang khởi tạo..." : "Tạo Workspace mới"}
             </h3>
-            <p className="mt-1 max-w-[220px] text-[12px] leading-relaxed text-[#526B68]">
-              Vào thẳng không gian và tải tài liệu để AI tự đặt tiêu đề, mô tả.
+            <p className="mt-1 max-w-[230px] text-[13px] leading-relaxed text-[#786F68]">
+              Bắt đầu một không gian tri thức AI độc lập cho dự án hoặc môn học mới.
             </p>
           </button>
         </div>
       </main>
 
-      {/* Footer tối giản kiểu Motivo */}
-      <footer className="mt-auto border-t border-[#D5E6E2] bg-white py-6">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-6 text-xs text-[#647D7A] sm:flex-row">
+      {/* Minimal Warm Footer */}
+      <footer className="mt-auto border-t border-[#EAE2D9] bg-[#FAF8F5] py-5">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-[#786F68] sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <span className="font-sans font-bold text-[#0B1716]">
-              motivo<span className="text-[#0D9488]">.</span>
+            <PebbleBrandMark className="h-4.5 w-4.5" />
+            <span className="font-bold text-[#231F1D]">
+              motivo<span className="text-[#C8754B]">.</span>
             </span>
             <span>— Không gian tri thức AI cá nhân</span>
           </div>

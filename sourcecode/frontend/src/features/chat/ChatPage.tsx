@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   createConversationApi,
   deleteConversationApi,
@@ -43,6 +43,8 @@ const MESSAGES_PAGE_SIZE = 30
 export function ChatPage() {
   const { conversationId } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const consumedHeroQueryRef = useRef(false)
 
   const conversations = useAppStore((s) => s.conversations)
   const workspaces = useAppStore((s) => s.workspaces)
@@ -288,6 +290,17 @@ export function ChatPage() {
     },
     onRenameConversation: handleRenameConversation,
   })
+
+  useEffect(() => {
+    if (consumedHeroQueryRef.current) return
+    const q = searchParams.get("q")?.trim()
+    if (!q) return
+    consumedHeroQueryRef.current = true
+    const next = new URLSearchParams(searchParams)
+    next.delete("q")
+    setSearchParams(next, { replace: true })
+    void sendQuery(q)
+  }, [searchParams, sendQuery, setSearchParams])
 
   const lastMessageId =
     conversation && conversation.messages.length > 0

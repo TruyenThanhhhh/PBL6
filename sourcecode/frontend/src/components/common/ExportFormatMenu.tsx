@@ -90,9 +90,9 @@ export function ExportFormatMenu({
           key={opt.format}
           icon={
             opt.format === "md" ? (
-              <FileCode2 className="h-3.5 w-3.5 text-[#087F73]" />
+              <FileCode2 className="h-3.5 w-3.5 text-[#C8754B]" />
             ) : (
-              <FileText className="h-3.5 w-3.5 text-[#087F73]" />
+              <FileText className="h-3.5 w-3.5 text-[#C8754B]" />
             )
           }
           shortcut={opt.extLabel}

@@ -462,7 +462,7 @@ export function SettingsPage() {
                     }}
                   >
                     <div className="flex items-center gap-3.5 rounded-lg border border-line bg-bg-secondary p-3.5">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0F766E] text-sm font-bold text-white">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#B4623B] text-sm font-bold text-white">
                         {(user?.name || user?.email || "U").slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -980,7 +980,7 @@ export function SettingsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                      <Zap className="h-4 w-4 text-[#087F73]" />
+                      <Zap className="h-4 w-4 text-[#C8754B]" />
                       <span>Hồ sơ Hiệu năng & Tối ưu Máy yếu</span>
                     </h3>
                     <p className="mt-0.5 text-xs text-muted">
@@ -1054,8 +1054,8 @@ export function SettingsPage() {
                             onClick={() => void handleChangeHardwareProfile(opt.id)}
                             className={`rounded-lg border p-2.5 text-left text-xs transition ${
                               selected
-                                ? "border-[#087F73] bg-[#087F73]/10 text-[#087F73]"
-                                : "border-line bg-white hover:border-[#087F73]/60 hover:bg-bg-hover"
+                                ? "border-[#C8754B] bg-[#C8754B]/10 text-[#C8754B]"
+                                : "border-line bg-white hover:border-[#C8754B]/60 hover:bg-bg-hover"
                             }`}
                           >
                             <div className="flex items-center gap-1.5 font-semibold">

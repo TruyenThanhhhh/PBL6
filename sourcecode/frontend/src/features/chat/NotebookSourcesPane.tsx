@@ -208,15 +208,15 @@ export function NotebookSourcesPane({
   }
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-[#DCE7E4] bg-[#F7FAF9] text-[#172B29]">
+    <aside className="flex h-full w-full flex-col border-r border-[#EAE2D9] bg-[#F5F0EA] text-[#231F1D]">
       {/* Header Nguồn tri thức (NotebookLM Sources Sidebar) */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#DCE7E4] px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAE2D9] px-3">
         <div className="flex items-center gap-1.5 min-w-0">
-          <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#087F73]" />
-          <span className="truncate text-xs font-semibold tracking-tight text-[#172B29]">
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#C8754B]" />
+          <span className="truncate text-xs font-semibold tracking-tight text-[#231F1D]">
             Nguồn tri thức
           </span>
-          <span className="rounded-full bg-[#E3F3EF] px-1.5 py-0.5 text-[10px] font-semibold text-[#087F73]">
+          <span className="rounded-full bg-[#E3F3EF] px-1.5 py-0.5 text-[10px] font-semibold text-[#C8754B]">
             {documents.length}
           </span>
         </div>
@@ -237,7 +237,7 @@ export function NotebookSourcesPane({
               variant="outline"
               onClick={() => fileInputRef.current?.click()}
               disabled={Boolean(uploadingName)}
-              className="h-7 gap-1 border-[#DCE7E4] bg-white px-2 text-[11px] font-medium text-[#087F73] hover:border-[#087F73] hover:bg-[#F1F6F5]"
+              className="h-7 gap-1 border-[#EAE2D9] bg-white px-2 text-[11px] font-medium text-[#C8754B] hover:border-[#C8754B] hover:bg-[#F5F0EA]"
             >
               {uploadingName ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -252,7 +252,7 @@ export function NotebookSourcesPane({
               type="button"
               onClick={onClose}
               aria-label="Thu gọn cột nguồn"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#647C79] transition hover:bg-white hover:text-[#172B29]"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#786F68] transition hover:bg-white hover:text-[#231F1D]"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
@@ -262,14 +262,14 @@ export function NotebookSourcesPane({
 
       {/* Thanh upload tiến trình */}
       {uploadingName ? (
-        <div className="border-b border-[#DCE7E4] bg-[#E8F4F2] px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] font-medium text-[#087F73]">
+        <div className="border-b border-[#EAE2D9] bg-[#E8F4F2] px-3 py-2">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#C8754B]">
             <span className="truncate">{uploadingName}</span>
             <span>{uploadProgress}%</span>
           </div>
           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white">
             <div
-              className="h-full rounded-full bg-[#087F73] transition-all duration-200"
+              className="h-full rounded-full bg-[#C8754B] transition-all duration-200"
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
@@ -277,16 +277,16 @@ export function NotebookSourcesPane({
       ) : null}
 
       {/* Tìm nhanh & Checkbox chọn tất cả nguồn */}
-      <div className="space-y-2 border-b border-[#DCE7E4] px-3 py-2.5">
+      <div className="space-y-2 border-b border-[#EAE2D9] px-3 py-2.5">
         {documents.length > 3 ? (
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-[#647C79]" />
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-[#786F68]" />
             <input
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Lọc nhanh tên nguồn..."
-              className="h-7 w-full rounded-md border border-[#DCE7E4] bg-white pr-2.5 pl-7 text-[11.5px] text-[#172B29] placeholder:text-[#647C79] focus:border-[#087F73] focus:outline-none"
+              className="h-7 w-full rounded-md border border-[#EAE2D9] bg-white pr-2.5 pl-7 text-[11.5px] text-[#231F1D] placeholder:text-[#786F68] focus:border-[#C8754B] focus:outline-none"
             />
           </div>
         ) : null}
@@ -296,13 +296,13 @@ export function NotebookSourcesPane({
             type="button"
             onClick={handleToggleMaster}
             disabled={documents.length === 0}
-            className="flex items-center gap-1.5 font-medium text-[#172B29] hover:text-[#087F73] disabled:opacity-40"
+            className="flex items-center gap-1.5 font-medium text-[#231F1D] hover:text-[#C8754B] disabled:opacity-40"
           >
             <span
               className={cn(
                 "flex h-3.5 w-3.5 items-center justify-center rounded border transition-colors",
                 allSelected || usingAllImplicit
-                  ? "border-[#087F73] bg-[#087F73] text-white"
+                  ? "border-[#C8754B] bg-[#C8754B] text-white"
                   : "border-[#B8CBC7] bg-white",
               )}
             >
@@ -320,7 +320,7 @@ export function NotebookSourcesPane({
             <button
               type="button"
               onClick={onClearDocs}
-              className="text-[10.5px] font-medium text-[#087F73] hover:underline"
+              className="text-[10.5px] font-medium text-[#C8754B] hover:underline"
             >
               Mặc định tất cả
             </button>
@@ -331,12 +331,12 @@ export function NotebookSourcesPane({
       {/* Danh sách Nguồn + Source Guide mở rộng */}
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
         {filteredDocs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#DCE7E4] bg-white/70 p-4 text-center">
-            <FileText className="mx-auto mb-1.5 h-6 w-6 text-[#647C79]/70" />
-            <p className="text-xs font-medium text-[#172B29]">
+          <div className="rounded-xl border border-dashed border-[#EAE2D9] bg-white/70 p-4 text-center">
+            <FileText className="mx-auto mb-1.5 h-6 w-6 text-[#786F68]/70" />
+            <p className="text-xs font-medium text-[#231F1D]">
               {documents.length === 0 ? "Chưa có nguồn nào" : "Không tìm thấy nguồn khớp"}
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-[#647C79]">
+            <p className="mt-1 text-[11px] leading-relaxed text-[#786F68]">
               Tải PDF, Word, Excel hoặc Markdown để AI đọc và trích dẫn chính xác.
             </p>
             {documents.length === 0 ? (
@@ -344,7 +344,7 @@ export function NotebookSourcesPane({
                 type="button"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                className="mt-2.5 h-7 bg-[#087F73] px-2.5 text-[11px] text-white hover:bg-[#076D63]"
+                className="mt-2.5 h-7 bg-[#C8754B] px-2.5 text-[11px] text-white hover:bg-[#076D63]"
               >
                 <Plus className="mr-1 h-3 w-3" />
                 Tải nguồn ngay
@@ -365,8 +365,8 @@ export function NotebookSourcesPane({
                 className={cn(
                   "rounded-lg border bg-white transition-all",
                   attachedDocIds.includes(doc.id)
-                    ? "border-[#087F73]/70 shadow-2xs ring-1 ring-[#087F73]/10"
-                    : "border-[#DCE7E4] hover:border-[#B4CDC7]",
+                    ? "border-[#C8754B]/70 shadow-2xs ring-1 ring-[#C8754B]/10"
+                    : "border-[#EAE2D9] hover:border-[#B4CDC7]",
                 )}
               >
                 <div className="flex items-start gap-2 p-2">
@@ -377,8 +377,8 @@ export function NotebookSourcesPane({
                     className={cn(
                       "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
                       isChecked
-                        ? "border-[#087F73] bg-[#087F73] text-white"
-                        : "border-[#B8CBC7] bg-white hover:border-[#087F73]",
+                        ? "border-[#C8754B] bg-[#C8754B] text-white"
+                        : "border-[#B8CBC7] bg-white hover:border-[#C8754B]",
                     )}
                   >
                     {isChecked ? <Check className="h-2.5 w-2.5 stroke-[3]" /> : null}
@@ -391,20 +391,20 @@ export function NotebookSourcesPane({
                   >
                     <div className="flex items-center gap-1.5">
                       {isSheet ? (
-                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-[#087F73]" />
+                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-[#C8754B]" />
                       ) : (
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#087F73]" />
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#C8754B]" />
                       )}
-                      <span className="truncate text-[12px] font-medium text-[#172B29]">
+                      <span className="truncate text-[12px] font-medium text-[#231F1D]">
                         {doc.fileName}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-[#647C79]">
+                    <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-[#786F68]">
                       <span>
                         {doc.fileType.toUpperCase()} · {formatBytes(doc.fileSize)}
                         {doc.pageCount > 0 ? ` · ${doc.pageCount}tr` : ""}
                       </span>
-                      <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#087F73]">
+                      <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#C8754B]">
                         <span>Guide</span>
                         {isExpanded ? (
                           <ChevronDown className="h-3 w-3" />
@@ -418,15 +418,15 @@ export function NotebookSourcesPane({
 
                 {/* Source Guide kiểu NotebookLM */}
                 {isExpanded ? (
-                  <div className="border-t border-[#DCE7E4] bg-[#F9FCFB] px-2.5 py-2.5 text-[11.5px]">
+                  <div className="border-t border-[#EAE2D9] bg-[#FDF7F3] px-2.5 py-2.5 text-[11.5px]">
                     {isLoadingGuide ? (
-                      <div className="flex items-center gap-1.5 py-2 text-[#647C79]">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#087F73]" />
+                      <div className="flex items-center gap-1.5 py-2 text-[#786F68]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C8754B]" />
                         <span>Đang tổng hợp Source Guide...</span>
                       </div>
                     ) : guide ? (
                       <div className="space-y-2.5">
-                        <div className="markdown-body text-[11.5px] leading-relaxed text-[#172B29]">
+                        <div className="markdown-body text-[11.5px] leading-relaxed text-[#231F1D]">
                           <Markdown remarkPlugins={[remarkGfm]}>{guide.summary}</Markdown>
                         </div>
 
@@ -451,7 +451,7 @@ export function NotebookSourcesPane({
 
                         {guide.outline.length > 0 ? (
                           <div>
-                            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#647C79]">
+                            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#786F68]">
                               Chủ đề / Chương trong nguồn
                             </p>
                             <div className="flex flex-wrap gap-1">
@@ -463,7 +463,7 @@ export function NotebookSourcesPane({
                                   onClick={() =>
                                     onAskQuestion(`Nội dung chi tiết của ${sec} gồm những gì?`)
                                   }
-                                  className="max-w-full truncate rounded-md border border-[#DCE7E4] bg-white px-2 py-1 text-left text-[10.5px] text-[#172B29] transition hover:border-[#087F73] hover:text-[#087F73] disabled:opacity-50"
+                                  className="max-w-full truncate rounded-md border border-[#EAE2D9] bg-white px-2 py-1 text-left text-[10.5px] text-[#231F1D] transition hover:border-[#C8754B] hover:text-[#C8754B] disabled:opacity-50"
                                   title={sec}
                                 >
                                   {sec}
@@ -475,7 +475,7 @@ export function NotebookSourcesPane({
 
                         {guide.suggested_questions.length > 0 ? (
                           <div>
-                            <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#087F73]">
+                            <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#C8754B]">
                               <Sparkles className="h-2.5 w-2.5" />
                               <span>Gợi ý hỏi nhanh</span>
                             </p>
@@ -486,7 +486,7 @@ export function NotebookSourcesPane({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => onAskQuestion(q)}
-                                  className="block w-full rounded-md border border-[#DCE7E4]/80 bg-white px-2 py-1.5 text-left text-[11px] leading-snug text-[#172B29] transition hover:border-[#087F73] hover:bg-[#EBF6F3] disabled:opacity-50"
+                                  className="block w-full rounded-md border border-[#EAE2D9]/80 bg-white px-2 py-1.5 text-left text-[11px] leading-snug text-[#231F1D] transition hover:border-[#C8754B] hover:bg-[#FDF2EA] disabled:opacity-50"
                                 >
                                   {q}
                                 </button>
@@ -506,7 +506,7 @@ export function NotebookSourcesPane({
 
       {/* Footer nhanh kiểu NotebookLM */}
       {documents.length > 0 ? (
-        <div className="shrink-0 border-t border-[#DCE7E4] bg-white/80 px-3 py-2 text-[10.5px] text-[#647C79]">
+        <div className="shrink-0 border-t border-[#EAE2D9] bg-white/80 px-3 py-2 text-[10.5px] text-[#786F68]">
           Mẹo: Tick checkbox để khoanh vùng nguồn trả lời hoặc bấm <strong>Guide</strong> để xem mục lục nhanh.
         </div>
       ) : null}
