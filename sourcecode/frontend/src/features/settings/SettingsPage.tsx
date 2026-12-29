@@ -81,7 +81,9 @@ export function SettingsPage() {
   const [confirmNewPassword, setConfirmNewPassword] = useState("")
   const [savingPassword, setSavingPassword] = useState(false)
 
-  useEffect(() => {
+  const [prevUser, setPrevUser] = useState(user)
+  if (user !== prevUser) {
+    setPrevUser(user)
     if (user) {
       setFirstName(user.first_name ?? "")
       setLastName(user.last_name ?? "")
@@ -89,7 +91,7 @@ export function SettingsPage() {
       setOrganization(user.organization ?? "")
       setRoleTitle(user.role_title || "Sinh viên")
     }
-  }, [user])
+  }
 
   const theme = useAppStore((s) => s.theme)
   const setTheme = useAppStore((s) => s.setTheme)

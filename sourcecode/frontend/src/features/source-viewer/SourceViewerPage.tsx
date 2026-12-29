@@ -62,7 +62,9 @@ export function SourceViewerPage() {
 
   const [serverDoc, setServerDoc] = useState<KnowledgeDocument | null>(null)
   const [serverChunks, setServerChunks] = useState<ParsedDocumentChunk[]>([])
-  const [loadingChunks, setLoadingChunks] = useState(false)
+  const [loadedDocKey, setLoadedDocKey] = useState<string | null>(null)
+  const fetchKey = documentId ? `${documentId}:${chunkParam ?? ""}:${pageParam ?? ""}` : null
+  const loadingChunks = Boolean(fetchKey && loadedDocKey !== fetchKey)
 
   const [q, setQ] = useState("")
   const [selectedPage, setSelectedPage] = useState<number>(() => {
@@ -74,12 +76,9 @@ export function SourceViewerPage() {
 
   // 1. Fetch chunks & document metadata thật từ Backend
   useEffect(() => {
-    if (!documentId) return
+    if (!documentId || !fetchKey) return
     let active = true
     const controller = new AbortController()
-    setLoadingChunks(true)
-    setServerDoc(null)
-    setServerChunks([])
 
     fetchAllDocumentChunks(documentId, controller.signal)
       .then((res) => {
@@ -126,16 +125,16 @@ export function SourceViewerPage() {
         console.warn("Could not fetch document chunks from server:", err)
       })
       .finally(() => {
-        if (active) setLoadingChunks(false)
+        if (active) setLoadedDocKey(fetchKey)
       })
 
     return () => {
       active = false
       controller.abort()
     }
-  }, [documentId, chunkParam, pageParam])
+  }, [documentId, chunkParam, pageParam, fetchKey])
 
-  const doc = docFromStore ?? serverDoc
+  const doc = docFromStore ?? (loadedDocKey === fetchKey ? serverDoc : null)
 
   // Tìm Citation tương ứng trong cuộc trò chuyện (nếu có tham số `cite`)
   const citation = useMemo(() => {
@@ -150,17 +149,20 @@ export function SourceViewerPage() {
   }, [conversations, citeParam, documentId])
 
   // Nếu có citation page, tự động đồng bộ selectedPage
-  useEffect(() => {
-    if (citation?.pageNumber && citation.pageNumber > 0) {
-      setSelectedPage(citation.pageNumber)
+  const citationPage = citation?.pageNumber && citation.pageNumber > 0 ? citation.pageNumber : null
+  const [prevCitationPage, setPrevCitationPage] = useState<number | null>(citationPage)
+  if (citationPage !== prevCitationPage) {
+    setPrevCitationPage(citationPage)
+    if (citationPage != null) {
+      setSelectedPage(citationPage)
     }
-  }, [citation?.pageNumber])
+  }
 
   // Danh sách chunks: ưu tiên chunks từ backend, fallback về trích xuất text
   const chunks = useMemo(() => {
-    if (serverChunks.length > 0) return serverChunks
+    if (loadedDocKey === fetchKey && serverChunks.length > 0) return serverChunks
     return parseDocumentChunks(doc ?? undefined)
-  }, [serverChunks, doc])
+  }, [loadedDocKey, fetchKey, serverChunks, doc])
 
   const filteredChunks = useMemo(() => {
     const kw = q.trim().toLowerCase()
@@ -169,12 +171,12 @@ export function SourceViewerPage() {
   }, [chunks, q])
 
   // Tự động cuộn đến target chunk khi nạp xong
-  const targetChunkIndex = useMemo(() => {
-    if (chunkParam != null && Number.isFinite(Number(chunkParam))) {
-      return Number(chunkParam)
-    }
-    return citation?.chunkIndex != null ? citation.chunkIndex : null
-  }, [chunkParam, citation?.chunkIndex])
+  const targetChunkIndex =
+    chunkParam != null && Number.isFinite(Number(chunkParam))
+      ? Number(chunkParam)
+      : citation?.chunkIndex != null
+        ? citation.chunkIndex
+        : null
 
   const scrollToTargetChunk = () => {
     const el =

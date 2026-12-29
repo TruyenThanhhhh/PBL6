@@ -14,13 +14,14 @@ from app.services.study.artifacts import (
     generate_ai_plan,
 )
 from app.services.study.flashcards import generate_ai_flashcards
-from app.services.study.quiz import generate_ai_quiz
+from app.services.study.quiz import generate_ai_quiz, stream_ai_quiz
 from app.services.study.summary import generate_ai_summary, stream_ai_summary
 
 __all__ = [
     "generate_ai_summary",
     "stream_ai_summary",
     "generate_ai_quiz",
+    "stream_ai_quiz",
     "generate_ai_flashcards",
     "generate_ai_mindmap",
     "generate_ai_notes",

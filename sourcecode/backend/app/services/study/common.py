@@ -8,7 +8,8 @@ import json
 import logging
 import re
 import sys
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import httpx
 
@@ -249,6 +250,8 @@ async def _call_ollama_chat(
     json_mode: bool = False,
     timeout_sec: float = OLLAMA_TIMEOUT,
     num_predict: int = 1200,
+    stream_salvage: bool = False,
+    is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> str:
     budget = _get_study_runtime_budget()
     effective_num_predict = (
@@ -277,6 +280,58 @@ async def _call_ollama_chat(
     httpx_mod = _get_httpx()
     timeout = httpx_mod.Timeout(timeout_sec, connect=10.0)
     async with httpx_mod.AsyncClient(timeout=timeout) as client:
+        use_stream = (
+            stream_salvage
+            and type(client).__name__ == "AsyncClient"
+            and type(client).__module__.startswith("httpx")
+        )
+        if use_stream:
+            payload["stream"] = True
+            stream_timeout = httpx_mod.Timeout(
+                connect=10.0,
+                read=min(max(timeout_sec, 20.0), 45.0),
+                write=15.0,
+                pool=10.0,
+            )
+            collected: List[str] = []
+            stream_deadline = time.monotonic() + max(timeout_sec, 15.0)
+            try:
+                async with client.stream(
+                    "POST",
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json=payload,
+                    timeout=stream_timeout,
+                ) as resp:
+                    if resp.status_code >= 400:
+                        body_bytes = await resp.aread()
+                        detail = body_bytes.decode("utf-8", errors="ignore").strip()[:300]
+                        raise RuntimeError(
+                            f"Ollama trả về lỗi {resp.status_code}: {detail or resp.reason_phrase}"
+                        )
+                    async for line in resp.aiter_lines():
+                        if is_disconnected and await is_disconnected():
+                            break
+                        if not line:
+                            continue
+                        try:
+                            chunk_data = json.loads(line)
+                        except Exception:
+                            continue
+                        tok = str(chunk_data.get("message", {}).get("content") or "")
+                        if tok:
+                            collected.append(tok)
+                        if chunk_data.get("done") or time.monotonic() >= stream_deadline:
+                            break
+            except Exception:
+                partial = "".join(collected).strip()
+                if len(partial) >= 60:
+                    return partial
+                raise
+            content = "".join(collected).strip()
+            if not content:
+                raise ValueError("Phản hồi AI rỗng")
+            return content
+
         resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         if resp.status_code >= 400:
             detail = ""

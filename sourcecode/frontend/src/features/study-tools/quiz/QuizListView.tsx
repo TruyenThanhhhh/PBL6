@@ -26,6 +26,7 @@ export function QuizListView({
   timeLimitMinutes,
   onTimeLimitMinutesChange,
   isGenerating,
+  streamProgress,
   onCancelGenerate,
   onGenerate,
   quizzes,
@@ -53,6 +54,7 @@ export function QuizListView({
   timeLimitMinutes: number
   onTimeLimitMinutesChange: (value: number) => void
   isGenerating: boolean
+  streamProgress?: { label: string; completed: number; total: number } | null
   onCancelGenerate: () => void
   onGenerate: () => void
   quizzes: Quiz[]
@@ -193,6 +195,33 @@ export function QuizListView({
             </Select>
           </div>
         </div>
+
+        {isGenerating && streamProgress ? (
+          <div className="rounded-xl border border-[#DCE7E4] bg-white px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#172B29]">{streamProgress.label}</span>
+              <span className="font-semibold text-[#087F73]">
+                {streamProgress.completed}/{streamProgress.total} câu
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8F3F1]">
+              <div
+                className="h-full rounded-full bg-[#087F73] transition-all duration-300"
+                style={{
+                  width: `${Math.max(
+                    8,
+                    Math.min(
+                      100,
+                      Math.round(
+                        (streamProgress.completed / Math.max(1, streamProgress.total)) * 100,
+                      ),
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           {isGenerating ? (
