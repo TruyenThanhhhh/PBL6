@@ -225,6 +225,84 @@ class FinalThreeOptimizationsTestCase(unittest.TestCase):
             self.assertTrue(c2.get("cache_hit"))
             self.assertTrue(any('"cache_hit": true' in ch for ch in chunks2))
 
+            # bypass_cache=True (Regenerate) trên stream_query phải bỏ qua cache
+            _, c3 = asyncio.run(_collect(True))
+            self.assertEqual(stream_calls, 2)
+            self.assertFalse(c3.get("cache_hit"))
+
+            # Invalidation workspace phải làm mất cache trên stream_query
+            vc_mod.invalidate_workspace_vector_cache("ws_stream")
+            _, c4 = asyncio.run(_collect(False))
+            self.assertEqual(stream_calls, 3)
+            self.assertFalse(c4.get("cache_hit"))
+
+    def test_issue48_fallback_pipeline_not_cached_and_ttl_lru_global_invalidation(self):
+        calls = 0
+
+        async def _fake_retrieve(**_kwargs):
+            return [{"chunk_id": "c1", "document_id": "d1", "document_name": "a.pdf", "content": "Text", "page_number": 1}], []
+
+        async def _fallback_gen(query, local_sources, model_name, web_sources, **_kw):
+            nonlocal calls
+            calls += 1
+            return {
+                "answer": f"Fallback #{calls}: Ollama dang ban",
+                "citations": [],
+                "model_used": model_name,
+                "engine": "fallback_pipeline",
+            }
+
+        with patch.object(router_mod, "_retrieve_sources_parallel", side_effect=_fake_retrieve), \
+             patch.object(router_mod, "generate_rag_answer", side_effect=_fallback_gen):
+            r1 = asyncio.run(router_mod.answer_query(workspace_id="ws_fb", query="Hoi test", mode="local", user_id="u1"))
+            r2 = asyncio.run(router_mod.answer_query(workspace_id="ws_fb", query="Hoi test", mode="local", user_id="u1"))
+            self.assertFalse(r1.get("cache_hit"))
+            self.assertFalse(r2.get("cache_hit"))
+            self.assertEqual(calls, 2)
+
+        # Kiểm tra TTL expiry, LRU eviction, top_k isolation và global invalidation cho in-flight request
+        small_cache = QueryAnswerCache(max_entries=16, ttl_seconds=5.0)
+        k_top5 = small_cache.build_key(
+            user_id="u1", workspace_id="ws_a", selected_document_id=None, document_ids=None,
+            mode="local", model="m1", reasoning_mode="auto", query="q", top_k=5,
+        )
+        k_top10 = small_cache.build_key(
+            user_id="u1", workspace_id="ws_a", selected_document_id=None, document_ids=None,
+            mode="local", model="m1", reasoning_mode="auto", query="q", top_k=10,
+        )
+        self.assertNotEqual(k_top5, k_top10)
+
+        # Global invalidation chặn in-flight request chưa từng bump workspace ghi dữ liệu cũ
+        inflight_key = small_cache.build_key(
+            user_id="u1", workspace_id="ws_new", selected_document_id=None, document_ids=None,
+            mode="local", model="m1", reasoning_mode="auto", query="inflight", top_k=8,
+        )
+        small_cache.bump_workspace_version(None)
+        small_cache.set(inflight_key, {"answer": "stale"})
+        self.assertIsNone(small_cache.get(inflight_key))
+
+        # LRU eviction khi vượt max_entries=16
+        keys = []
+        for i in range(18):
+            k = small_cache.build_key(
+                user_id="u1", workspace_id="ws_lru", selected_document_id=None, document_ids=None,
+                mode="local", model="m1", reasoning_mode="auto", query=f"query {i}", top_k=8,
+            )
+            small_cache.set(k, {"answer": f"ans {i}"})
+            keys.append(k)
+        self.assertIsNone(small_cache.get(keys[0]))
+        self.assertIsNone(small_cache.get(keys[1]))
+        self.assertIsNotNone(small_cache.get(keys[-1]))
+
+        # TTL expiry
+        with patch("app.services.query_cache_service.time.monotonic", side_effect=[1000.0, 1006.0]):
+            k_ttl = small_cache.build_key(
+                user_id="u1", workspace_id="ws_ttl", selected_document_id=None, document_ids=None,
+                mode="local", model="m1", reasoning_mode="auto", query="ttl q", top_k=8,
+            )
+            small_cache.set(k_ttl, {"answer": "short lived"})
+            self.assertIsNone(small_cache.get(k_ttl))
+
     def test_issue50_gzip_compresses_large_json_and_skips_sse_stream(self):
         client = TestClient(app, base_url="http://localhost")
         resp = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})

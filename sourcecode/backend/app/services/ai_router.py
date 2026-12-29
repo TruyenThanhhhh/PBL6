@@ -472,6 +472,9 @@ async def _retrieve_sources_parallel(
         record_stage_latency("retrieval_ms", (time.perf_counter() - t_ret) * 1000.0)
 
 
+_NON_CACHEABLE_ENGINES = {"fallback_pipeline", "direct_context_extractor"}
+
+
 def _is_query_cacheable(
     *,
     query: str,
@@ -609,6 +612,7 @@ async def answer_query(
             model=selected_model,
             reasoning_mode=reasoning_mode or "auto",
             query=query,
+            top_k=top_k,
         )
         if cacheable
         else None
@@ -671,7 +675,11 @@ async def answer_query(
             "network_fallback": should_web and not web_sources and not is_chitchat,
             "cache_hit": False,
         })
-        if cache_key is not None and str(result.get("answer") or "").strip():
+        if (
+            cache_key is not None
+            and str(result.get("answer") or "").strip()
+            and str(result.get("engine") or "") not in _NON_CACHEABLE_ENGINES
+        ):
             query_answer_cache.set(cache_key, result)
         return result
     finally:
@@ -771,6 +779,7 @@ async def stream_query(
                 model=selected_model,
                 reasoning_mode=reasoning_mode or "auto",
                 query=query,
+                top_k=top_k,
             )
             if cacheable
             else None
@@ -900,6 +909,7 @@ async def stream_query(
             cache_key is not None
             and not (is_disconnected and await is_disconnected())
             and str(stream_collector.get("full_answer") or "").strip()
+            and str(stream_collector.get("engine") or "") not in _NON_CACHEABLE_ENGINES
         ):
             query_answer_cache.set(
                 cache_key,

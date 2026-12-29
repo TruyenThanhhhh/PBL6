@@ -24,19 +24,21 @@ class QueryAnswerCache:
         self._lock = threading.Lock()
         self._entries: "OrderedDict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]]" = OrderedDict()
         self._workspace_versions: Dict[str, int] = {}
+        self._global_version: int = 0
 
     def get_workspace_version(self, workspace_id: str) -> int:
         with self._lock:
             return self._workspace_versions.get(workspace_id, 0)
 
     def bump_workspace_version(self, workspace_id: Optional[str] = None) -> int:
-        """Tăng phiên bản dữ liệu của workspace (hoặc xóa toàn bộ nếu workspace_id is None)."""
+        """Tăng phiên bản dữ liệu của workspace (hoặc tăng global_version + xóa toàn bộ nếu workspace_id is None)."""
         with self._lock:
             if workspace_id is None:
                 self._entries.clear()
+                self._global_version += 1
                 for ws_id in list(self._workspace_versions.keys()):
                     self._workspace_versions[ws_id] = self._workspace_versions.get(ws_id, 0) + 1
-                return 0
+                return self._global_version
             new_ver = self._workspace_versions.get(workspace_id, 0) + 1
             self._workspace_versions[workspace_id] = new_ver
             # Chủ động dọn các bản ghi cũ của workspace để giải phóng RAM ngay lập tức
@@ -49,6 +51,7 @@ class QueryAnswerCache:
         with self._lock:
             self._entries.clear()
             self._workspace_versions.clear()
+            self._global_version += 1
 
     def build_key(
         self,
@@ -61,10 +64,13 @@ class QueryAnswerCache:
         model: str,
         reasoning_mode: str,
         query: str,
+        top_k: int = 8,
     ) -> Tuple[Any, ...]:
         doc_tuple = tuple(sorted({str(d) for d in (document_ids or []) if d}))
         norm_q = _normalize_cache_query(query)
-        ws_ver = self.get_workspace_version(workspace_id)
+        with self._lock:
+            global_ver = self._global_version
+            ws_ver = self._workspace_versions.get(workspace_id, 0)
         return (
             (user_id or "").strip(),
             workspace_id,
@@ -74,6 +80,8 @@ class QueryAnswerCache:
             (model or "").strip(),
             (reasoning_mode or "auto").strip().lower(),
             norm_q,
+            int(top_k),
+            global_ver,
             ws_ver,
         )
 
@@ -97,10 +105,11 @@ class QueryAnswerCache:
         expires_at = now + self._ttl_seconds
         snapshot = copy.deepcopy(payload)
         with self._lock:
-            # Không ghi đè nếu workspace vừa thay đổi phiên bản trong lúc LLM đang sinh câu trả lời
+            # Không ghi đè nếu phiên bản toàn cục hoặc workspace vừa thay đổi trong lúc LLM đang sinh câu trả lời
             ws_id = key[1]
-            key_ver = key[-1]
-            if self._workspace_versions.get(ws_id, 0) != key_ver:
+            key_global_ver = key[-2]
+            key_ws_ver = key[-1]
+            if self._global_version != key_global_ver or self._workspace_versions.get(ws_id, 0) != key_ws_ver:
                 return
             self._entries[key] = (expires_at, snapshot)
             self._entries.move_to_end(key)
