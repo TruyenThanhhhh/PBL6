@@ -53,8 +53,8 @@ const OnboardingPage = lazy(() =>
 function RouteLoadingFallback() {
   return (
     <div className="flex min-h-[40vh] items-center justify-center p-6">
-      <div className="flex items-center gap-2.5 text-sm text-[#647C79]">
-        <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#087F73] border-t-transparent" />
+      <div className="flex items-center gap-2.5 text-sm text-muted">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
         <span>Đang tải giao diện...</span>
       </div>
     </div>

@@ -36,9 +36,9 @@ import {
   EmptyState,
   FormField,
   Input,
-  Select,
   Textarea,
 } from "@/components/ui"
+import { SelectDropdown, type SelectDropdownOption } from "@/components/ui/select"
 import { useAuthSession } from "@/hooks/useAuthSession"
 import {
   deleteStudyArtifactApi,
@@ -50,10 +50,10 @@ import {
   generateStudyMindmapAsync,
   generateStudyNotesAsync,
   generateStudyPlanAsync,
-  generateStudySummaryAsync,
   type StudySourceContext,
   type StudyToolId,
 } from "@/services/study-service"
+import { EMPTY_SUMMARY_RUNTIME, useStudySummaryStore } from "./study-summary-store"
 import { useAppStore } from "@/store/app-store"
 import { formatDateTime, nowIso, relativeTime, uid } from "@/utils/format"
 import { cn } from "@/utils/cn"
@@ -221,37 +221,41 @@ export function StudyToolsPage() {
     [wsId, activeDoc, scopedDocs],
   )
 
-  // 1. Summary State
+  // 1. Summary State (lưu trên store toàn cục theo workspace để chuyển tab/trang không làm mất tiến trình)
   const { authenticated } = useAuthSession()
   const useBackendHistory = Boolean(authenticated && status.backendOnline)
-  const [focusPrompt, setFocusPrompt] = useState("")
-  const [customSummary, setCustomSummary] = useState<string | null>(null)
-  const [summaryTitle, setSummaryTitle] = useState("")
-  const [summaryIsMock, setSummaryIsMock] = useState(false)
-  const [summaryWsId, setSummaryWsId] = useState<string>("")
-  const [summarySourceMeta, setSummarySourceMeta] = useState<{
-    documentId: string | null
-    documentName: string | null
-    focusPrompt: string
-  }>({ documentId: null, documentName: null, focusPrompt: "" })
-  const [savedSummaryId, setSavedSummaryId] = useState<string | null>(null)
-  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false)
+  const summaryRuntime = useStudySummaryStore((s) => s.byWorkspace[wsId] ?? EMPTY_SUMMARY_RUNTIME)
+  const startSummaryGeneration = useStudySummaryStore((s) => s.startSummaryGeneration)
+  const cancelSummaryGeneration = useStudySummaryStore((s) => s.cancelSummaryGeneration)
+  const setSummaryFocusPrompt = useStudySummaryStore((s) => s.setSummaryFocusPrompt)
+  const openSavedSummaryInStore = useStudySummaryStore((s) => s.openSavedSummary)
+  const markSummarySaved = useStudySummaryStore((s) => s.markSummarySaved)
+  const clearWorkspaceSummary = useStudySummaryStore((s) => s.clearWorkspaceSummary)
+
+  const focusPrompt = summaryRuntime.focusPrompt
+  const summaryMarkdown = summaryRuntime.markdown
+  const summaryTitle = summaryRuntime.title
+  const summaryIsMock = summaryRuntime.isMock
+  const savedSummaryId = summaryRuntime.savedSummaryId
+  const isGeneratingSummary = summaryRuntime.isGenerating
+  const summarySourceMeta = {
+    documentId: summaryRuntime.documentId,
+    documentName: summaryRuntime.documentName,
+    focusPrompt: summaryRuntime.focusPrompt,
+  }
+
   const [isSavingSummary, setIsSavingSummary] = useState(false)
   const [backendSummariesByWs, setBackendSummariesByWs] = useState<Record<string, SavedSummary[]>>({})
   const [summaryHistoryQuery, setSummaryHistoryQuery] = useState("")
   const [summaryToDelete, setSummaryToDelete] = useState<SavedSummary | null>(null)
-  const summaryAbortRef = useRef<AbortController | null>(null)
   const notesAbortRef = useRef<AbortController | null>(null)
   const mindmapAbortRef = useRef<AbortController | null>(null)
   const planAbortRef = useRef<AbortController | null>(null)
   const activeWsIdRef = useRef<string>(wsId)
   const mountedRef = useRef<boolean>(true)
   const summaryViewerRef = useRef<HTMLDivElement | null>(null)
-  const summaryMarkdown = summaryWsId === wsId ? customSummary : null
 
   const abortAllGenerators = () => {
-    summaryAbortRef.current?.abort()
-    summaryAbortRef.current = null
     notesAbortRef.current?.abort()
     notesAbortRef.current = null
     mindmapAbortRef.current?.abort()
@@ -367,7 +371,6 @@ export function StudyToolsPage() {
   if (prevWsId !== wsId) {
     setPrevWsId(wsId)
     setSelectedDocId("")
-    setIsGeneratingSummary(false)
     setIsGeneratingNotes(false)
     setIsGeneratingMindmap(false)
     setIsGeneratingPlan(false)
@@ -425,7 +428,7 @@ export function StudyToolsPage() {
           ...prev,
           [wsId]: [saved, ...(prev[wsId] ?? [])],
         }))
-        setSavedSummaryId(saved.id)
+        markSummarySaved(wsId, saved.id)
       } else {
         const localItem: SavedSummary = {
           id: uid("sum"),
@@ -439,7 +442,7 @@ export function StudyToolsPage() {
           createdAt: nowIso(),
         }
         saveSavedSummaryLocal(localItem)
-        setSavedSummaryId(localItem.id)
+        markSummarySaved(wsId, localItem.id)
       }
       toast({ title: "Đã lưu bản tóm tắt vào lịch sử", tone: "success" })
     } catch (err) {
@@ -455,20 +458,7 @@ export function StudyToolsPage() {
   }
 
   const handleOpenSavedSummary = (item: SavedSummary) => {
-    summaryAbortRef.current?.abort()
-    summaryAbortRef.current = null
-    setIsGeneratingSummary(false)
-    setSummaryWsId(wsId)
-    setCustomSummary(item.markdown)
-    setSummaryTitle(item.title)
-    setSummaryIsMock(item.isMock)
-    setSavedSummaryId(item.id)
-    setFocusPrompt(item.focusPrompt ?? "")
-    setSummarySourceMeta({
-      documentId: item.documentId,
-      documentName: item.documentName ?? null,
-      focusPrompt: item.focusPrompt ?? "",
-    })
+    openSavedSummaryInStore(wsId, item)
     summaryViewerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
   }
 
@@ -486,7 +476,7 @@ export function StudyToolsPage() {
         deleteSavedSummaryLocal(target.id)
       }
       if (savedSummaryId === target.id) {
-        setSavedSummaryId(null)
+        markSummarySaved(wsId, null)
       }
       setSummaryToDelete(null)
       toast({ title: "Đã xóa bản tóm tắt khỏi lịch sử", tone: "info" })
@@ -501,63 +491,17 @@ export function StudyToolsPage() {
   }
 
   const handleGenerateSummary = async () => {
-    summaryAbortRef.current?.abort()
-    const controller = new AbortController()
-    summaryAbortRef.current = controller
-    const reqWsId = wsId
-    const reqDocId = activeDoc?.id ?? null
-    const reqDocName = activeDoc?.fileName ?? null
-    const reqFocus = focusPrompt.trim()
-    setIsGeneratingSummary(true)
-    setSavedSummaryId(null)
-    setSummarySourceMeta({
-      documentId: reqDocId,
-      documentName: reqDocName,
-      focusPrompt: reqFocus,
+    await startSummaryGeneration({
+      workspaceId: wsId,
+      sourceContext,
+      focusPrompt,
+      onToast: (payload) => useAppStore.getState().toast(payload),
     })
-    try {
-      const res = await generateStudySummaryAsync(
-        sourceContext,
-        focusPrompt,
-        controller.signal,
-        (partialMarkdown, streamingTitle) => {
-          if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
-          setSummaryWsId(reqWsId)
-          setSummaryTitle(streamingTitle)
-          setSummaryIsMock(false)
-          setCustomSummary(partialMarkdown)
-        },
-      )
-      if (controller.signal.aborted || !mountedRef.current || activeWsIdRef.current !== reqWsId) return
-      setSummaryWsId(reqWsId)
-      setCustomSummary(res.markdown)
-      setSummaryTitle(res.title)
-      setSummaryIsMock(res.isMock)
-      toast({
-        title: res.isMock ? "Đã tạo bản tóm tắt (Mô phỏng)" : "Đã tạo bản tóm tắt bằng AI thành công",
-        description: res.isMock
-          ? res.error || "Dịch vụ AI cục bộ chưa chạy."
-          : "Nội dung đã được AI đọc hiểu và tổng hợp.",
-        tone: res.isMock ? (res.error ? "warning" : "info") : "success",
-      })
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        return
-      }
-      toast({ title: "Không thể tạo tóm tắt", tone: "error" })
-    } finally {
-      if (summaryAbortRef.current === controller) {
-        summaryAbortRef.current = null
-        setIsGeneratingSummary(false)
-      }
-    }
   }
 
   const handleCancelSummary = () => {
-    if (!summaryAbortRef.current) return
-    summaryAbortRef.current.abort()
-    summaryAbortRef.current = null
-    setIsGeneratingSummary(false)
+    if (!isGeneratingSummary) return
+    cancelSummaryGeneration(wsId)
     toast({ title: "Đã hủy tạo bản tóm tắt AI", tone: "info" })
   }
 
@@ -718,8 +662,9 @@ export function StudyToolsPage() {
       label: "Tóm tắt AI",
       sublabel: "Tổng hợp cốt lõi",
       icon: FileText,
-      badgeText:
-        wsSavedSummaries.length > 0
+      badgeText: isGeneratingSummary
+        ? "Đang tạo..."
+        : wsSavedSummaries.length > 0
           ? `${wsSavedSummaries.length}`
           : summaryMarkdown
             ? "Sẵn sàng"
@@ -765,6 +710,14 @@ export function StudyToolsPage() {
     },
   ]
 
+  const sourceDocOptions: SelectDropdownOption[] = useMemo(
+    () => [
+      { value: "", label: `Tất cả tài liệu trong Không gian (${wsDocs.length})` },
+      ...wsDocs.map((d) => ({ value: d.id, label: d.fileName })),
+    ],
+    [wsDocs],
+  )
+
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 md:px-8">
       {/* Tiêu đề trang */}
@@ -780,39 +733,26 @@ export function StudyToolsPage() {
 
       {/* Thanh chọn Nguồn tài liệu (Loại bỏ Notebook theo thiết kế mới) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAE2D9] bg-white px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F5F0EA] text-[#C8754B]">
             <FileText className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-[10px] font-bold uppercase tracking-wider text-[#786F68]">
               Phạm vi tài liệu nguồn
             </p>
-            <div className="mt-0.5 flex items-center gap-2">
-              <Select
-                aria-label="Chọn tài liệu làm nguồn học tập"
+            <div className="mt-1 w-full max-w-[320px]">
+              <SelectDropdown
+                ariaLabel="Chọn tài liệu làm nguồn học tập"
                 value={selectedDocId}
-                onChange={(e) => {
-                  summaryAbortRef.current?.abort()
-                  summaryAbortRef.current = null
-                  setIsGeneratingSummary(false)
-                  setSelectedDocId(e.target.value)
-                  setCustomSummary(null)
-                  setSummaryTitle("")
-                  setSummaryIsMock(false)
-                  setSavedSummaryId(null)
+                options={sourceDocOptions}
+                onChange={(nextValue) => {
+                  clearWorkspaceSummary(wsId)
+                  setSelectedDocId(nextValue)
                   setMindmapRoot(null)
                   setMindmapIsMock(false)
                 }}
-                className="h-8 max-w-md border-0 bg-transparent p-0 font-medium text-[#231F1D] focus:ring-0 text-xs sm:text-sm"
-              >
-                <option value="">Tất cả tài liệu trong Không gian ({wsDocs.length})</option>
-                {wsDocs.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.fileName}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
           </div>
         </div>
@@ -947,13 +887,7 @@ export function StudyToolsPage() {
               <Input
                 value={focusPrompt}
                 disabled={isGeneratingSummary}
-                onChange={(e) => {
-                  setFocusPrompt(e.target.value)
-                  setCustomSummary(null)
-                  setSummaryTitle("")
-                  setSummaryIsMock(false)
-                  setSavedSummaryId(null)
-                }}
+                onChange={(e) => setSummaryFocusPrompt(wsId, e.target.value)}
                 placeholder="Nhập trọng tâm cần tóm tắt (hoặc để trống để tóm tắt tổng thể)..."
                 className="flex-1"
               />
@@ -1063,7 +997,7 @@ export function StudyToolsPage() {
                     )}
                   </div>
                 </div>
-                <article className="markdown-body rounded-xl border border-[#EAE2D9] bg-[#FBFDFC] p-6 text-[14px] leading-relaxed text-[#231F1D]">
+                <article className="markdown-body rounded-xl border border-[#EAE2D9] bg-[#FAF8F5] p-6 text-[14px] leading-relaxed text-[#231F1D]">
                   <Markdown remarkPlugins={[remarkGfm]}>{summaryMarkdown}</Markdown>
                 </article>
               </div>
@@ -1406,7 +1340,7 @@ export function StudyToolsPage() {
                 }
               />
             ) : (
-              <div className="rounded-xl border border-[#EAE2D9] bg-[#FBFDFC] p-4 sm:p-5">
+              <div className="rounded-xl border border-[#EAE2D9] bg-[#FAF8F5] p-4 sm:p-5">
                 <MindmapTreeItem
                   node={activeMindmapRoot}
                   onAddChild={(parentId) => setAddBranchParentId(parentId)}

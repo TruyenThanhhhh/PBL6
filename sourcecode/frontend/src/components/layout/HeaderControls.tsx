@@ -1,11 +1,10 @@
 import { useNavigate } from "react-router-dom"
 import {
   Activity,
-  Layers,
+  Bot,
   LogOut,
   Moon,
   Settings,
-  Sliders,
   Sun,
 } from "lucide-react"
 import {
@@ -45,22 +44,22 @@ export function OllamaStatusPill({ className }: { className?: string }) {
     ? "Ollama đang hoạt động. Bấm để cấu hình mô hình."
     : isBackendOnly
       ? "Backend trực tuyến nhưng Ollama chưa chạy. Bấm để kiểm tra."
-      : "Backend đang ngoại tuyến (chế độ mô phỏng). Bấm để kiểm tra."
+      : "Backend đang ngoại tuyến (chế độ dùng thử). Bấm để kiểm tra."
 
   return (
     <Tooltip content={tooltipText} side="bottom">
       <button
         type="button"
-        onClick={() => navigate("/settings?section=status")}
+        onClick={() => navigate("/settings?section=system")}
         data-ollama-state={pillState}
         aria-label={`Trạng thái Ollama: ${activeModelName}`}
         className={cn(
-          "hidden h-8 min-w-0 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs shadow-[0_1px_4px_rgba(35,31,29,0.03)] transition-colors md:inline-flex",
+          "hidden h-8 min-w-0 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs shadow-[0_1px_4px_rgba(35,31,29,0.04)] transition-colors md:inline-flex",
           isOllamaOnline
-            ? "border-[#E7DED3] bg-white text-[#6E655F] hover:border-[#C8754B]/60 hover:bg-[#FAF6F1]"
+            ? "border-line bg-bg text-muted hover:border-brand/60 hover:bg-bg-hover"
             : isBackendOnly
-              ? "border-[#F1D59B] bg-[#FEF7E6] text-[#9A6316] hover:border-[#D99B2B]"
-              : "border-[#E5DDD4] bg-[#F5F0EA] text-[#786F68] hover:border-[#C7BBB0]",
+              ? "border-warning/40 bg-warning-soft text-warning hover:border-warning/70"
+              : "border-line bg-bg-secondary text-muted hover:border-muted/50",
           className,
         )}
       >
@@ -68,14 +67,14 @@ export function OllamaStatusPill({ className }: { className?: string }) {
           className={cn(
             "h-2 w-2 shrink-0 rounded-full",
             isOllamaOnline
-              ? "bg-[#2F855A]"
+              ? "bg-success"
               : isBackendOnly
-                ? "bg-[#DB9226]"
-                : "bg-[#9E948C]",
+                ? "bg-warning"
+                : "bg-muted/70",
           )}
         />
         <span className="font-medium opacity-80">Ollama:</span>
-        <span className="max-w-[140px] truncate font-semibold text-[#231F1D]">
+        <span className="max-w-[140px] truncate font-semibold text-ink">
           {activeModelName}
         </span>
       </button>
@@ -99,14 +98,14 @@ export function UserProfileMenu() {
       trigger={
         <button
           type="button"
-          className="flex h-8 cursor-pointer items-center gap-2 rounded-full border border-[#E7DED3] bg-white p-0.5 text-left shadow-[0_1px_4px_rgba(35,31,29,0.03)] transition-colors hover:border-[#C8754B]/50 hover:bg-[#F5F0EA] sm:pr-3"
+          className="flex h-8 cursor-pointer items-center gap-2 rounded-full border border-line bg-bg p-0.5 text-left shadow-[0_1px_4px_rgba(35,31,29,0.04)] transition-colors hover:border-brand/50 hover:bg-bg-hover sm:pr-3"
           title="Hồ sơ & Cài đặt hệ thống"
           aria-label="Hồ sơ người dùng"
         >
-          <div className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-[#C8754B] text-xs font-bold text-white">
+          <div className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-brand text-xs font-bold text-white">
             {(user?.name || user?.email || "KH").slice(0, 2).toUpperCase()}
           </div>
-          <span className="hidden max-w-[140px] truncate text-xs font-semibold text-[#231F1D] sm:inline">
+          <span className="hidden max-w-[140px] truncate text-xs font-semibold text-ink sm:inline">
             {user?.name || (authenticated ? "Tài khoản" : "Khách")}
           </span>
         </button>
@@ -115,14 +114,14 @@ export function UserProfileMenu() {
       <DropdownMenuLabel>
         {authenticated
           ? `${user?.name || user?.email} · Đã đăng nhập`
-          : "Chưa đăng nhập · Dữ liệu mô phỏng"}
+          : "Chưa đăng nhập · Chế độ dùng thử"}
       </DropdownMenuLabel>
       {authenticated ? (
         <DropdownMenuItem
           icon={<Settings className="h-3.5 w-3.5" />}
-          onClick={() => navigate("/settings")}
+          onClick={() => navigate("/settings?section=account")}
         >
-          Cài đặt tài khoản
+          Tài khoản &amp; Hồ sơ
         </DropdownMenuItem>
       ) : (
         <DropdownMenuItem
@@ -134,24 +133,18 @@ export function UserProfileMenu() {
       )}
 
       <DropdownMenuSeparator />
-      <DropdownMenuLabel>Cài đặt hệ thống</DropdownMenuLabel>
+      <DropdownMenuLabel>Cài đặt nhanh</DropdownMenuLabel>
+      <DropdownMenuItem
+        icon={<Bot className="h-3.5 w-3.5" />}
+        onClick={() => navigate("/settings?section=ai")}
+      >
+        Mô hình AI
+      </DropdownMenuItem>
       <DropdownMenuItem
         icon={<Activity className="h-3.5 w-3.5" />}
-        onClick={() => navigate("/settings?section=status")}
+        onClick={() => navigate("/settings?section=system")}
       >
-        Trạng thái hệ thống &amp; AI
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        icon={<Sliders className="h-3.5 w-3.5" />}
-        onClick={() => navigate("/settings")}
-      >
-        Cấu hình mô hình LLM &amp; RAG
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        icon={<Layers className="h-3.5 w-3.5" />}
-        onClick={() => navigate("/design-system")}
-      >
-        Giao diện &amp; Design System
+        Giao diện &amp; Hệ thống
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -173,7 +166,7 @@ export function UserProfileMenu() {
             icon={<LogOut className="h-3.5 w-3.5" />}
             onClick={async () => {
               const revoked = await logout()
-              navigate("/login")
+              navigate("/")
               if (!revoked) {
                 toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
               }

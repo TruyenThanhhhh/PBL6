@@ -384,6 +384,7 @@ export function DocumentsPage() {
 
   const renderActionMenu = (doc: KnowledgeDocument) => (
     <DropdownMenu
+      portal
       align="end"
       trigger={
         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Thao tác với ${doc.fileName}`}>
@@ -461,7 +462,7 @@ export function DocumentsPage() {
           />
         </div>
 
-        <div className="w-36">
+        <div className="w-44">
           <Select
             aria-label="Lọc theo loại tệp"
             value={typeFilter}
@@ -500,7 +501,11 @@ export function DocumentsPage() {
       {wsDocuments.length === 0 ? (
         <EmptyState
           icon={<FileText className="h-5 w-5" />}
-          title={`Không gian "${activeWs?.name}" chưa có tài liệu nào`}
+          title={
+            activeWs?.name
+              ? `Không gian "${activeWs.name}" chưa có tài liệu nào`
+              : "Không gian hiện tại chưa có tài liệu nào"
+          }
           description="Kéo-thả hoặc chọn tệp ở phía trên để thêm tài liệu vào không gian này, hoặc bấm 'Đổi không gian' để làm việc với tài liệu khác."
         />
       ) : list.length === 0 ? (

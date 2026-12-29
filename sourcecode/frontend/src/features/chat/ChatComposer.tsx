@@ -148,24 +148,24 @@ export function ChatComposer({
         : `${attachedDocs.length}/${workspaceDocuments.length} tài liệu đã chọn`
 
   return (
-    <div className="border-t border-[#EAE2D9]/80 bg-[#FAF8F5] px-4 pt-2 pb-4 md:px-8">
+    <div className="border-t border-line/80 bg-bg-canvas px-4 pt-2 pb-4 md:px-8">
       <div className="mx-auto max-w-3xl">
         {/* Khung nhập liệu phong cách Pebble ấm áp */}
-        <div className="rounded-[22px] border border-[#E5DBD0] bg-white shadow-[0_8px_24px_-12px_rgba(35,31,29,0.1)] transition-all focus-within:border-[#C8754B] focus-within:ring-3 focus-within:ring-[#C8754B]/14">
+        <div className="rounded-[22px] border border-line bg-bg shadow-[0_8px_24px_-12px_rgba(35,31,29,0.1)] transition-all focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/15">
           {/* Chip tài liệu đính kèm (chỉ hiển thị khi có đính kèm) */}
           {attachedDocs.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#EAE2D9] bg-[#F5F0EA] px-3 py-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-t-[22px] border-b border-line bg-bg-secondary px-3 py-1.5 text-xs">
               {attachedDocs.map((doc) => (
                 <span
                   key={doc.id}
-                  className="inline-flex items-center gap-1 rounded border border-[#EAE2D9] bg-white px-2 py-0.5 text-[11px] font-medium text-[#231F1D]"
+                  className="inline-flex items-center gap-1 rounded border border-line bg-bg px-2 py-0.5 text-[11px] font-medium text-ink"
                 >
-                  <FileText className="h-3 w-3 text-[#C8754B]" />
+                  <FileText className="h-3 w-3 text-brand" />
                   <span className="max-w-[150px] truncate">{doc.fileName}</span>
                   <button
                     type="button"
                     onClick={() => onToggleAttachDoc(doc.id)}
-                    className="ml-0.5 text-[#786F68] hover:text-[#231F1D]"
+                    className="ml-0.5 text-muted hover:text-ink"
                     aria-label={`Bỏ đính kèm ${doc.fileName}`}
                   >
                     <X className="h-3 w-3" />
@@ -176,7 +176,7 @@ export function ChatComposer({
                 <button
                   type="button"
                   onClick={onClearAttachedDocs}
-                  className="text-[11px] text-[#786F68] underline hover:text-[#231F1D]"
+                  className="text-[11px] text-muted underline hover:text-ink"
                 >
                   Xóa hết
                 </button>
@@ -186,19 +186,19 @@ export function ChatComposer({
 
           {/* Preview ảnh đính kèm / lỗi xử lý ảnh */}
           {attachedImage || imageError ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAE2D9] bg-[#F5F0EA] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg-secondary px-3 py-2 text-xs">
               {attachedImage ? (
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src={attachedImage.dataUrl}
                     alt={attachedImage.name}
-                    className="h-11 w-11 shrink-0 rounded-md border border-[#EAE2D9] object-cover bg-white"
+                    className="h-11 w-11 shrink-0 rounded-md border border-line bg-bg object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="truncate text-[11.5px] font-medium text-[#231F1D]">
+                    <p className="truncate text-[11.5px] font-medium text-ink">
                       {attachedImage.name}
                     </p>
-                    <p className="text-[10.5px] text-[#786F68]">
+                    <p className="text-[10.5px] text-muted">
                       {formatBytes(attachedImage.sizeBytes)} ·{" "}
                       {visionAvailable === false
                         ? "Cần cài model Vision (vd: ollama pull qwen3-vl:2b-instruct)"
@@ -211,7 +211,7 @@ export function ChatComposer({
                       onAttachImage?.(null)
                       setImageError(null)
                     }}
-                    className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#EAE2D9] bg-white text-[#786F68] hover:text-[#231F1D]"
+                    className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-line bg-bg text-muted hover:text-ink"
                     aria-label="Xóa ảnh đính kèm"
                   >
                     <X className="h-3 w-3" />
@@ -219,7 +219,7 @@ export function ChatComposer({
                 </div>
               ) : null}
               {imageError ? (
-                <span className="text-[11px] text-red-600">{imageError}</span>
+                <span className="text-[11px] text-error">{imageError}</span>
               ) : null}
             </div>
           ) : null}
@@ -239,11 +239,9 @@ export function ChatComposer({
               }}
               rows={1}
               placeholder={
-                attachedImage
-                  ? "Nhập câu hỏi về hình ảnh này... (Enter để gửi)"
-                  : "Đặt câu hỏi từ tài liệu hoặc dán ảnh (Ctrl+V)... (Enter để gửi)"
+                attachedImage ? "Hỏi Motivo về ảnh này..." : "Hỏi Motivo..."
               }
-              className="max-h-[160px] min-h-[40px] w-full resize-none border-0 bg-transparent py-1 text-sm leading-relaxed text-[#231F1D] placeholder:text-[#786F68] focus:outline-none focus-visible:outline-none"
+              className="max-h-[160px] min-h-[40px] w-full resize-none border-0 bg-transparent py-1 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none focus-visible:outline-none"
             />
           </div>
 
@@ -260,14 +258,14 @@ export function ChatComposer({
                     className={cn(
                       "inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
                       attachedDocs.length > 0
-                        ? "border-[#C8754B] bg-[#C8754B]/10 text-[#C8754B]"
-                        : "border-[#EAE2D9] bg-[#F5F0EA] text-[#231F1D] hover:border-[#C8754B]",
+                        ? "border-brand bg-brand-soft text-brand"
+                        : "border-line bg-bg-secondary text-ink hover:border-brand",
                     )}
                     aria-label="Chọn nguồn tài liệu"
                   >
-                    <FileText className="h-3 w-3 text-[#C8754B]" />
+                    <FileText className="h-3 w-3 text-brand" />
                     <span className="max-w-[200px] truncate">{scopeLabel}</span>
-                    <ChevronDown className="h-2.5 w-2.5 text-[#786F68]" />
+                    <ChevronDown className="h-2.5 w-2.5 text-muted" />
                   </button>
                 }
               >
@@ -364,8 +362,8 @@ export function ChatComposer({
                     className={cn(
                       "inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs transition-colors",
                       attachedDocIds.length > 0
-                        ? "bg-[#C8754B]/10 font-semibold text-[#C8754B]"
-                        : "text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
+                        ? "bg-brand-soft font-semibold text-brand"
+                        : "text-muted hover:bg-bg-secondary hover:text-ink",
                     )}
                   >
                     <Paperclip className="h-3.5 w-3.5" />
@@ -440,8 +438,8 @@ export function ChatComposer({
                       className={cn(
                         "inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs transition-colors",
                         attachedImage
-                          ? "bg-[#C8754B]/10 font-semibold text-[#C8754B]"
-                          : "text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
+                          ? "bg-brand-soft font-semibold text-brand"
+                          : "text-muted hover:bg-bg-secondary hover:text-ink",
                       )}
                     >
                       {processingImage ? (
@@ -458,30 +456,35 @@ export function ChatComposer({
               <DropdownMenu
                 align="start"
                 side="top"
+                className="w-64"
                 trigger={
                   <button
                     type="button"
                     aria-label="Chọn mô hình LLM"
                     title={`Mô hình: ${currentModelOption?.label ?? modelId}`}
-                    className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs text-[#786F68] transition-colors hover:bg-[#F5F0EA] hover:text-[#231F1D]"
+                    className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs text-muted transition-colors hover:bg-bg-secondary hover:text-ink"
                   >
                     <Cpu className="h-3.5 w-3.5" />
-                    <span className="hidden font-mono text-[10.5px] sm:inline">
+                    <span className="hidden text-[11px] font-medium sm:inline">
                       {currentModelOption?.label ?? modelId}
                     </span>
                   </button>
                 }
               >
-                <DropdownMenuLabel>Mô hình LLM</DropdownMenuLabel>
+                <DropdownMenuLabel>Mô hình AI</DropdownMenuLabel>
                 {AI_MODEL_OPTIONS.map((m) => (
                   <DropdownMenuItem
                     key={m.id}
-                    shortcut={modelId === m.id ? "Đang chọn" : undefined}
+                    shortcut={modelId === m.id ? "✓" : undefined}
                     onClick={() => onModelChange(m.id)}
                   >
-                    <div>
-                      <div className="font-medium text-[#231F1D]">{m.label}</div>
-                      <div className="text-[11px] text-[#786F68]">{m.description}</div>
+                    <div className="min-w-0">
+                      <div className={cn("text-xs text-ink", modelId === m.id ? "font-semibold" : "font-medium")}>
+                        {m.label}
+                      </div>
+                      <div className="whitespace-normal text-[11px] text-muted">
+                        {m.description}
+                      </div>
                     </div>
                   </DropdownMenuItem>
                 ))}
@@ -491,18 +494,19 @@ export function ChatComposer({
                 <DropdownMenu
                   align="start"
                   side="top"
+                  className="w-64"
                   trigger={
                     <button
                       type="button"
                       aria-label="Chế độ suy luận"
-                      title="Chọn mức độ suy luận của AI (Tự động / Nhanh / Suy luận sâu)"
+                      title="Chọn mức độ suy luận"
                       className={cn(
                         "inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
                         reasoningMode === "deep"
-                          ? "border-[#C8754B] bg-[#C8754B]/10 text-[#C8754B]"
+                          ? "border-brand bg-brand-soft text-brand"
                           : reasoningMode === "fast"
-                            ? "border-amber-300 bg-amber-50 text-amber-800"
-                            : "border-[#EAE2D9] bg-[#F5F0EA] text-[#786F68] hover:border-[#C8754B] hover:text-[#231F1D]",
+                            ? "border-warning/40 bg-warning-soft text-warning"
+                            : "border-line bg-bg-secondary text-muted hover:border-brand hover:text-ink",
                       )}
                     >
                       {reasoningMode === "deep" ? (
@@ -516,43 +520,43 @@ export function ChatComposer({
                         {reasoningMode === "deep"
                           ? "Suy luận sâu"
                           : reasoningMode === "fast"
-                            ? "Siêu nhanh"
+                            ? "Nhanh"
                             : "Tự động"}
                       </span>
                     </button>
                   }
                 >
-                  <DropdownMenuLabel>Chế độ Suy luận AI</DropdownMenuLabel>
+                  <DropdownMenuLabel>Mức độ suy luận</DropdownMenuLabel>
                   <DropdownMenuItem
-                    shortcut={reasoningMode === "auto" ? "Đang chọn" : undefined}
+                    shortcut={reasoningMode === "auto" ? "✓" : undefined}
                     onClick={() => onReasoningModeChange("auto")}
                   >
-                    <div>
-                      <div className="font-medium text-[#231F1D]">Tự động (Khuyên dùng)</div>
-                      <div className="text-[11px] text-[#786F68]">
-                        Hỏi thường trả lời nhanh; tự kích hoạt suy luận sâu khi gặp bài toán/tình huống phức tạp.
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink">Tự động</div>
+                      <div className="whitespace-normal text-[11px] text-muted">
+                        Cân bằng tốc độ và độ sâu
                       </div>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    shortcut={reasoningMode === "fast" ? "Đang chọn" : undefined}
+                    shortcut={reasoningMode === "fast" ? "✓" : undefined}
                     onClick={() => onReasoningModeChange("fast")}
                   >
-                    <div>
-                      <div className="font-medium text-[#231F1D]">Siêu nhanh (Tối ưu máy yếu)</div>
-                      <div className="text-[11px] text-[#786F68]">
-                        Chỉ chạy 1 lượt RAG gọn nhẹ để đạt tốc độ phản hồi nhanh nhất.
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink">Nhanh</div>
+                      <div className="whitespace-normal text-[11px] text-muted">
+                        Trả lời gọn, phản hồi nhanh
                       </div>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    shortcut={reasoningMode === "deep" ? "Đang chọn" : undefined}
+                    shortcut={reasoningMode === "deep" ? "✓" : undefined}
                     onClick={() => onReasoningModeChange("deep")}
                   >
-                    <div>
-                      <div className="font-medium text-[#231F1D]">Suy luận sâu (Đa bước + Sandbox)</div>
-                      <div className="text-[11px] text-[#786F68]">
-                        Tự phân tách vấn đề, truy xuất nhiều vòng, kiểm chứng Python Sandbox & đối chiếu chéo.
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink">Suy luận sâu</div>
+                      <div className="whitespace-normal text-[11px] text-muted">
+                        Phân tích kỹ cho câu hỏi khó
                       </div>
                     </div>
                   </DropdownMenuItem>
@@ -609,7 +613,7 @@ export function ChatComposer({
                     disabled={!canSend}
                     onClick={handleTriggerSend}
                     aria-label="Gửi câu hỏi"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#C8754B] text-white transition-colors hover:bg-[#B4623B] disabled:cursor-not-allowed disabled:bg-[#EAE2D9] disabled:text-[#786F68]"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-white transition-colors hover:bg-brand-600 disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>
