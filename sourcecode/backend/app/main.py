@@ -2,6 +2,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -110,6 +111,32 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan
 )
+
+class _SSESafeGZipMiddleware:
+    """Nén GZip cho response JSON >= minimum_size nhưng bỏ qua hoàn toàn SSE (/stream hoặc Accept: text/event-stream)."""
+
+    def __init__(self, app_asgi, minimum_size: int = 1000):
+        self.app = app_asgi
+        self.gzip = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            accept = ""
+            for k, v in scope.get("headers") or ():
+                if k.lower() == b"accept":
+                    accept = v.decode("latin-1", errors="ignore").lower()
+                    break
+            if path.endswith("/stream") or "/stream/" in path or "text/event-stream" in accept:
+                await self.app(scope, receive, send)
+                return
+            await self.gzip(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+# Nén GZip payload JSON >= 1KB (bỏ qua SSE /stream)
+app.add_middleware(_SSESafeGZipMiddleware, minimum_size=1000)
 
 # CORS Middleware cho phép kết nối từ mọi frontend
 app.add_middleware(
