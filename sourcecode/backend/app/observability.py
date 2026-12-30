@@ -1,12 +1,15 @@
 """
 Observability primitives for structured logging, X-Request-ID propagation, and chat stage latency metrics.
 """
+from collections import deque
 from contextvars import ContextVar, Token
 import logging
+import math
 import re
+import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from starlette.datastructures import MutableHeaders
 
@@ -19,6 +22,79 @@ stage_metrics_var: ContextVar[Optional[Dict[str, float]]] = ContextVar(
 )
 
 logger = logging.getLogger("app.observability")
+
+_OBS_LOCK = threading.Lock()
+_RECENT_TURNS: Deque[Dict[str, Any]] = deque(maxlen=200)
+_TOTAL_TURNS_COUNT: int = 0
+_TOTAL_CACHE_HITS: int = 0
+
+
+def _percentile(sorted_vals: List[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    idx = min(len(sorted_vals) - 1, max(0, math.ceil((pct / 100.0) * len(sorted_vals)) - 1))
+    return round(float(sorted_vals[idx]), 2)
+
+
+def record_turn_metrics(
+    *,
+    stage_metrics: Dict[str, float],
+    total_ms: float,
+    cache_hit: bool = False,
+    intent: str = "rag_qa",
+) -> None:
+    """Ghi nhận số liệu độ trễ mỗi lượt chat vào ring-buffer để hiển thị trên Observability Dashboard."""
+    global _TOTAL_TURNS_COUNT, _TOTAL_CACHE_HITS
+    sample = {
+        "retrieval_ms": round(max(0.0, float(stage_metrics.get("retrieval_ms", 0.0))), 2),
+        "rerank_ms": round(max(0.0, float(stage_metrics.get("rerank_ms", 0.0))), 2),
+        "sandbox_ms": round(max(0.0, float(stage_metrics.get("sandbox_ms", 0.0))), 2),
+        "llm_ms": round(max(0.0, float(stage_metrics.get("llm_ms", 0.0))), 2),
+        "total_ms": round(max(0.0, float(total_ms)), 2),
+        "cache_hit": bool(cache_hit),
+        "intent": str(intent or "rag_qa"),
+        "ts": round(time.time(), 2),
+    }
+    with _OBS_LOCK:
+        _RECENT_TURNS.append(sample)
+        _TOTAL_TURNS_COUNT += 1
+        if cache_hit:
+            _TOTAL_CACHE_HITS += 1
+
+
+def reset_observability_history() -> None:
+    """Xóa lịch sử độ trễ trong RAM (dùng cho unit tests)."""
+    global _TOTAL_TURNS_COUNT, _TOTAL_CACHE_HITS
+    with _OBS_LOCK:
+        _RECENT_TURNS.clear()
+        _TOTAL_TURNS_COUNT = 0
+        _TOTAL_CACHE_HITS = 0
+
+
+def get_observability_snapshot() -> Dict[str, Any]:
+    """Tổng hợp thống kê độ trễ P50/P95/Avg và tỷ lệ Cache Hit của các lượt truy vấn gần nhất."""
+    with _OBS_LOCK:
+        samples = list(_RECENT_TURNS)
+        total_turns = _TOTAL_TURNS_COUNT
+        total_cache_hits = _TOTAL_CACHE_HITS
+
+    stages_summary: Dict[str, Dict[str, float]] = {}
+    for key in ("retrieval_ms", "rerank_ms", "sandbox_ms", "llm_ms", "total_ms"):
+        vals = sorted(float(s[key]) for s in samples)
+        avg_val = round(sum(vals) / len(vals), 2) if vals else 0.0
+        stages_summary[key] = {
+            "avg_ms": avg_val,
+            "p50_ms": _percentile(vals, 50.0),
+            "p95_ms": _percentile(vals, 95.0),
+        }
+
+    return {
+        "total_turns": total_turns,
+        "recent_sample_size": len(samples),
+        "turn_cache_hits": total_cache_hits,
+        "turn_cache_hit_rate_pct": round((total_cache_hits / total_turns) * 100.0, 1) if total_turns > 0 else 0.0,
+        "latency": stages_summary,
+    }
 
 
 def sanitize_request_id(raw: Optional[str]) -> str:

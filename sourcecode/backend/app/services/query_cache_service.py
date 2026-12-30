@@ -25,6 +25,8 @@ class QueryAnswerCache:
         self._entries: "OrderedDict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]]" = OrderedDict()
         self._workspace_versions: Dict[str, int] = {}
         self._global_version: int = 0
+        self._hits: int = 0
+        self._misses: int = 0
 
     def get_workspace_version(self, workspace_id: str) -> int:
         with self._lock:
@@ -52,6 +54,8 @@ class QueryAnswerCache:
             self._entries.clear()
             self._workspace_versions.clear()
             self._global_version += 1
+            self._hits = 0
+            self._misses = 0
 
     def build_key(
         self,
@@ -90,12 +94,15 @@ class QueryAnswerCache:
         with self._lock:
             item = self._entries.get(key)
             if item is None:
+                self._misses += 1
                 return None
             expires_at, payload = item
             if now >= expires_at:
                 self._entries.pop(key, None)
+                self._misses += 1
                 return None
             self._entries.move_to_end(key)
+            self._hits += 1
             return copy.deepcopy(payload)
 
     def set(self, key: Tuple[Any, ...], payload: Dict[str, Any]) -> None:
@@ -122,10 +129,15 @@ class QueryAnswerCache:
             expired = [k for k, (exp, _) in self._entries.items() if now >= exp]
             for k in expired:
                 self._entries.pop(k, None)
+            total_lookups = self._hits + self._misses
+            hit_rate = round((self._hits / total_lookups) * 100.0, 1) if total_lookups > 0 else 0.0
             return {
                 "entries": len(self._entries),
                 "max_entries": self._max_entries,
                 "ttl_seconds": self._ttl_seconds,
+                "hits": self._hits,
+                "misses": self._misses,
+                "hit_rate_pct": hit_rate,
             }
 
 

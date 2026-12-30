@@ -389,6 +389,49 @@ export interface HardwareProfileSummary {
   profiles: HardwareProfileOption[]
 }
 
+export interface StageLatencyStats {
+  avgMs: number
+  p50Ms: number
+  p95Ms: number
+}
+
+export interface SystemObservabilitySummary {
+  totalTurns: number
+  recentSampleSize: number
+  turnCacheHits: number
+  turnCacheHitRatePct: number
+  latency: {
+    retrievalMs: StageLatencyStats
+    rerankMs: StageLatencyStats
+    sandboxMs: StageLatencyStats
+    llmMs: StageLatencyStats
+    totalMs: StageLatencyStats
+  }
+  queryCache: {
+    entries: number
+    maxEntries: number
+    ttlSeconds: number
+    hits: number
+    misses: number
+    hitRatePct: number
+  }
+}
+
+export interface AiQueueSummary {
+  maxConcurrency: number
+  active: number
+  waiting: number
+}
+
+export interface DenseRetrievalRuntimeSummary {
+  enabled: boolean
+  model: string
+  activeBackend: string
+  loaded: boolean
+  loading: boolean
+  lastLoadSeconds: number | null
+}
+
 export interface SystemStatus {
   backendOnline: boolean
   ollamaRunning: boolean
@@ -398,6 +441,9 @@ export interface SystemStatus {
   usingMock: boolean
   message: string
   hardwareProfile?: HardwareProfileSummary
+  aiQueue?: AiQueueSummary
+  denseRetrieval?: DenseRetrievalRuntimeSummary
+  observability?: SystemObservabilitySummary
 }
 
 export interface Toast {

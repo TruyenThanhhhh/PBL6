@@ -13,6 +13,7 @@ from app.observability import (
     get_stage_metrics,
     init_stage_metrics,
     record_stage_latency,
+    record_turn_metrics,
     reset_stage_metrics,
 )
 from app.services.chat_action_service import stream_chat_action
@@ -684,6 +685,13 @@ async def answer_query(
         return result
     finally:
         metrics = get_stage_metrics()
+        total_elapsed_ms = (time.perf_counter() - t_total) * 1000.0
+        record_turn_metrics(
+            stage_metrics=metrics,
+            total_ms=total_elapsed_ms,
+            cache_hit=bool(cache_key is not None and metrics["llm_ms"] == 0.0 and metrics["retrieval_ms"] == 0.0),
+            intent=intent.kind,
+        )
         logger.info(
             "chat_stage_metrics request_id=%s workspace_id=%s mode=%s intent=%s model=%s retrieval_ms=%.2f rerank_ms=%.2f sandbox_ms=%.2f llm_ms=%.2f total_ms=%.2f",
             get_request_id(),
@@ -695,7 +703,7 @@ async def answer_query(
             metrics["rerank_ms"],
             metrics["sandbox_ms"],
             metrics["llm_ms"],
-            (time.perf_counter() - t_total) * 1000.0,
+            total_elapsed_ms,
         )
         reset_stage_metrics(metrics_token)
 
@@ -956,6 +964,13 @@ async def stream_query(
         metrics = get_stage_metrics()
         if collector is not None:
             collector["stage_metrics"] = metrics
+        total_elapsed_ms = (time.perf_counter() - t_total) * 1000.0
+        record_turn_metrics(
+            stage_metrics=metrics,
+            total_ms=total_elapsed_ms,
+            cache_hit=bool((collector or {}).get("cache_hit")),
+            intent=intent.kind,
+        )
         logger.info(
             "chat_stage_metrics request_id=%s workspace_id=%s mode=%s intent=%s model=%s retrieval_ms=%.2f rerank_ms=%.2f sandbox_ms=%.2f llm_ms=%.2f total_ms=%.2f",
             get_request_id(),
@@ -967,6 +982,6 @@ async def stream_query(
             metrics["rerank_ms"],
             metrics["sandbox_ms"],
             metrics["llm_ms"],
-            (time.perf_counter() - t_total) * 1000.0,
+            total_elapsed_ms,
         )
         reset_stage_metrics(metrics_token)
