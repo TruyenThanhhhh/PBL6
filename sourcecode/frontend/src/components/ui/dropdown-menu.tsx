@@ -5,11 +5,14 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from "react"
+import { createPortal } from "react-dom"
 import { cn } from "@/utils/cn"
 
 const DropdownMenuContext = createContext<{ close: () => void }>({ close: () => {} })
@@ -21,6 +24,7 @@ export function DropdownMenu({
   children,
   className,
   fullWidth = false,
+  portal = false,
 }: {
   trigger: ReactNode
   align?: "start" | "end"
@@ -28,8 +32,10 @@ export function DropdownMenu({
   children: ReactNode
   className?: string
   fullWidth?: boolean
+  portal?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const [portalStyle, setPortalStyle] = useState<CSSProperties | null>(null)
   const menuId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerWrapRef = useRef<HTMLDivElement>(null)
@@ -42,6 +48,25 @@ export function DropdownMenu({
     )
     btn?.focus()
   }
+
+  useLayoutEffect(() => {
+    if (!portal || !open || !triggerWrapRef.current) return
+    const rect = triggerWrapRef.current.getBoundingClientRect()
+    const spaceBelow = window.innerHeight - rect.bottom
+    const openUp = side === "top" || (spaceBelow < 220 && rect.top > 220)
+    const nextStyle: CSSProperties = { position: "fixed" }
+    if (align === "end") {
+      nextStyle.right = Math.max(8, window.innerWidth - rect.right)
+    } else {
+      nextStyle.left = Math.max(8, rect.left)
+    }
+    if (openUp) {
+      nextStyle.bottom = Math.max(8, window.innerHeight - rect.top + 6)
+    } else {
+      nextStyle.top = Math.max(8, rect.bottom + 4)
+    }
+    setPortalStyle(nextStyle)
+  }, [portal, open, align, side])
 
   useEffect(() => {
     if (!open) return
@@ -61,7 +86,12 @@ export function DropdownMenu({
     }
 
     const onMouseDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        !(menuRef.current && menuRef.current.contains(target))
+      ) {
         setOpen(false)
       }
     }
@@ -88,13 +118,30 @@ export function DropdownMenu({
         }
       }
     }
+    const onResize = () => {
+      if (portal) setOpen(false)
+    }
+    const onScroll = (e: Event) => {
+      if (!portal) return
+      const target = e.target as Node | null
+      if (target && menuRef.current && menuRef.current.contains(target)) return
+      setOpen(false)
+    }
     window.addEventListener("mousedown", onMouseDown)
     window.addEventListener("keydown", onKeyDown)
+    if (portal) {
+      window.addEventListener("resize", onResize)
+      window.addEventListener("scroll", onScroll, true)
+    }
     return () => {
       window.removeEventListener("mousedown", onMouseDown)
       window.removeEventListener("keydown", onKeyDown)
+      if (portal) {
+        window.removeEventListener("resize", onResize)
+        window.removeEventListener("scroll", onScroll, true)
+      }
     }
-  }, [open])
+  }, [open, portal])
 
   const renderedTrigger = isValidElement(trigger)
     ? cloneElement(trigger as ReactElement<Record<string, unknown>>, {
@@ -103,6 +150,25 @@ export function DropdownMenu({
         "aria-controls": open ? menuId : undefined,
       })
     : trigger
+
+  const menuElement = open ? (
+    <div
+      ref={menuRef}
+      id={menuId}
+      role="menu"
+      aria-orientation="vertical"
+      style={portal ? portalStyle ?? { visibility: "hidden", position: "fixed" } : undefined}
+      className={cn(
+        "z-50 min-w-[200px] max-h-[380px] overflow-y-auto rounded-xl border border-line bg-bg p-1 text-ink shadow-xl",
+        !portal && "absolute",
+        !portal && (side === "top" ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+4px)]"),
+        !portal && (align === "end" ? "right-0" : "left-0"),
+        className,
+      )}
+    >
+      {children}
+    </div>
+  ) : null
 
   return (
     <DropdownMenuContext.Provider
@@ -131,22 +197,11 @@ export function DropdownMenu({
         >
           {renderedTrigger}
         </div>
-        {open ? (
-          <div
-            ref={menuRef}
-            id={menuId}
-            role="menu"
-            aria-orientation="vertical"
-            className={cn(
-              "absolute z-50 min-w-[200px] max-h-[380px] overflow-y-auto rounded-xl border border-[#DCE7E4] bg-white p-1 shadow-xl",
-              side === "top" ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+4px)]",
-              align === "end" ? "right-0" : "left-0",
-              className,
-            )}
-          >
-            {children}
-          </div>
-        ) : null}
+        {portal && typeof document !== "undefined"
+          ? menuElement
+            ? createPortal(menuElement, document.body)
+            : null
+          : menuElement}
       </div>
     </DropdownMenuContext.Provider>
   )

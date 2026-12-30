@@ -97,6 +97,9 @@ export function useChatSendQuery({
       cancelledByUserRef.current = true
       abortRef.current.abort()
       abortRef.current = null
+      if (mountedRef.current) {
+        setBusy(false)
+      }
     }
   }
 

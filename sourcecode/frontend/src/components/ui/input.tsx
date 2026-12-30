@@ -4,7 +4,7 @@ import { cn } from "@/utils/cn"
 export type FieldValidationState = "default" | "error" | "warning" | "success"
 
 const stateClasses: Record<FieldValidationState, string> = {
-  default: "border-line hover:border-muted/60 focus-visible:border-ink focus-visible:outline-ink",
+  default: "border-line hover:border-brand/45 focus-visible:border-brand focus-visible:outline-brand/30",
   error: "border-error bg-error-soft/30 focus-visible:border-error focus-visible:outline-error",
   warning: "border-warning bg-warning-soft/30 focus-visible:border-warning focus-visible:outline-warning",
   success: "border-success bg-success-soft/30 focus-visible:border-success focus-visible:outline-success",
@@ -19,7 +19,7 @@ export function Input({ className, state = "default", ...props }: InputProps) {
     <input
       aria-invalid={state === "error" || undefined}
       className={cn(
-        "h-9 w-full rounded-md border bg-bg px-3 text-sm text-ink transition-colors placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
+        "h-9 w-full rounded-xl border bg-bg px-3.5 text-sm text-ink transition-colors placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
         stateClasses[state],
         className,
       )}
@@ -37,7 +37,7 @@ export function Textarea({ className, state = "default", ...props }: TextareaPro
     <textarea
       aria-invalid={state === "error" || undefined}
       className={cn(
-        "min-h-[88px] w-full rounded-md border bg-bg px-3 py-2 text-sm text-ink transition-colors placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
+        "min-h-[88px] w-full rounded-xl border bg-bg px-3.5 py-2.5 text-sm text-ink transition-colors placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-0 disabled:cursor-not-allowed disabled:bg-bg-secondary disabled:opacity-50",
         stateClasses[state],
         className,
       )}

@@ -1,74 +1,69 @@
 import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import {
-  Activity,
   Bot,
+  ChevronDown,
+  ChevronUp,
   Cloud,
-  Cpu,
-  Database,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
-  Palette,
-  RefreshCw,
-  Settings,
-  Shield,
-  Sun,
   Moon,
-  Trash2,
+  RefreshCw,
+  RotateCcw,
+  Shield,
+  Sliders,
+  Sun,
   User,
-  Zap,
 } from "lucide-react"
-import { ConfirmDialog } from "@/components/common/NameDialog"
 import { PageHeader } from "@/components/common/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FormField, Input } from "@/components/ui/input"
-import { Select } from "@/components/ui/select"
+import { Select, SelectDropdown, type SelectDropdownOption } from "@/components/ui/select"
 import { useAuthSession } from "@/hooks/useAuthSession"
-import { useAppStore } from "@/store/app-store"
 import {
   fetchCloudConfigApi,
   fetchSystemStatus,
-  freeSystemMemoryApi,
   updateCloudConfigApi,
-  updateHardwareProfileApi,
   type CloudByokProvider,
 } from "@/services/api"
 import { changePassword, clearSession, logout, updateProfile } from "@/services/auth-service"
-import type { AIMode, HardwareProfileMode } from "@/types"
+import { useAppStore } from "@/store/app-store"
+import { cn } from "@/utils/cn"
 
-type SettingsSection =
-  | "account"
-  | "general"
-  | "appearance"
-  | "models"
-  | "storage"
-  | "privacy"
-  | "status"
+type SettingsSection = "account" | "ai" | "privacy" | "system"
 
-const SECTIONS: { id: SettingsSection; label: string; icon: typeof Settings }[] = [
-  { id: "account", label: "Hồ sơ cá nhân", icon: User },
-  { id: "general", label: "General", icon: Settings },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "models", label: "AI Models", icon: Bot },
-  { id: "storage", label: "Storage & Indexing", icon: Database },
-  { id: "privacy", label: "Privacy", icon: Shield },
-  { id: "status", label: "System Status", icon: Activity },
+const SECTIONS: { id: SettingsSection; label: string; icon: typeof User }[] = [
+  { id: "account", label: "Tài khoản", icon: User },
+  { id: "ai", label: "Mô hình AI", icon: Bot },
+  { id: "privacy", label: "Quyền riêng tư & Dữ liệu", icon: Shield },
+  { id: "system", label: "Giao diện & Hệ thống", icon: Sliders },
 ]
+
+function resolveSection(raw: string | null): SettingsSection {
+  if (raw === "account" || raw === "ai" || raw === "privacy" || raw === "system") {
+    return raw
+  }
+  // Tương thích ngược với các query param cũ
+  if (raw === "models") return "ai"
+  if (raw === "storage") return "privacy"
+  if (raw === "status" || raw === "appearance" || raw === "general") return "system"
+  return "account"
+}
 
 export function SettingsPage() {
   const navigate = useNavigate()
   const { user, authenticated } = useAuthSession()
   const [searchParams, setSearchParams] = useSearchParams()
-  const paramSection = searchParams.get("section") as SettingsSection | null
-  const activeSection: SettingsSection =
-    SECTIONS.find((s) => s.id === paramSection)?.id ?? "account"
+  const activeSection = resolveSection(searchParams.get("section"))
 
   const setSection = (id: SettingsSection) => {
     setSearchParams({ section: id })
   }
 
+  // Profile state
   const [firstName, setFirstName] = useState(user?.first_name ?? "")
   const [lastName, setLastName] = useState(user?.last_name ?? "")
   const [phone, setPhone] = useState(user?.phone ?? "")
@@ -76,11 +71,16 @@ export function SettingsPage() {
   const [roleTitle, setRoleTitle] = useState(user?.role_title || "Sinh viên")
   const [savingProfile, setSavingProfile] = useState(false)
 
+  // Password state
   const [currentPassword, setCurrentPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [confirmNewPassword, setConfirmNewPassword] = useState("")
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false)
+  const [showNewPwd, setShowNewPwd] = useState(false)
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false)
   const [savingPassword, setSavingPassword] = useState(false)
 
+  // Sync user fields without calling setState in useEffect
   const [prevUser, setPrevUser] = useState(user)
   if (user !== prevUser) {
     setPrevUser(user)
@@ -95,31 +95,19 @@ export function SettingsPage() {
 
   const theme = useAppStore((s) => s.theme)
   const setTheme = useAppStore((s) => s.setTheme)
-  const language = useAppStore((s) => s.language)
-  const defaultAiMode = useAppStore((s) => s.defaultAiMode)
   const webSearchEnabled = useAppStore((s) => s.webSearchEnabled)
   const confirmBeforeExternal = useAppStore((s) => s.confirmBeforeExternal)
   const localLlmModel = useAppStore((s) => s.localLlmModel)
-  const embeddingModel = useAppStore((s) => s.embeddingModel)
-  const vectorDb = useAppStore((s) => s.vectorDb)
-  const storagePath = useAppStore((s) => s.storagePath)
   const updateSettings = useAppStore((s) => s.updateSettings)
-  const setAiMode = useAppStore((s) => s.setAiMode)
   const setStatus = useAppStore((s) => s.setStatus)
   const currentStatus = useAppStore((s) => s.status)
-  const workspaces = useAppStore((s) => s.workspaces)
-  const currentWorkspaceId = useAppStore((s) => s.currentWorkspaceId)
-  const setCurrentWorkspace = useAppStore((s) => s.setCurrentWorkspace)
   const documents = useAppStore((s) => s.documents)
   const conversations = useAppStore((s) => s.conversations)
   const notes = useAppStore((s) => s.notes)
-  const clearLocalData = useAppStore((s) => s.clearLocalData)
   const toast = useAppStore((s) => s.toast)
 
+  const [cloudExpandedOverride, setCloudExpandedOverride] = useState<boolean | null>(null)
   const [checking, setChecking] = useState(false)
-  const [savingHwProfile, setSavingHwProfile] = useState(false)
-  const [freeingRam, setFreeingRam] = useState(false)
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false)
 
   // BYOK Cloud API configuration state (Local-First default)
   const [cloudProvider, setCloudProvider] = useState<CloudByokProvider>("gemini")
@@ -132,11 +120,10 @@ export function SettingsPage() {
   const [cloudHasApiKey, setCloudHasApiKey] = useState(false)
   const [cloudMaskedKey, setCloudMaskedKey] = useState("")
   const [showCloudApiKey, setShowCloudApiKey] = useState(false)
-  const [loadingCloudConfig, setLoadingCloudConfig] = useState(false)
   const [savingCloudConfig, setSavingCloudConfig] = useState(false)
 
   useEffect(() => {
-    if (activeSection !== "models" || !authenticated) return
+    if (activeSection !== "ai" || !authenticated) return
     let cancelled = false
     const loadConfig = async () => {
       try {
@@ -152,8 +139,6 @@ export function SettingsPage() {
         setCloudMaskedKey(cfg.masked_api_key || "")
       } catch {
         // Bỏ qua khi backend offline để giữ Local-First UI không bị gián đoạn
-      } finally {
-        if (!cancelled) setLoadingCloudConfig(false)
       }
     }
     void loadConfig()
@@ -189,7 +174,7 @@ export function SettingsPage() {
       toast({
         title: "Cần nhập API Key mới",
         description:
-          "Bạn đã thay đổi Provider hoặc Base URL. Để tránh rò rỉ khóa cũ, vui lòng nhập API Key mới cho endpoint này.",
+          "Bạn đã thay đổi nhà cung cấp hoặc địa chỉ API. Vui lòng nhập API Key mới cho cấu hình này.",
         tone: "error",
       })
       return
@@ -197,7 +182,7 @@ export function SettingsPage() {
     if (cloudEnabled && !trimmedKey && !cloudHasApiKey) {
       toast({
         title: "Chưa có API Key",
-        description: "Vui lòng nhập API Key trước khi bật chế độ Hybrid BYOK Cloud.",
+        description: "Vui lòng nhập API Key trước khi bật chế độ Hybrid Cloud.",
         tone: "error",
       })
       return
@@ -223,7 +208,7 @@ export function SettingsPage() {
       toast({
         title: updated.enabled
           ? `Đã bật Hybrid Cloud (${updated.provider === "gemini" ? "Gemini" : "OpenAI-compatible"})`
-          : "Đã lưu cấu hình Cloud (đang ở chế độ Local-First)",
+          : "Đã lưu cấu hình Cloud (ưu tiên chạy cục bộ)",
         description: updated.enabled
           ? `Model đang dùng: ${updated.model}`
           : "Hệ thống tiếp tục ưu tiên thực thi cục bộ qua Ollama.",
@@ -232,7 +217,7 @@ export function SettingsPage() {
     } catch (err) {
       toast({
         title: "Không thể lưu cấu hình Cloud API",
-        description: err instanceof Error ? err.message : "Kiểm tra kết nối Backend",
+        description: err instanceof Error ? err.message : "Kiểm tra kết nối máy chủ",
         tone: "error",
       })
     } finally {
@@ -256,7 +241,7 @@ export function SettingsPage() {
       setCloudApiKeyInput("")
       toast({
         title: "Đã xóa API Key Cloud",
-        description: "Hệ thống đã chuyển về chế độ Local-First mặc định.",
+        description: "Hệ thống đã chuyển về chế độ chạy cục bộ mặc định.",
         tone: "success",
       })
     } catch (err) {
@@ -272,9 +257,6 @@ export function SettingsPage() {
 
   const readyDocs = documents.filter((d) => d.status === "ready").length
   const failedDocs = documents.filter((d) => d.status === "failed").length
-  const processingDocs = documents.filter(
-    (d) => d.status !== "ready" && d.status !== "failed",
-  ).length
 
   const checkBackend = async () => {
     setChecking(true)
@@ -282,7 +264,7 @@ export function SettingsPage() {
       const s = await fetchSystemStatus()
       setStatus(s)
       toast({
-        title: s.backendOnline ? "Đã kết nối Backend" : "Đang dùng dữ liệu mô phỏng",
+        title: s.backendOnline ? "Đã kết nối máy chủ" : "Đang ở chế độ dùng thử",
         description: s.message,
         tone: s.backendOnline ? "success" : "warning",
       })
@@ -291,93 +273,72 @@ export function SettingsPage() {
         ...currentStatus,
         backendOnline: false,
         usingMock: true,
-        message: "Không kết nối được http://localhost:8000",
+        message: "Không thể kết nối đến máy chủ backend.",
       })
-      toast({ title: "Không kết nối được Backend", tone: "error" })
+      toast({ title: "Không kết nối được máy chủ", tone: "error" })
     } finally {
       setChecking(false)
     }
   }
 
-  const handleChangeHardwareProfile = async (mode: HardwareProfileMode) => {
-    if (!currentStatus.backendOnline) {
-      toast({
-        title: "Cần kết nối Backend",
-        description: "Hãy khởi động máy chủ Backend để lưu cấu hình hiệu năng.",
-        tone: "warning",
-      })
-      return
-    }
-    setSavingHwProfile(true)
-    try {
-      const res = await updateHardwareProfileApi(mode)
-      if (res.hardwareProfile) {
-        setStatus({
-          ...currentStatus,
-          hardwareProfile: res.hardwareProfile,
-        })
-      }
-      toast({
-        title: "Đã cập nhật hồ sơ hiệu năng",
-        description: res.message,
-        tone: "success",
-      })
-    } catch (err) {
-      toast({
-        title: "Không thể cập nhật hồ sơ hiệu năng",
-        description: err instanceof Error ? err.message : String(err),
-        tone: "error",
-      })
-    } finally {
-      setSavingHwProfile(false)
-    }
+  const installedModels = currentStatus.ollamaModels ?? []
+  const selectedModelValue = !localLlmModel || localLlmModel === "auto" ? "auto" : localLlmModel
+  const hasCustomModelOption =
+    selectedModelValue !== "auto" && !installedModels.includes(selectedModelValue)
+
+  const localModelOptions: SelectDropdownOption[] = [
+    { value: "auto", label: "Tự động (Khuyên dùng)" },
+    ...installedModels.map((model) => ({ value: model, label: model })),
+    ...(hasCustomModelOption ? [{ value: selectedModelValue, label: selectedModelValue }] : []),
+  ]
+
+  const isOllamaReady = Boolean(currentStatus.backendOnline && currentStatus.ollamaRunning)
+  const isCloudExpanded = cloudExpandedOverride ?? cloudEnabled
+
+  const profileDirty = Boolean(
+    user &&
+      (firstName !== (user.first_name ?? "") ||
+        lastName !== (user.last_name ?? "") ||
+        phone !== (user.phone ?? "") ||
+        organization !== (user.organization ?? "") ||
+        roleTitle !== (user.role_title || "Sinh viên")),
+  )
+
+  const resetProfileDraft = () => {
+    setFirstName(user?.first_name ?? "")
+    setLastName(user?.last_name ?? "")
+    setPhone(user?.phone ?? "")
+    setOrganization(user?.organization ?? "")
+    setRoleTitle(user?.role_title || "Sinh viên")
   }
 
-  const handleFreeAiMemory = async () => {
-    if (!currentStatus.backendOnline) {
-      toast({
-        title: "Cần kết nối Backend",
-        description: "Máy chủ Backend chưa chạy.",
-        tone: "warning",
-      })
-      return
-    }
-    setFreeingRam(true)
-    try {
-      const res = await freeSystemMemoryApi()
-      if (res.hardwareProfile) {
-        setStatus({
-          ...currentStatus,
-          hardwareProfile: res.hardwareProfile,
-        })
-      }
-      toast({
-        title: "Đã giải phóng RAM AI",
-        description: res.message,
-        tone: "success",
-      })
-    } catch (err) {
-      toast({
-        title: "Không thể giải phóng RAM",
-        description: err instanceof Error ? err.message : String(err),
-        tone: "error",
-      })
-    } finally {
-      setFreeingRam(false)
-    }
+  const hasPasswordDraft = Boolean(currentPassword || newPassword || confirmNewPassword)
+
+  const isPrivacyDefault = !webSearchEnabled && confirmBeforeExternal
+
+  const handleResetPrivacyDefaults = () => {
+    updateSettings({ webSearchEnabled: false, confirmBeforeExternal: true })
+    toast({
+      title: "Đã khôi phục quyền riêng tư mặc định an toàn",
+      description: "Tắt tìm kiếm Web và bật cảnh báo khi có truy vấn gửi ra bên ngoài.",
+      tone: "success",
+    })
   }
 
   return (
     <div className="mx-auto max-w-[1040px] px-4 py-8 md:px-8">
       <PageHeader
         title="Cài đặt"
-        description="Quản lý tuỳ chọn không gian làm việc, giao diện, mô hình AI, lưu trữ và quyền riêng tư."
+        description="Quản lý tài khoản, mô hình AI, quyền riêng tư và giao diện Motivo."
       />
 
-      <div className="flex flex-col gap-6 md:flex-row">
-        {/* Sub-navigation bên trái */}
-        <aside className="w-full shrink-0 md:w-52">
-          <nav className="flex flex-row gap-1 overflow-x-auto pb-2 md:flex-col md:overflow-visible md:pb-0">
+      <div className="flex flex-col gap-6 md:flex-row md:items-start">
+        {/* Thanh điều hướng 4 mục gọn gàng */}
+        <aside className="w-full shrink-0 md:w-56">
+          <nav
+            aria-label="Danh mục cài đặt"
+            className="flex flex-wrap gap-1.5 md:flex-col md:flex-nowrap md:gap-1"
+          >
             {SECTIONS.map((sec) => {
               const Icon = sec.icon
               const isActive = activeSection === sec.id
@@ -386,13 +347,16 @@ export function SettingsPage() {
                   key={sec.id}
                   type="button"
                   onClick={() => setSection(sec.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                  className={cn(
+                    "flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-[13px] transition-colors",
                     isActive
-                      ? "bg-bg-active font-medium text-ink"
-                      : "text-muted hover:bg-bg-hover hover:text-ink"
-                  }`}
+                      ? "border-brand/25 bg-bg-active font-semibold text-ink"
+                      : "border-transparent font-medium text-muted hover:bg-bg-hover hover:text-ink",
+                  )}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon
+                    className={cn("h-4 w-4 shrink-0", isActive ? "text-brand" : "text-muted")}
+                  />
                   <span>{sec.label}</span>
                 </button>
               )
@@ -400,28 +364,38 @@ export function SettingsPage() {
           </nav>
         </aside>
 
-        {/* Nội dung section */}
-        <div className="min-w-0 flex-1 rounded-lg border border-line bg-bg p-5 md:p-6">
+        {/* Nội dung chính */}
+        <div className="min-w-0 flex-1 rounded-2xl border border-line bg-bg p-5 shadow-[0_2px_12px_-6px_rgba(35,31,29,0.06)] md:p-6">
+          {/* ==================== TAB 1: TÀI KHOẢN ==================== */}
           {activeSection === "account" && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Hồ sơ cá nhân &amp; Tài khoản</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Quản lý thông tin họ tên, số điện thoại, đơn vị công tác/học tập và bảo mật mật khẩu.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-ink">Tài khoản &amp; Hồ sơ</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Quản lý thông tin cá nhân và bảo mật mật khẩu đăng nhập.
+                  </p>
+                </div>
+                {authenticated ? (
+                  <Badge tone="neutral">Lưu trên tài khoản · cần bấm Lưu</Badge>
+                ) : null}
               </div>
 
               {!authenticated ? (
-                <div className="rounded-lg border border-line bg-bg-secondary p-5">
-                  <div className="text-sm font-medium text-ink">Bạn đang ở chế độ Khách (Chưa đăng nhập)</div>
-                  <p className="mt-1 text-xs text-muted">
-                    Đăng nhập hoặc đăng ký tài khoản để lưu trữ thông tin cá nhân, đồng bộ Workspace và tài liệu trên cơ sở dữ liệu SQLite.
+                <div className="rounded-xl border border-line bg-bg-secondary p-5">
+                  <div className="text-sm font-semibold text-ink">Bạn đang ở chế độ Khách</div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">
+                    Đăng nhập hoặc tạo tài khoản mới để lưu thông tin cá nhân, đồng bộ không gian làm việc và tài liệu của bạn an toàn.
                   </p>
                   <div className="mt-4 flex flex-wrap gap-2.5">
                     <Button size="sm" onClick={() => navigate("/login")}>
                       Đăng nhập
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => navigate("/login?mode=register")}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate("/login?mode=register")}
+                    >
                       Đăng ký tài khoản mới
                     </Button>
                   </div>
@@ -461,8 +435,8 @@ export function SettingsPage() {
                       }
                     }}
                   >
-                    <div className="flex items-center gap-3.5 rounded-lg border border-line bg-bg-secondary p-3.5">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0F766E] text-sm font-bold text-white">
+                    <div className="flex items-center gap-3.5 rounded-xl border border-line bg-bg-secondary p-3.5">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
                         {(user?.name || user?.email || "U").slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -517,22 +491,56 @@ export function SettingsPage() {
                       />
                     </FormField>
 
-                    <div className="flex items-center justify-between pt-2">
+                    <p className="flex items-start gap-1.5 text-xs text-muted">
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+                      <span>
+                        Tác động: Tên hiển thị mới sẽ cập nhật trên thanh tiêu đề và lời chào ở trang Hub.
+                      </span>
+                    </p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={async () => {
                           const revoked = await logout()
-                          navigate("/login")
-                          if (!revoked) toast({ title: "Chưa thu hồi được phiên trên máy chủ", tone: "warning" })
+                          navigate("/")
+                          if (!revoked) {
+                            toast({
+                              title: "Chưa thu hồi được phiên trên máy chủ",
+                              tone: "warning",
+                            })
+                          }
                         }}
                       >
                         Đăng xuất tài khoản
                       </Button>
-                      <Button type="submit" size="sm" loading={savingProfile}>
-                        Lưu thay đổi hồ sơ
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {profileDirty ? (
+                          <>
+                            <span className="text-xs font-medium text-warning">Chưa lưu</span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingProfile}
+                              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                              onClick={resetProfileDraft}
+                            >
+                              Hủy thay đổi
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={!profileDirty || savingProfile}
+                          loading={savingProfile}
+                        >
+                          Lưu thay đổi
+                        </Button>
+                      </div>
                     </div>
                   </form>
 
@@ -550,13 +558,16 @@ export function SettingsPage() {
                       }
                       setSavingPassword(true)
                       try {
-                        const msg = await changePassword(currentPassword, newPassword)
+                        await changePassword(currentPassword, newPassword)
                         setCurrentPassword("")
                         setNewPassword("")
                         setConfirmNewPassword("")
-                        toast({ title: msg, tone: "success" })
-                          clearSession()
-                          navigate("/login")
+                        toast({
+                          title: "Đã đổi mật khẩu. Vui lòng đăng nhập lại.",
+                          tone: "success",
+                        })
+                        clearSession()
+                        navigate("/login")
                       } catch (err) {
                         toast({
                           title: "Không thể đổi mật khẩu",
@@ -568,44 +579,121 @@ export function SettingsPage() {
                       }
                     }}
                   >
-                    <div className="flex items-center gap-2">
-                      <KeyRound className="h-4 w-4 text-muted" />
-                      <h3 className="text-sm font-semibold text-ink">Đổi mật khẩu bảo mật</h3>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="h-4 w-4 text-muted" />
+                        <h3 className="text-sm font-semibold text-ink">Đổi mật khẩu</h3>
+                      </div>
+                      <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+                        <span>
+                          Tác động: Sau khi cập nhật mật khẩu thành công, phiên hiện tại sẽ tự đăng xuất để bạn đăng nhập lại bằng mật khẩu mới.
+                        </span>
+                      </p>
                     </div>
 
                     <div className="grid gap-3.5 sm:grid-cols-3">
                       <FormField label="Mật khẩu hiện tại">
-                        <Input
-                          type="password"
-                          required
-                          value={currentPassword}
-                          onChange={(e) => setCurrentPassword(e.target.value)}
-                          placeholder="••••••••"
-                        />
+                        <div className="relative">
+                          <Input
+                            type={showCurrentPwd ? "text" : "password"}
+                            required
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="pr-9"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowCurrentPwd((v) => !v)}
+                            aria-label={
+                              showCurrentPwd ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"
+                            }
+                            aria-pressed={showCurrentPwd}
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          >
+                            {showCurrentPwd ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </FormField>
+
                       <FormField label="Mật khẩu mới (≥ 8 ký tự)">
-                        <Input
-                          type="password"
-                          required
-                          minLength={8}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="••••••••"
-                        />
+                        <div className="relative">
+                          <Input
+                            type={showNewPwd ? "text" : "password"}
+                            required
+                            minLength={8}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="pr-9"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPwd((v) => !v)}
+                            aria-label={showNewPwd ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
+                            aria-pressed={showNewPwd}
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          >
+                            {showNewPwd ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </FormField>
+
                       <FormField label="Xác nhận mật khẩu mới">
-                        <Input
-                          type="password"
-                          required
-                          minLength={8}
-                          value={confirmNewPassword}
-                          onChange={(e) => setConfirmNewPassword(e.target.value)}
-                          placeholder="••••••••"
-                        />
+                        <div className="relative">
+                          <Input
+                            type={showConfirmPwd ? "text" : "password"}
+                            required
+                            minLength={8}
+                            value={confirmNewPassword}
+                            onChange={(e) => setConfirmNewPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="pr-9"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPwd((v) => !v)}
+                            aria-label={
+                              showConfirmPwd ? "Ẩn xác nhận mật khẩu" : "Hiện xác nhận mật khẩu"
+                            }
+                            aria-pressed={showConfirmPwd}
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          >
+                            {showConfirmPwd ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </FormField>
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {hasPasswordDraft ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={savingPassword}
+                          onClick={() => {
+                            setCurrentPassword("")
+                            setNewPassword("")
+                            setConfirmNewPassword("")
+                          }}
+                        >
+                          Xóa nội dung
+                        </Button>
+                      ) : null}
                       <Button type="submit" variant="outline" size="sm" loading={savingPassword}>
                         Cập nhật mật khẩu
                       </Button>
@@ -616,807 +704,518 @@ export function SettingsPage() {
             </div>
           )}
 
-          {activeSection === "general" && (
+          {/* ==================== TAB 2: MÔ HÌNH AI & HIỆU NĂNG ==================== */}
+          {activeSection === "ai" && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Cài đặt chung (General)</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Cấu hình không gian làm việc mặc định, ngôn ngữ hiển thị và chế độ AI khởi đầu.
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-ink">Mô hình AI</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Chọn mô hình chạy cục bộ trên máy hoặc kết nối API Cloud tùy chọn.
+                  </p>
+                </div>
+                <Badge tone={isOllamaReady ? "success" : currentStatus.backendOnline ? "warning" : "neutral"}>
+                  {isOllamaReady
+                    ? "Ollama đang chạy"
+                    : currentStatus.backendOnline
+                      ? "Ollama chưa chạy"
+                      : "Ngoại tuyến"}
+                </Badge>
+              </div>
+
+              {/* Mô hình Local (Ollama) */}
+              <div className="space-y-2.5 border-t border-line pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-ink">
+                    Mô hình Local (Ollama)
+                  </label>
+                  {selectedModelValue !== "auto" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateSettings({ localLlmModel: "auto" })
+                        toast({ title: "Đã quay lại Tự động (Khuyên dùng)", tone: "success" })
+                      }}
+                      className="cursor-pointer text-xs font-medium text-brand hover:underline"
+                    >
+                      Về Tự động
+                    </button>
+                  ) : null}
+                </div>
+
+                <SelectDropdown
+                  ariaLabel="Mô hình Local (Ollama)"
+                  value={selectedModelValue}
+                  options={localModelOptions}
+                  onChange={(nextValue) => {
+                    updateSettings({ localLlmModel: nextValue })
+                    toast({
+                      title: "Đã chọn mô hình mặc định",
+                      description: nextValue === "auto" ? "Tự động (Khuyên dùng)" : nextValue,
+                      tone: "success",
+                    })
+                  }}
+                />
+
+                <p className="text-xs text-muted">
+                  {selectedModelValue === "auto"
+                    ? installedModels.length > 0
+                      ? `Tự chọn mô hình phù hợp nhất trong số ${installedModels.length} mô hình đã cài trên máy.`
+                      : "Chưa phát hiện mô hình Ollama — hệ thống sẽ tự chọn khi kết nối lại."
+                    : `Đang ưu tiên dùng ${selectedModelValue} cho mọi cuộc trò chuyện. Chọn lại Tự động bất cứ lúc nào.`}
                 </p>
               </div>
 
-              <div className="space-y-4 border-t border-line pt-4">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-ink">
-                    Workspace đang làm việc
-                  </label>
-                  <Select
-                    value={currentWorkspaceId}
-                    onChange={(e) => {
-                      setCurrentWorkspace(e.target.value)
-                      toast({ title: "Đã chuyển workspace mặc định", tone: "success" })
-                    }}
-                  >
-                    {workspaces.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
-                      </option>
-                    ))}
-                  </Select>
+              {/* Hybrid Cloud API (BYOK) — Progressive Disclosure */}
+              <div className="space-y-3 border-t border-line pt-5">
+                <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-bg-secondary/40 p-4">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-ink">
+                        Hybrid Cloud API (Tùy chọn nâng cao)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {cloudEnabled
+                          ? "Đang bật — câu hỏi ưu tiên gửi tới API Cloud để trả lời nhanh hơn và tự chuyển về Ollama nếu mất mạng."
+                          : "Mặc định tắt — mọi câu hỏi chạy 100% cục bộ. Chỉ mở nếu bạn muốn dùng API Key cá nhân để phản hồi nhanh hơn."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone={cloudEnabled && cloudHasApiKey ? "success" : "neutral"}>
+                      {cloudEnabled && cloudHasApiKey
+                        ? `Cloud · ${cloudProvider === "gemini" ? "Gemini" : "OpenAI"}`
+                        : "Ưu tiên cục bộ"}
+                    </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-expanded={isCloudExpanded}
+                      onClick={() => setCloudExpandedOverride(!isCloudExpanded)}
+                    >
+                      <span>{isCloudExpanded ? "Thu gọn" : "Thiết lập"}</span>
+                      {isCloudExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-ink">
-                    Ngôn ngữ giao diện
-                  </label>
-                  <Select
-                    value={language}
-                    onChange={(e) => {
-                      updateSettings({ language: e.target.value as "vi" | "en" })
-                      toast({ title: "Đã lưu tuỳ chọn ngôn ngữ", tone: "success" })
-                    }}
-                  >
-                    <option value="vi">Tiếng Việt</option>
-                    <option value="en">English (Nhãn hệ thống chính hiện ưu tiên Tiếng Việt)</option>
-                  </Select>
-                </div>
+                {isCloudExpanded ? (
+                  !authenticated ? (
+                    <div className="rounded-xl border border-line bg-bg-secondary/60 p-3.5 text-xs text-muted">
+                      Đăng nhập tài khoản để lưu và quản lý API Key cá nhân trên máy chủ cục bộ.
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={(e) => void handleSaveCloudConfig(e)}
+                      className="space-y-4 rounded-xl border border-line bg-bg-secondary/40 p-4"
+                    >
+                      <p className="flex items-start gap-1.5 rounded-lg border border-line bg-bg px-3 py-2 text-xs text-muted">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                        <span>
+                          Tác động &amp; quay lại: Nội dung câu hỏi sẽ gửi tới nhà cung cấp đã chọn khi bật. Bỏ chọn công tắc hoặc bấm Xóa API Key bất cứ lúc nào để quay về 100% cục bộ.
+                        </span>
+                      </p>
 
+                      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-bg p-3 transition-colors hover:bg-bg-hover">
+                        <input
+                          type="checkbox"
+                          checked={cloudEnabled}
+                          disabled={savingCloudConfig}
+                          onChange={(e) => setCloudEnabled(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 accent-brand"
+                        />
+                        <div>
+                          <div className="text-xs font-semibold text-ink">
+                            Bật chế độ Hybrid Cloud API
+                          </div>
+                          <div className="mt-0.5 text-xs text-muted">
+                            Khi bật và có khóa hợp lệ, câu hỏi ưu tiên gọi Cloud API; nếu lỗi mạng sẽ tự chuyển về Ollama trên máy.
+                          </div>
+                        </div>
+                      </label>
+
+                      <div className="grid gap-3.5 sm:grid-cols-2">
+                        <FormField label="Nhà cung cấp">
+                          <Select
+                            value={cloudProvider}
+                            disabled={savingCloudConfig}
+                            onChange={(e) =>
+                              handleCloudProviderChange(e.target.value as CloudByokProvider)
+                            }
+                          >
+                            <option value="gemini">Google Gemini (AI Studio)</option>
+                            <option value="openai">
+                              OpenAI-compatible (OpenAI / Groq / OpenRouter)
+                            </option>
+                          </Select>
+                        </FormField>
+
+                        <FormField label="Tên model Cloud">
+                          <Input
+                            value={cloudModel}
+                            disabled={savingCloudConfig}
+                            onChange={(e) => setCloudModel(e.target.value)}
+                            placeholder={
+                              cloudProvider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini"
+                            }
+                          />
+                        </FormField>
+                      </div>
+
+                      {cloudProvider === "openai" && (
+                        <FormField label="Base URL (Tùy chọn cho OpenAI-compatible)">
+                          <Input
+                            value={cloudBaseUrl}
+                            disabled={savingCloudConfig}
+                            onChange={(e) => setCloudBaseUrl(e.target.value)}
+                            placeholder="https://api.openai.com/v1"
+                          />
+                        </FormField>
+                      )}
+
+                      <FormField
+                        label={
+                          endpointChanged
+                            ? "API Key mới (bắt buộc khi đổi nhà cung cấp / URL)"
+                            : cloudHasApiKey
+                              ? `API Key (Đã lưu: ${cloudMaskedKey} — để trống để giữ nguyên)`
+                              : "API Key"
+                        }
+                      >
+                        <div className="relative flex items-center gap-2">
+                          <Input
+                            type={showCloudApiKey ? "text" : "password"}
+                            value={cloudApiKeyInput}
+                            disabled={savingCloudConfig}
+                            onChange={(e) => setCloudApiKeyInput(e.target.value)}
+                            placeholder={
+                              endpointChanged
+                                ? "Nhập API Key cho cấu hình mới..."
+                                : cloudHasApiKey
+                                  ? "Nhập API Key mới để thay thế..."
+                                  : cloudProvider === "gemini"
+                                    ? "AIza..."
+                                    : "sk-..."
+                            }
+                            autoComplete="off"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShowCloudApiKey((v) => !v)}
+                            aria-label={showCloudApiKey ? "Ẩn API Key" : "Hiện API Key"}
+                            aria-pressed={showCloudApiKey}
+                          >
+                            {showCloudApiKey ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
+                        </div>
+                        {endpointChanged && !cloudApiKeyInput.trim() && (
+                          <p className="mt-1 text-xs text-warning">
+                            Khóa cũ sẽ được xóa khi đổi nhà cung cấp hoặc Base URL để đảm bảo an toàn.
+                          </p>
+                        )}
+                      </FormField>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-muted">
+                          Khóa chỉ lưu cục bộ trên máy của bạn và không chia sẻ ra bên ngoài.
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {cloudHasApiKey && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingCloudConfig}
+                              onClick={() => void handleClearCloudKey()}
+                            >
+                              Xóa API Key
+                            </Button>
+                          )}
+                          <Button type="submit" size="sm" loading={savingCloudConfig}>
+                            Lưu cấu hình Cloud
+                          </Button>
+                        </div>
+                      </div>
+                    </form>
+                  )
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 3: QUYỀN RIÊNG TƯ & DỮ LIỆU ==================== */}
+          {activeSection === "privacy" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-ink">
-                    Chế độ AI mặc định khi mở phiên hỏi đáp
-                  </label>
-                  <Select
-                    value={defaultAiMode}
-                    onChange={(e) => {
-                      const mode = e.target.value as AIMode
-                      updateSettings({ defaultAiMode: mode })
-                      setAiMode(mode)
-                      toast({ title: `Đã đặt chế độ mặc định: ${mode.toUpperCase()}`, tone: "success" })
-                    }}
+                  <h2 className="text-base font-semibold text-ink">Quyền riêng tư &amp; Dữ liệu</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Kiểm soát tìm kiếm bên ngoài và quản lý dữ liệu không gian làm việc trên thiết bị.
+                  </p>
+                </div>
+                <Badge tone="neutral">Tự động lưu trên máy này</Badge>
+              </div>
+
+              {/* Tóm tắt mức riêng tư hiện tại + khôi phục mặc định an toàn */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-bg-secondary/50 px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Badge tone={webSearchEnabled ? "warning" : "success"}>
+                    {webSearchEnabled ? "Có tra cứu Web" : "100% nội bộ trên máy"}
+                  </Badge>
+                  <span className="text-muted">
+                    {webSearchEnabled
+                      ? "AI có thể tìm thêm thông tin trên Internet khi tài liệu nội bộ chưa đủ."
+                      : "Mọi câu hỏi chỉ tra cứu trong tài liệu của bạn."}
+                  </span>
+                </div>
+                {!isPrivacyDefault ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                    onClick={handleResetPrivacyDefaults}
                   >
-                    <option value="auto">Auto — Tự chọn nguồn phù hợp</option>
-                    <option value="local">Local — Chỉ truy xuất tài liệu nội bộ</option>
-                    <option value="web">Web — Kết hợp tìm kiếm Web</option>
-                    <option value="hybrid">Hybrid — Kết hợp Local RAG + Web</option>
-                  </Select>
+                    Về mặc định an toàn
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="space-y-3 border-t border-line pt-4">
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-bg p-3.5 transition-colors hover:bg-bg-hover">
+                  <input
+                    type="checkbox"
+                    checked={webSearchEnabled}
+                    onChange={(e) => updateSettings({ webSearchEnabled: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 accent-brand"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-ink">
+                      Cho phép tìm kiếm Web (Web / Hybrid)
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted">
+                      Khi bật: AI có thể tìm thêm thông tin mới trên Web khi hỏi đáp. Khi tắt: Không gửi truy vấn ra Internet.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-bg p-3.5 transition-colors hover:bg-bg-hover">
+                  <input
+                    type="checkbox"
+                    checked={confirmBeforeExternal}
+                    onChange={(e) => updateSettings({ confirmBeforeExternal: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 accent-brand"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-ink">
+                      Cảnh báo khi truy vấn gửi ra bên ngoài
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted">
+                      Khi bật: Hiện nhắc nhở trong khung chat trước khi gửi câu hỏi tìm Web. Khi tắt: Không hiện bước nhắc trung gian.
+                    </div>
+                    {!webSearchEnabled ? (
+                      <div className="mt-1 text-xs text-muted/80">
+                        Chỉ áp dụng khi đã bật tìm kiếm Web ở trên.
+                      </div>
+                    ) : null}
+                  </div>
+                </label>
+              </div>
+
+              <div className="space-y-3 border-t border-line pt-5">
+                <h3 className="text-sm font-semibold text-ink">Tóm tắt dữ liệu hiện tại</h3>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-xl border border-line bg-bg-secondary/50 p-3.5">
+                    <div className="text-xs text-muted">Tài liệu sẵn sàng</div>
+                    <div className="mt-1 text-lg font-bold text-ink tabular-nums">{readyDocs}</div>
+                    {failedDocs > 0 ? (
+                      <div className="mt-0.5 text-xs text-error">{failedDocs} lỗi xử lý</div>
+                    ) : null}
+                  </div>
+                  <div className="rounded-xl border border-line bg-bg-secondary/50 p-3.5">
+                    <div className="text-xs text-muted">Ghi chú</div>
+                    <div className="mt-1 text-lg font-bold text-ink tabular-nums">
+                      {notes.length}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-line bg-bg-secondary/50 p-3.5">
+                    <div className="text-xs text-muted">Hội thoại</div>
+                    <div className="mt-1 text-lg font-bold text-ink tabular-nums">
+                      {conversations.length}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
-          {activeSection === "appearance" && (
+          {/* ==================== TAB 4: GIAO DIỆN & HỆ THỐNG ==================== */}
+          {activeSection === "system" && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Giao diện (Appearance)</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Tùy chỉnh chế độ Sáng / Tối theo phong cách Notion-inspired Minimal Workspace.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-ink">Giao diện &amp; Hệ thống</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Chọn chế độ hiển thị Sáng / Tối và kiểm tra trạng thái kết nối thực tế.
+                  </p>
+                </div>
+                <Badge tone="neutral">Áp dụng ngay lập tức</Badge>
               </div>
 
-              <div className="space-y-4 border-t border-line pt-4">
+              {/* Chọn giao diện Sáng / Tối với swatch đúng màu Pebble */}
+              <div className="space-y-3 border-t border-line pt-4">
+                <h3 className="text-sm font-semibold text-ink">Giao diện hiển thị</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => setTheme("light")}
-                    className={`flex items-center gap-3 rounded-lg border p-3.5 text-left transition-colors ${
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3.5 rounded-xl border p-3.5 text-left transition-colors",
                       theme === "light"
-                        ? "border-ink bg-bg-secondary"
-                        : "border-line hover:bg-bg-hover"
-                    }`}
+                        ? "border-brand bg-brand-soft/45"
+                        : "border-line bg-bg hover:bg-bg-hover",
+                    )}
                   >
-                    <Sun className="h-4 w-4 text-ink" />
-                    <div>
-                      <div className="text-sm font-medium text-ink">Light Mode</div>
-                      <div className="text-xs text-muted">Nền sáng #FFFFFF, chữ #191919</div>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#EAE2D9] bg-[#FAF8F5] text-[#C8754B]">
+                      <Sun className="h-4.5 w-4.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-ink">Chế độ Sáng</div>
+                      <div className="text-xs text-muted">Nền kem ấm dịu mắt, phù hợp không gian đủ sáng.</div>
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setTheme("dark")}
-                    className={`flex items-center gap-3 rounded-lg border p-3.5 text-left transition-colors ${
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3.5 rounded-xl border p-3.5 text-left transition-colors",
                       theme === "dark"
-                        ? "border-ink bg-bg-secondary"
-                        : "border-line hover:bg-bg-hover"
-                    }`}
+                        ? "border-brand bg-brand-soft/45"
+                        : "border-line bg-bg hover:bg-bg-hover",
+                    )}
                   >
-                    <Moon className="h-4 w-4 text-ink" />
-                    <div>
-                      <div className="text-sm font-medium text-ink">Dark Mode</div>
-                      <div className="text-xs text-muted">Nền tối dịu mắt #191919</div>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#332D29] bg-[#161412] text-[#E08D63]">
+                      <Moon className="h-4.5 w-4.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-ink">Chế độ Tối</div>
+                      <div className="text-xs text-muted">Nền tối ấm giảm chói, dễ chịu khi dùng buổi tối.</div>
                     </div>
                   </button>
                 </div>
+                <p className="flex items-start gap-1.5 text-xs text-muted">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+                  <span>
+                    Áp dụng ngay lập tức — bạn có thể đổi lại bất cứ lúc nào tại đây hoặc từ menu hồ sơ góc trên phải.
+                  </span>
+                </p>
+              </div>
 
-                <div className="flex items-center justify-between rounded-md border border-line bg-bg-secondary/40 px-3.5 py-2.5">
-                  <div>
-                    <div className="text-xs font-medium text-ink">Design System & UI Tokens</div>
-                    <div className="text-[11px] text-muted">
-                      Xem bảng màu trung tính, typography và các component chuẩn hóa.
-                    </div>
-                  </div>
+              {/* Trạng thái kết nối thực tế */}
+              <div className="space-y-3 border-t border-line pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-ink">Trạng thái kết nối</h3>
                   <Button
                     size="sm"
                     variant="outline"
-                    leftIcon={<Palette className="h-3.5 w-3.5" />}
-                    onClick={() => navigate("/design-system")}
+                    loading={checking}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                    onClick={() => void checkBackend()}
                   >
-                    Mở Preview
+                    Kiểm tra kết nối
                   </Button>
                 </div>
-              </div>
-            </div>
-          )}
 
-          {activeSection === "models" && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Mô hình AI (AI Models)</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Phân biệt rõ cấu hình lưu trên giao diện và trạng thái thực thi thực tế từ Backend / Ollama.
-                </p>
-              </div>
-
-              <div className="grid gap-2.5 border-t border-line pt-4 sm:grid-cols-3">
-                <div className="rounded-md border border-line bg-bg-secondary/40 p-3">
-                  <div className="text-[11px] text-muted">Model chọn trên UI</div>
-                  <div className="mt-0.5 font-mono text-xs font-semibold text-ink">
-                    {localLlmModel || "Chưa đặt"}
-                  </div>
-                </div>
-                <div className="rounded-md border border-line bg-bg-secondary/40 p-3">
-                  <div className="text-[11px] text-muted">Embedding cấu hình</div>
-                  <div className="mt-0.5 font-mono text-xs font-semibold text-ink">
-                    {embeddingModel || "Chưa đặt"}
-                  </div>
-                </div>
-                <div className="rounded-md border border-line bg-bg-secondary/40 p-3">
-                  <div className="text-[11px] text-muted">Trạng thái Runtime thực tế</div>
-                  <div className="mt-1">
-                    {currentStatus.backendOnline && currentStatus.ollamaRunning ? (
-                      <Badge tone="success">Connected · Đang chạy</Badge>
-                    ) : currentStatus.backendOnline ? (
-                      <Badge tone="warning">Not configured trên Server</Badge>
-                    ) : (
-                      <Badge tone="neutral">Disconnected · Mock fallback</Badge>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">
-                    Tên mô hình Local LLM (Ollama)
-                  </label>
-                  <Input
-                    value={localLlmModel}
-                    onChange={(e) => updateSettings({ localLlmModel: e.target.value })}
-                    placeholder="Ví dụ: qwen2.5:7b, llama3.1:8b"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">
-                    Mô hình Embedding
-                  </label>
-                  <Input
-                    value={embeddingModel}
-                    onChange={(e) => updateSettings({ embeddingModel: e.target.value })}
-                    placeholder="Ví dụ: bge-m3, nomic-embed-text"
-                  />
-                </div>
-                <p className="text-[11px] text-muted">
-                  Lưu ý: Thay đổi tại đây được lưu vào cấu hình client. Để thực thi suy luận thật, dịch vụ Backend và Ollama cần đang chạy với model tương ứng.
-                </p>
-              </div>
-
-              {/* Hybrid BYOK Cloud API Card */}
-              <div className="space-y-4 border-t border-line pt-5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
-                    <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
+                <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                     <div>
-                      <h3 className="text-sm font-semibold text-ink">
-                        Hybrid Cloud API (BYOK — Bring Your Own Key)
-                      </h3>
-                      <p className="mt-0.5 text-xs text-muted">
-                        Tùy chọn kết nối API Key cá nhân (Google Gemini hoặc OpenAI-compatible) để tăng tốc suy luận. Mặc định hệ thống vẫn chạy Local-First qua Ollama.
-                      </p>
-                    </div>
-                  </div>
-                  <Badge tone={cloudEnabled && cloudHasApiKey ? "success" : "neutral"}>
-                    {cloudEnabled && cloudHasApiKey
-                      ? `Cloud Active · ${cloudProvider === "gemini" ? "Gemini" : "OpenAI"}`
-                      : "Local-First (Mặc định)"}
-                  </Badge>
-                </div>
-
-                {!authenticated ? (
-                  <div className="rounded-md border border-line bg-bg-secondary/40 p-3.5 text-xs text-muted">
-                    Đăng nhập tài khoản để lưu và quản lý cấu hình BYOK Cloud API trên Backend cục bộ.
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={(e) => void handleSaveCloudConfig(e)}
-                    className="space-y-4 rounded-lg border border-line bg-bg-secondary/30 p-4"
-                  >
-                    <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line bg-bg p-3 hover:bg-bg-hover">
-                      <input
-                        type="checkbox"
-                        checked={cloudEnabled}
-                        disabled={loadingCloudConfig || savingCloudConfig}
-                        onChange={(e) => setCloudEnabled(e.target.checked)}
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <div className="text-xs font-medium text-ink">
-                          Bật chế độ Hybrid BYOK Cloud API
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-muted">
-                          Khi bật và có API Key hợp lệ, Chat RAG sẽ ưu tiên gọi Cloud API; nếu gặp lỗi mạng hoặc hết hạn mức sẽ tự động chuyển về Local Ollama.
-                        </div>
-                      </div>
-                    </label>
-
-                    <div className="grid gap-3.5 sm:grid-cols-2">
-                      <FormField label="Nhà cung cấp (Provider)">
-                        <Select
-                          value={cloudProvider}
-                          disabled={loadingCloudConfig || savingCloudConfig}
-                          onChange={(e) =>
-                            handleCloudProviderChange(e.target.value as CloudByokProvider)
-                          }
-                        >
-                          <option value="gemini">Google Gemini (AI Studio)</option>
-                          <option value="openai">
-                            OpenAI-compatible (OpenAI / Groq / OpenRouter / DeepSeek)
-                          </option>
-                        </Select>
-                      </FormField>
-
-                      <FormField label="Tên Model Cloud">
-                        <Input
-                          value={cloudModel}
-                          disabled={loadingCloudConfig || savingCloudConfig}
-                          onChange={(e) => setCloudModel(e.target.value)}
-                          placeholder={
-                            cloudProvider === "gemini"
-                              ? "gemini-2.5-flash"
-                              : "gpt-4o-mini"
-                          }
-                        />
-                      </FormField>
-                    </div>
-
-                    {cloudProvider === "openai" && (
-                      <FormField label="Base URL (Tùy chọn cho OpenAI-compatible)">
-                        <Input
-                          value={cloudBaseUrl}
-                          disabled={loadingCloudConfig || savingCloudConfig}
-                          onChange={(e) => setCloudBaseUrl(e.target.value)}
-                          placeholder="https://api.openai.com/v1 (hoặc https://api.groq.com/openai/v1)"
-                        />
-                      </FormField>
-                    )}
-
-                    <FormField
-                      label={
-                        endpointChanged
-                          ? "API Key mới (Bắt buộc nhập lại khi đổi Provider / Base URL)"
-                          : cloudHasApiKey
-                            ? `API Key (Đã lưu: ${cloudMaskedKey} — để trống nếu giữ nguyên)`
-                            : "API Key"
-                      }
-                    >
-                      <div className="relative flex items-center gap-2">
-                        <Input
-                          type={showCloudApiKey ? "text" : "password"}
-                          value={cloudApiKeyInput}
-                          disabled={loadingCloudConfig || savingCloudConfig}
-                          onChange={(e) => setCloudApiKeyInput(e.target.value)}
-                          placeholder={
-                            endpointChanged
-                              ? "Nhập API Key cho Provider / Base URL mới..."
-                              : cloudHasApiKey
-                                ? "Nhập API Key mới để thay thế..."
-                                : cloudProvider === "gemini"
-                                  ? "AIza..."
-                                  : "sk-..."
-                          }
-                          autoComplete="off"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setShowCloudApiKey((v) => !v)}
-                          aria-label={showCloudApiKey ? "Ẩn API Key" : "Hiện API Key"}
-                        >
-                          {showCloudApiKey ? (
-                            <EyeOff className="h-3.5 w-3.5" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
-                      </div>
-                      {endpointChanged && !cloudApiKeyInput.trim() && (
-                        <p className="mt-1 text-[11px] text-amber-600">
-                          Lưu ý bảo mật: API Key của cấu hình cũ sẽ bị xóa khi chuyển Provider hoặc Base URL để tránh rò rỉ khóa sang endpoint mới.
-                        </p>
-                      )}
-                    </FormField>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="text-[11px] text-muted">
-                        Khóa API chỉ lưu cục bộ trong SQLite trên máy bạn, không gửi về bên thứ ba ngoài nhà cung cấp đã chọn.
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {cloudHasApiKey && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={savingCloudConfig}
-                            onClick={() => void handleClearCloudKey()}
-                          >
-                            Xóa API Key
-                          </Button>
-                        )}
-                        <Button
-                          type="submit"
-                          size="sm"
-                          loading={savingCloudConfig}
-                          disabled={loadingCloudConfig}
-                        >
-                          Lưu cấu hình Cloud
-                        </Button>
+                      <div className="font-semibold text-ink">Máy chủ Backend</div>
+                      <div className="text-muted">
+                        {currentStatus.backendOnline
+                          ? "Dịch vụ xử lý tài liệu và đồng bộ dữ liệu đang hoạt động."
+                          : "Chưa kết nối — hãy khởi chạy backend rồi bấm Kiểm tra kết nối."}
                       </div>
                     </div>
-                  </form>
-                )}
-              </div>
-
-              <div className="space-y-3 border-t border-line pt-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                      <Zap className="h-4 w-4 text-[#087F73]" />
-                      <span>Hồ sơ Hiệu năng & Tối ưu Máy yếu</span>
-                    </h3>
-                    <p className="mt-0.5 text-xs text-muted">
-                      Điều chỉnh tự động bộ nhớ đệm Vector, Reranker và ngân sách ngữ cảnh phù hợp phần cứng máy.
-                    </p>
-                  </div>
-                  {currentStatus.hardwareProfile ? (
-                    <Badge tone="success">
-                      Đang áp dụng: {currentStatus.hardwareProfile.activeLabel}
+                    <Badge tone={currentStatus.backendOnline ? "success" : "neutral"}>
+                      {currentStatus.backendOnline ? "Đã kết nối" : "Ngoại tuyến"}
                     </Badge>
-                  ) : null}
-                </div>
-
-                {currentStatus.hardwareProfile ? (
-                  <>
-                    <div className="grid gap-2.5 sm:grid-cols-3">
-                      <div className="rounded-md border border-line bg-bg-secondary/40 p-2.5 text-xs">
-                        <div className="text-[11px] text-muted">CPU</div>
-                        <div className="mt-0.5 font-medium text-ink">
-                          {currentStatus.hardwareProfile.specs.cpuCount} luồng xử lý
-                        </div>
-                      </div>
-                      <div className="rounded-md border border-line bg-bg-secondary/40 p-2.5 text-xs">
-                        <div className="text-[11px] text-muted">RAM hệ thống</div>
-                        <div className="mt-0.5 font-medium text-ink">
-                          {currentStatus.hardwareProfile.specs.totalRamGb} GB (trống{" "}
-                          {currentStatus.hardwareProfile.specs.availableRamGb} GB)
-                        </div>
-                      </div>
-                      <div className="rounded-md border border-line bg-bg-secondary/40 p-2.5 text-xs">
-                        <div className="text-[11px] text-muted">GPU VRAM</div>
-                        <div className="mt-0.5 font-medium text-ink">
-                          {currentStatus.hardwareProfile.specs.gpuName
-                            ? `${currentStatus.hardwareProfile.specs.gpuName} (${currentStatus.hardwareProfile.specs.gpuVramMb} MiB)`
-                            : "Chỉ CPU / iGPU"}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-2 sm:grid-cols-4">
-                      {(
-                        [
-                          {
-                            id: "auto",
-                            title: "Tự động",
-                            desc: `Khuyên dùng (${currentStatus.hardwareProfile.recommendedId})`,
-                          },
-                          {
-                            id: "eco",
-                            title: "Eco · Máy yếu",
-                            desc: "FTS5 nhanh, tắt Rerank nặng",
-                          },
-                          {
-                            id: "balanced",
-                            title: "Cân bằng",
-                            desc: "Hybrid + Vector Cache",
-                          },
-                          {
-                            id: "performance",
-                            title: "Hiệu năng cao",
-                            desc: "Rerank tối đa & Suy luận sâu",
-                          },
-                        ] as { id: HardwareProfileMode; title: string; desc: string }[]
-                      ).map((opt) => {
-                        const selected = currentStatus.hardwareProfile?.selectedMode === opt.id
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            disabled={savingHwProfile}
-                            onClick={() => void handleChangeHardwareProfile(opt.id)}
-                            className={`rounded-lg border p-2.5 text-left text-xs transition ${
-                              selected
-                                ? "border-[#087F73] bg-[#087F73]/10 text-[#087F73]"
-                                : "border-line bg-white hover:border-[#087F73]/60 hover:bg-bg-hover"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-semibold">
-                              <Cpu className="h-3.5 w-3.5 shrink-0" />
-                              <span>{opt.title}</span>
-                            </div>
-                            <div className="mt-1 text-[11px] text-muted">{opt.desc}</div>
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    {currentStatus.hardwareProfile.memoryStatus ? (() => {
-                      const ms = currentStatus.hardwareProfile.memoryStatus
-                      const clampedPct = Math.max(0, Math.min(100, Math.round(ms.usedPercent)))
-                      const pressureTone =
-                        ms.pressure === "low"
-                          ? "warning"
-                          : ms.pressure === "abundant"
-                            ? "success"
-                            : "neutral"
-                      const pressureLabel =
-                        ms.pressure === "low"
-                          ? `RAM thấp (< ${ms.lowRamThresholdGb} GB) · Tự giải phóng BGE-M3`
-                          : ms.pressure === "abundant"
-                            ? "RAM dồi dào · Giữ Ollama lâu"
-                            : "Ổn định · Điều phối cân bằng"
-                      return (
-                        <div className="space-y-3 rounded-lg border border-line bg-bg-secondary/30 p-3.5 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-semibold text-ink">
-                              Điều phối vòng đời RAM / VRAM (Memory Coordinator)
-                            </div>
-                            <Badge tone={pressureTone}>{pressureLabel}</Badge>
-                          </div>
-
-                          <div>
-                            <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
-                              <span>
-                                Đã dùng {ms.usedRamGb} / {ms.totalRamGb} GB ({clampedPct}%)
-                              </span>
-                              <span className="font-medium text-ink">
-                                Còn trống {ms.availableRamGb} GB
-                              </span>
-                            </div>
-                            <div className="h-2 w-full overflow-hidden rounded-full bg-line/70">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  ms.pressure === "low"
-                                    ? "bg-amber-500"
-                                    : ms.pressure === "abundant"
-                                      ? "bg-emerald-600"
-                                      : "bg-[#087F73]"
-                                }`}
-                                style={{ width: `${clampedPct}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="grid gap-2 sm:grid-cols-3">
-                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
-                              <div className="text-[11px] text-muted">BGE-M3 Embedding</div>
-                              <div className="mt-1">
-                                <Badge tone={ms.embeddingLoaded ? "warning" : "success"}>
-                                  {ms.embeddingLoaded ? "Đang nạp trong RAM" : "Đã giải phóng"}
-                                </Badge>
-                              </div>
-                            </div>
-                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
-                              <div className="text-[11px] text-muted">Cross-Encoder Reranker</div>
-                              <div className="mt-1">
-                                <Badge tone={ms.rerankerLoaded ? "warning" : "success"}>
-                                  {ms.rerankerLoaded ? "Đang nạp trong RAM" : "Đã giải phóng"}
-                                </Badge>
-                              </div>
-                            </div>
-                            <div className="rounded-md border border-line bg-bg px-2.5 py-2">
-                              <div className="text-[11px] text-muted">Ollama keep_alive (tự động)</div>
-                              <div className="mt-1 flex items-center gap-2 font-mono text-xs font-semibold text-ink">
-                                <span>{ms.recommendedKeepAlive}</span>
-                                {ms.autoEvictCount > 0 ? (
-                                  <span className="font-sans text-[11px] font-normal text-muted">
-                                    · {ms.autoEvictCount} lần tự giải phóng
-                                  </span>
-                                ) : null}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })() : null}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-bg-secondary/30 px-3 py-2.5 text-xs">
-                      <span className="text-muted">
-                        Khi RAM trống dưới {currentStatus.hardwareProfile.memoryStatus?.lowRamThresholdGb ?? 4.5} GB, hệ thống chủ động giải phóng BGE-M3 sau lúc lập chỉ mục và trước khi gọi Ollama, đồng thời hạ <code>keep_alive</code> xuống <code>2m</code>.
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          loading={checking}
-                          leftIcon={<Activity className="h-3.5 w-3.5" />}
-                          onClick={() => void checkBackend()}
-                        >
-                          Làm mới
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          loading={freeingRam}
-                          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-                          onClick={() => void handleFreeAiMemory()}
-                        >
-                          Giải phóng RAM AI ngay
-                        </Button>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="rounded-md border border-line bg-bg-secondary/40 p-3 text-xs text-muted">
-                    Kết nối Backend để xem thông số phần cứng đo được và cấu hình chế độ Eco / Balanced / Performance.
                   </div>
-                )}
-              </div>
-            </div>
-          )}
 
-          {activeSection === "storage" && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">
-                  Lưu trữ & Chỉ mục (Storage & Indexing)
-                </h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Thống kê tài liệu trong kho tri thức và phân biệt nơi lưu trữ dữ liệu hiện tại.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 border-t border-line pt-4 sm:grid-cols-4">
-                <div className="rounded-md border border-line p-3">
-                  <div className="text-[11px] text-muted">Sẵn sàng truy xuất</div>
-                  <div className="mt-0.5 text-base font-semibold text-ink">{readyDocs}</div>
-                </div>
-                <div className="rounded-md border border-line p-3">
-                  <div className="text-[11px] text-muted">Đang xử lý / Chờ</div>
-                  <div className="mt-0.5 text-base font-semibold text-ink">{processingDocs}</div>
-                </div>
-                <div className="rounded-md border border-line p-3">
-                  <div className="text-[11px] text-muted">Lỗi chỉ mục</div>
-                  <div className="mt-0.5 text-base font-semibold text-ink">{failedDocs}</div>
-                </div>
-                <div className="rounded-md border border-line p-3">
-                  <div className="text-[11px] text-muted">Ghi chú & Hội thoại</div>
-                  <div className="mt-0.5 text-base font-semibold text-ink">
-                    {notes.length} · {conversations.length}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">Vector Database</label>
-                  <Input
-                    value={vectorDb}
-                    onChange={(e) => updateSettings({ vectorDb: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-ink">
-                    Đường dẫn thư mục dữ liệu (cấu hình mục tiêu cho Backend)
-                  </label>
-                  <Input
-                    value={storagePath}
-                    onChange={(e) => updateSettings({ storagePath: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-md border border-line bg-bg-secondary/40 p-3 text-xs text-muted">
-                <span className="font-medium text-ink">Phân biệt phạm vi lưu trữ: </span>
-                Khi chưa kết nối Backend ({currentStatus.usingMock ? "đang ở chế độ Mock/LocalStorage" : "đã kết nối"}), mọi thay đổi về workspace, tài liệu tải lên từ trình duyệt, ghi chú và câu hỏi ôn tập được lưu trong <code>localStorage</code> của trình duyệt chứ chưa ghi xuống đĩa cứng máy chủ hay đánh chỉ mục vector thực.
-              </div>
-            </div>
-          )}
-
-          {activeSection === "privacy" && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Quyền riêng tư (Privacy)</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Kiểm soát việc kết nối ra bên ngoài và quản lý dữ liệu lưu trên trình duyệt của bạn.
-                </p>
-              </div>
-
-              <div className="space-y-3 border-t border-line pt-4">
-                <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3.5 hover:bg-bg-hover">
-                  <input
-                    type="checkbox"
-                    checked={webSearchEnabled}
-                    onChange={(e) => updateSettings({ webSearchEnabled: e.target.checked })}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <div className="text-xs font-medium text-ink">
-                      Cho phép sử dụng chế độ tìm kiếm Web (Web / Hybrid)
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-muted">
-                      Khi tắt, AI Chat sẽ chỉ cho phép truy vấn cục bộ (Local) và chặn các yêu cầu chọn chế độ Web hoặc Hybrid.
-                    </div>
-                  </div>
-                </label>
-
-                <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3.5 hover:bg-bg-hover">
-                  <input
-                    type="checkbox"
-                    checked={confirmBeforeExternal}
-                    onChange={(e) => updateSettings({ confirmBeforeExternal: e.target.checked })}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <div className="text-xs font-medium text-ink">
-                      Hiển thị cảnh báo khi truy vấn có thể gửi ra ngoài
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-muted">
-                      Nhắc người dùng trên giao diện chat khi đang chọn chế độ kết hợp tìm kiếm bên ngoài.
-                    </div>
-                  </div>
-                </label>
-              </div>
-
-              <div className="border-t border-line pt-4">
-                <h3 className="text-xs font-semibold text-ink">Khôi phục / Xóa dữ liệu trình duyệt</h3>
-                <p className="mt-1 text-xs text-muted">
-                  Xóa toàn bộ thay đổi đã lưu trong <code>localStorage</code> trên trình duyệt này và khôi phục bộ dữ liệu mẫu ban đầu. Thao tác này không xóa dữ liệu trên máy chủ nếu có.
-                </p>
-                <div className="mt-3">
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-                    onClick={() => setConfirmResetOpen(true)}
-                  >
-                    Xóa thay đổi & khôi phục dữ liệu mẫu
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeSection === "status" && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold text-ink">
-                    Trạng thái hệ thống (System Status)
-                  </h2>
-                  <p className="mt-0.5 text-xs text-muted">
-                    Hiển thị trung thực trạng thái kết nối thực tế giữa Frontend và các dịch vụ Backend.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  loading={checking}
-                  leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-                  onClick={() => void checkBackend()}
-                >
-                  Kiểm tra lại
-                </Button>
-              </div>
-
-              <div className="divide-y divide-line rounded-md border border-line">
-                <div className="flex items-center justify-between px-4 py-3 text-xs">
-                  <div>
-                    <div className="font-medium text-ink">Backend API (FastAPI)</div>
-                    <div className="text-[11px] text-muted">Endpoint: http://localhost:8000</div>
-                  </div>
-                  <Badge tone={currentStatus.backendOnline ? "success" : "neutral"}>
-                    {currentStatus.backendOnline ? "Connected" : "Disconnected"}
-                  </Badge>
-                </div>
-
-                <div className="flex items-center justify-between px-4 py-3 text-xs">
-                  <div>
-                    <div className="font-medium text-ink">Local LLM Runtime (Ollama)</div>
-                    <div className="text-[11px] text-muted">Model cấu hình: {localLlmModel}</div>
-                  </div>
-                  <Badge
-                    tone={
-                      currentStatus.backendOnline && currentStatus.ollamaRunning
-                        ? "success"
-                        : "neutral"
-                    }
-                  >
-                    {currentStatus.backendOnline
-                      ? currentStatus.ollamaRunning
-                        ? "Connected"
-                        : "Not configured"
-                      : "Unknown (Backend offline)"}
-                  </Badge>
-                </div>
-
-                <div className="flex items-center justify-between px-4 py-3 text-xs">
-                  <div>
-                    <div className="font-medium text-ink">Vector Index & RAG Pipeline</div>
-                    <div className="text-[11px] text-muted">
-                      Engine cấu hình: {vectorDb} · {embeddingModel}
-                    </div>
-                  </div>
-                  <Badge
-                    tone={
-                      currentStatus.backendOnline && !currentStatus.usingMock
-                        ? "success"
-                        : "warning"
-                    }
-                  >
-                    {currentStatus.backendOnline && !currentStatus.usingMock
-                      ? "Connected"
-                      : "Mock data"}
-                  </Badge>
-                </div>
-
-                {currentStatus.hardwareProfile?.memoryStatus ? (
-                  <div className="flex items-center justify-between px-4 py-3 text-xs">
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                     <div>
-                      <div className="font-medium text-ink">Điều phối RAM / VRAM AI</div>
-                      <div className="text-[11px] text-muted">
-                        RAM trống {currentStatus.hardwareProfile.memoryStatus.availableRamGb} /{" "}
-                        {currentStatus.hardwareProfile.memoryStatus.totalRamGb} GB · keep_alive:{" "}
-                        {currentStatus.hardwareProfile.memoryStatus.recommendedKeepAlive} · BGE-M3:{" "}
-                        {currentStatus.hardwareProfile.memoryStatus.embeddingLoaded
-                          ? "Đang nạp"
-                          : "Đã giải phóng"}
+                      <div className="font-semibold text-ink">Local AI Runtime (Ollama)</div>
+                      <div className="text-muted">
+                        {isOllamaReady
+                          ? `${installedModels.length} mô hình sẵn sàng trên máy`
+                          : currentStatus.backendOnline
+                            ? "Ollama chưa mở — hãy mở ứng dụng Ollama trên máy rồi bấm Kiểm tra kết nối."
+                            : "Chưa thể kiểm tra khi backend ngoại tuyến — hãy khởi chạy backend trước."}
                       </div>
                     </div>
                     <Badge
                       tone={
-                        currentStatus.hardwareProfile.memoryStatus.pressure === "low"
-                          ? "warning"
-                          : "success"
+                        isOllamaReady
+                          ? "success"
+                          : currentStatus.backendOnline
+                            ? "warning"
+                            : "neutral"
                       }
                     >
-                      {currentStatus.hardwareProfile.memoryStatus.pressure === "low"
-                        ? "RAM thấp · Tự giải phóng"
-                        : currentStatus.hardwareProfile.memoryStatus.pressure === "abundant"
-                          ? "RAM dồi dào"
-                          : "Ổn định"}
+                      {isOllamaReady
+                        ? "Đang chạy"
+                        : currentStatus.backendOnline
+                          ? "Chưa khởi động"
+                          : "Ngoại tuyến"}
                     </Badge>
                   </div>
-                ) : null}
 
-                <div className="flex items-center justify-between px-4 py-3 text-xs">
-                  <div>
-                    <div className="font-medium text-ink">Nguồn dữ liệu hiển thị hiện tại</div>
-                    <div className="text-[11px] text-muted">{currentStatus.message}</div>
+                  {currentStatus.hardwareProfile?.memoryStatus ? (
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                      <div>
+                        <div className="font-semibold text-ink">Bộ nhớ RAM / VRAM AI</div>
+                        <div className="text-muted">
+                          Còn trống {currentStatus.hardwareProfile.memoryStatus.availableRamGb} /{" "}
+                          {currentStatus.hardwareProfile.memoryStatus.totalRamGb} GB
+                        </div>
+                      </div>
+                      <Badge
+                        tone={
+                          currentStatus.hardwareProfile.memoryStatus.pressure === "low"
+                            ? "warning"
+                            : "success"
+                        }
+                      >
+                        {currentStatus.hardwareProfile.memoryStatus.pressure === "low"
+                          ? "RAM thấp"
+                          : currentStatus.hardwareProfile.memoryStatus.pressure === "abundant"
+                            ? "RAM dồi dào"
+                            : "Ổn định"}
+                      </Badge>
+                    </div>
+                  ) : null}
+
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-ink">Chế độ dữ liệu</div>
+                      <div className="text-muted">{currentStatus.message}</div>
+                    </div>
+                    <Badge tone={currentStatus.usingMock ? "warning" : "success"}>
+                      {currentStatus.usingMock ? "Chế độ dùng thử" : "Đồng bộ máy chủ"}
+                    </Badge>
                   </div>
-                  <Badge tone={currentStatus.usingMock ? "warning" : "success"}>
-                    {currentStatus.usingMock ? "Mock data + LocalStorage" : "Live Backend"}
-                  </Badge>
                 </div>
               </div>
 
@@ -1530,18 +1329,6 @@ export function SettingsPage() {
           )}
         </div>
       </div>
-
-      <ConfirmDialog
-        open={confirmResetOpen}
-        title="Khôi phục dữ liệu mẫu?"
-        description="Toàn bộ workspace, tài liệu, ghi chú, hội thoại và nghiên cứu bạn đã chỉnh sửa trên trình duyệt sẽ được đặt lại về dữ liệu mẫu ban đầu."
-        confirmLabel="Khôi phục"
-        onClose={() => setConfirmResetOpen(false)}
-        onConfirm={() => {
-          clearLocalData()
-          setConfirmResetOpen(false)
-        }}
-      />
     </div>
   )
 }

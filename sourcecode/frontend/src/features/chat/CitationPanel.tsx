@@ -208,9 +208,9 @@ export function CitationPanel({
     const hit = chunkText.slice(idx, matchEnd)
     const after = chunkText.slice(matchEnd)
     return (
-      <div className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#172B29]">
+      <div className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#231F1D]">
         {before}
-        <mark className="rounded bg-amber-200/85 px-1 py-0.5 font-medium text-[#172B29]">
+        <mark className="rounded bg-amber-200/85 px-1 py-0.5 font-medium text-[#231F1D]">
           {hit}
         </mark>
         {after}
@@ -294,9 +294,9 @@ export function CitationPanel({
   }
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-[#DCE7E4] bg-[#F7FAF9] text-[#172B29]">
+    <aside className="flex h-full w-full flex-col border-l border-[#EAE2D9] bg-[#F5F0EA] text-[#231F1D]">
       {/* Header + Tabs Bằng chứng / Ghi chú Studio */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#DCE7E4] px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#EAE2D9] px-3">
         <div className="flex items-center gap-1 rounded-lg bg-[#E9F1EF] p-0.5">
           <button
             type="button"
@@ -304,8 +304,8 @@ export function CitationPanel({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all",
               tab === "citations"
-                ? "bg-white text-[#087F73] shadow-2xs"
-                : "text-[#647C79] hover:text-[#172B29]",
+                ? "bg-white text-[#C8754B] shadow-2xs"
+                : "text-[#786F68] hover:text-[#231F1D]",
             )}
           >
             <Quote className="h-3 w-3" />
@@ -317,8 +317,8 @@ export function CitationPanel({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all",
               tab === "notes"
-                ? "bg-white text-[#087F73] shadow-2xs"
-                : "text-[#647C79] hover:text-[#172B29]",
+                ? "bg-white text-[#C8754B] shadow-2xs"
+                : "text-[#786F68] hover:text-[#231F1D]",
             )}
           >
             <StickyNote className="h-3 w-3" />
@@ -331,7 +331,7 @@ export function CitationPanel({
             type="button"
             onClick={onClose}
             aria-label="Đóng bảng bằng chứng"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#647C79] transition hover:bg-white hover:text-[#172B29]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#786F68] transition hover:bg-white hover:text-[#231F1D]"
           >
             <PanelRightClose className="h-3.5 w-3.5" />
           </button>
@@ -345,7 +345,7 @@ export function CitationPanel({
             <div className="py-8">
               <EmptyState
                 compact
-                icon={<Quote className="h-5 w-5 text-[#087F73]" />}
+                icon={<Quote className="h-5 w-5 text-[#C8754B]" />}
                 title="Chưa có đoạn trích dẫn"
                 description="Khi bạn đặt câu hỏi và AI trích xuất thông tin từ tài liệu, toàn bộ đoạn gốc kèm số trang sẽ hiển thị đầy đủ tại đây để bạn đối chiếu."
               />
@@ -367,8 +367,8 @@ export function CitationPanel({
                     className={cn(
                       "rounded-xl border bg-white p-3 transition-all",
                       isActive
-                        ? "border-[#087F73] ring-2 ring-[#087F73]/15 shadow-xs"
-                        : "border-[#DCE7E4] hover:border-[#B4CDC7]",
+                        ? "border-[#C8754B] ring-2 ring-[#C8754B]/15 shadow-xs"
+                        : "border-[#EAE2D9] hover:border-[#C8754B]/40",
                     )}
                   >
                     {/* Header thẻ nguồn */}
@@ -386,8 +386,8 @@ export function CitationPanel({
                           className={cn(
                             "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
                             isActive
-                              ? "bg-[#087F73] text-white"
-                              : "bg-[#E8F4F2] text-[#087F73]",
+                              ? "bg-[#C8754B] text-white"
+                              : "bg-[#F9EBE2] text-[#C8754B]",
                           )}
                         >
                           {refId}
@@ -395,15 +395,15 @@ export function CitationPanel({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             {isWeb ? (
-                              <Globe className="h-3.5 w-3.5 shrink-0 text-[#087F73]" />
+                              <Globe className="h-3.5 w-3.5 shrink-0 text-[#C8754B]" />
                             ) : (
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-[#087F73]" />
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[#C8754B]" />
                             )}
-                            <span className="truncate text-[12px] font-semibold text-[#172B29]">
+                            <span className="truncate text-[12px] font-semibold text-[#231F1D]">
                               {ev.source.title}
                             </span>
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#647C79]">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#786F68]">
                             {ev.pageLabel ? (
                               <Badge tone="neutral" className="px-1.5 py-0 text-[10px]">
                                 {ev.pageLabel}
@@ -427,8 +427,8 @@ export function CitationPanel({
                           className={cn(
                             "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors",
                             speakingKey === `cite-${refId}`
-                              ? "bg-[#E8F4F2] text-[#087F73]"
-                              : "text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]",
+                              ? "bg-[#F9EBE2] text-[#C8754B]"
+                              : "text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]",
                           )}
                         >
                           {speakingKey === `cite-${refId}` ? (
@@ -444,10 +444,10 @@ export function CitationPanel({
                             void handleCopyText(`cite-${refId}`, fullText)
                           }}
                           title="Chép đoạn trích dẫn"
-                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]"
                         >
                           {copiedKey === `cite-${refId}` ? (
-                            <Check className="h-3 w-3 text-[#087F73]" />
+                            <Check className="h-3 w-3 text-[#C8754B]" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
@@ -456,13 +456,13 @@ export function CitationPanel({
                     </div>
 
                     {/* Đoạn bằng chứng đầy đủ (không còn bị cắt cụt 200 ký tự!) */}
-                    <div className="mt-2.5 rounded-lg border border-[#DCE7E4]/80 bg-[#F9FCFB] px-2.5 py-2">
+                    <div className="mt-2.5 rounded-lg border border-[#EAE2D9]/80 bg-[#FDF7F3] px-2.5 py-2">
                       {isExpanded ? (
-                        <div className="markdown-body max-h-[340px] overflow-y-auto pr-1 text-[12.5px] leading-relaxed text-[#172B29]">
+                        <div className="markdown-body max-h-[340px] overflow-y-auto pr-1 text-[12.5px] leading-relaxed text-[#231F1D]">
                           <Markdown remarkPlugins={[remarkGfm]}>{fullText}</Markdown>
                         </div>
                       ) : (
-                        <p className="text-[12px] leading-relaxed text-[#172B29]/90 whitespace-pre-line">
+                        <p className="text-[12px] leading-relaxed text-[#231F1D]/90 whitespace-pre-line">
                           {ev.snippet}
                         </p>
                       )}
@@ -475,7 +475,7 @@ export function CitationPanel({
                           <button
                             type="button"
                             onClick={() => handleToggleExpand(refId)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#087F73] hover:bg-[#E8F4F2]"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#C8754B] hover:bg-[#F9EBE2]"
                           >
                             {isExpanded ? (
                               <>
@@ -495,9 +495,9 @@ export function CitationPanel({
                           <button
                             type="button"
                             onClick={() => void handleOpenInPlaceReader(ev)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#172B29] hover:bg-[#F1F6F5] hover:text-[#087F73]"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#231F1D] hover:bg-[#F5F0EA] hover:text-[#C8754B]"
                           >
-                            <BookOpenCheck className="h-3 w-3 text-[#087F73]" />
+                            <BookOpenCheck className="h-3 w-3 text-[#C8754B]" />
                             <span>Xem ngữ cảnh trang</span>
                           </button>
                         ) : null}
@@ -511,7 +511,7 @@ export function CitationPanel({
                               href={safeWebUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#087F73] hover:underline"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#C8754B] hover:underline"
                             >
                               <span>Mở liên kết</span>
                               <ExternalLink className="h-3 w-3" />
@@ -526,7 +526,7 @@ export function CitationPanel({
                                 const href = buildSourceViewerHref(ev.citation)
                                 if (href) navigate(href)
                               }}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#647C79] hover:text-[#087F73]"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#786F68] hover:text-[#C8754B]"
                             >
                               <span>Mở tệp</span>
                               <ExternalLink className="h-3 w-3" />
@@ -548,7 +548,7 @@ export function CitationPanel({
               <div className="py-8">
                 <EmptyState
                   compact
-                  icon={<NotebookPen className="h-5 w-5 text-[#087F73]" />}
+                  icon={<NotebookPen className="h-5 w-5 text-[#C8754B]" />}
                   title="Chưa có ghi chú đã lưu"
                   description="Bấm 'Lưu ghi chú' ngay dưới mỗi câu trả lời AI để ghim các tổng hợp, công thức và lập luận quan trọng vào Studio tại đây."
                 />
@@ -557,14 +557,14 @@ export function CitationPanel({
               notes.map((note) => (
                 <article
                   key={note.id}
-                  className="rounded-xl border border-[#DCE7E4] bg-white p-3 shadow-2xs"
+                  className="rounded-xl border border-[#EAE2D9] bg-white p-3 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h4 className="truncate text-[12.5px] font-semibold text-[#172B29]">
+                      <h4 className="truncate text-[12.5px] font-semibold text-[#231F1D]">
                         {note.title}
                       </h4>
-                      <span className="text-[10.5px] text-[#647C79]">
+                      <span className="text-[10.5px] text-[#786F68]">
                         {formatDate(note.updatedAt)}
                       </span>
                     </div>
@@ -573,10 +573,10 @@ export function CitationPanel({
                         type="button"
                         onClick={() => void handleCopyText(`note-${note.id}`, note.content)}
                         title="Sao chép ghi chú"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[#786F68] hover:bg-[#F5F0EA] hover:text-[#231F1D]"
                       >
                         {copiedKey === `note-${note.id}` ? (
-                          <Check className="h-3 w-3 text-[#087F73]" />
+                          <Check className="h-3 w-3 text-[#C8754B]" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
@@ -593,14 +593,14 @@ export function CitationPanel({
                           type="button"
                           onClick={() => onDeleteNote(note.id)}
                           title="Xóa ghi chú"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-[#647C79] hover:bg-rose-50 hover:text-rose-600"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-[#786F68] hover:bg-rose-50 hover:text-rose-600"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
                       ) : null}
                     </div>
                   </div>
-                  <div className="markdown-body mt-2 max-h-44 overflow-y-auto border-t border-[#DCE7E4]/70 pt-2 text-[12px] leading-relaxed text-[#172B29]">
+                  <div className="markdown-body mt-2 max-h-44 overflow-y-auto border-t border-[#EAE2D9]/70 pt-2 text-[12px] leading-relaxed text-[#231F1D]">
                     <Markdown remarkPlugins={[remarkGfm]}>{note.content}</Markdown>
                   </div>
                 </article>
@@ -618,7 +618,7 @@ export function CitationPanel({
             tabIndex={-1}
             aria-label="Đóng khung đọc ngữ cảnh"
             onClick={closeInPlaceReader}
-            className="absolute inset-0 bg-[#172B29]/40 backdrop-blur-[1px]"
+            className="absolute inset-0 bg-[#231F1D]/40 backdrop-blur-[1px]"
           />
           <div
             ref={readerDialogRef}
@@ -626,19 +626,19 @@ export function CitationPanel({
             aria-modal="true"
             aria-labelledby="in-place-reader-title"
             tabIndex={-1}
-            className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#DCE7E4] bg-white shadow-2xl focus:outline-none"
+            className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#EAE2D9] bg-white shadow-2xl focus:outline-none"
           >
-            <div className="flex items-center justify-between border-b border-[#DCE7E4] bg-[#F7FAF9] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-[#EAE2D9] bg-[#F5F0EA] px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#087F73] text-[11px] font-bold text-white">
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8754B] text-[11px] font-bold text-white">
                     {contextEvidence.citation.refId}
                   </span>
-                  <h3 id="in-place-reader-title" className="truncate text-sm font-semibold text-[#172B29]">
+                  <h3 id="in-place-reader-title" className="truncate text-sm font-semibold text-[#231F1D]">
                     {contextEvidence.source.title}
                   </h3>
                 </div>
-                <p className="mt-0.5 text-xs text-[#647C79]">
+                <p className="mt-0.5 text-xs text-[#786F68]">
                   {contextEvidence.pageLabel || "Toàn tài liệu"}
                   {contextEvidence.citation.chunkIndex != null
                     ? ` · Đang tô sáng Đoạn #${contextEvidence.citation.chunkIndex}`
@@ -663,7 +663,7 @@ export function CitationPanel({
                 <button
                   type="button"
                   onClick={closeInPlaceReader}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#647C79] hover:bg-white hover:text-[#172B29]"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#786F68] hover:bg-white hover:text-[#231F1D]"
                   aria-label="Đóng khung đọc ngữ cảnh"
                 >
                   <X className="h-4 w-4" />
@@ -673,12 +673,12 @@ export function CitationPanel({
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               {contextLoading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#647C79]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#087F73]" />
+                <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#786F68]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#C8754B]" />
                   <span>Đang tải nguyên văn trang gốc từ tài liệu...</span>
                 </div>
               ) : contextChunks.length === 0 ? (
-                <div className="rounded-xl border border-[#DCE7E4] bg-[#F9FCFB] p-4">
+                <div className="rounded-xl border border-[#EAE2D9] bg-[#FDF7F3] p-4">
                   <div className="markdown-body text-[13.5px] leading-relaxed">
                     <Markdown remarkPlugins={[remarkGfm]}>
                       {contextEvidence.fullText || contextEvidence.snippet}
@@ -709,21 +709,21 @@ export function CitationPanel({
                         className={cn(
                           "rounded-xl border p-3.5 transition-all",
                           isTarget
-                            ? "border-[#087F73] bg-[#E8F4F2]/75 ring-2 ring-[#087F73]/25"
-                            : "border-[#DCE7E4] bg-white",
+                            ? "border-[#C8754B] bg-[#F9EBE2]/75 ring-2 ring-[#C8754B]/25"
+                            : "border-[#EAE2D9] bg-white",
                         )}
                       >
-                        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#647C79]">
-                          <span className="font-semibold text-[#172B29]">
+                        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#786F68]">
+                          <span className="font-semibold text-[#231F1D]">
                             Đoạn #{chunk.chunk_index} · Trang {chunk.page_number}
                           </span>
                           {isTarget ? (
-                            <span className="rounded bg-[#087F73] px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <span className="rounded bg-[#C8754B] px-2 py-0.5 text-[10px] font-semibold text-white">
                               Trích dẫn đang xem
                             </span>
                           ) : null}
                         </div>
-                        <div className="markdown-body text-[13.5px] leading-relaxed text-[#172B29]">
+                        <div className="markdown-body text-[13.5px] leading-relaxed text-[#231F1D]">
                           {isTarget ? (
                             renderHighlightedChunk(chunk.content, contextEvidence.snippet)
                           ) : (

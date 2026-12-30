@@ -85,36 +85,36 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     <article
       className={
         isUser
-          ? "ml-auto max-w-[80%] rounded-xl bg-[#F1F6F5] border border-[#DCE7E4] px-3.5 py-2.5 text-[#172B29]"
-          : "border-b border-[#DCE7E4]/80 pb-5 last:border-b-0"
+          ? "ml-auto max-w-[80%] rounded-xl border border-line bg-bg-secondary px-3.5 py-2.5 text-ink"
+          : "border-b border-line/80 pb-5 last:border-b-0"
       }
     >
       {!isUser ? (
         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5">
-            <span className="flex h-4.5 w-4.5 items-center justify-center rounded bg-[#087F73] text-[9.5px] font-bold text-white">
+            <span className="flex h-4.5 w-4.5 items-center justify-center rounded bg-brand text-[9.5px] font-bold text-white">
               M
             </span>
-            <span className="font-semibold text-[#172B29] text-xs">Motivo AI</span>
+            <span className="text-xs font-semibold text-ink">Motivo AI</span>
           </div>
-          <span className="text-[10.5px] text-[#647C79]">{formatDate(message.createdAt)}</span>
+          <span className="text-[10.5px] text-muted">{formatDate(message.createdAt)}</span>
         </div>
       ) : null}
 
       {isUser && (attachedDocsForMsg.length > 0 || scopeNb) ? (
         <div className="mb-1 flex flex-wrap items-center gap-1">
           {scopeNb ? (
-            <span className="inline-flex items-center gap-1 rounded border border-[#DCE7E4] bg-white px-1.5 py-0.2 text-[10.5px] text-[#172B29]">
-              <BookOpen className="h-2.5 w-2.5 text-[#087F73]" />
+            <span className="inline-flex items-center gap-1 rounded border border-line bg-bg px-1.5 py-0.2 text-[10.5px] text-ink">
+              <BookOpen className="h-2.5 w-2.5 text-brand" />
               {scopeNb.name}
             </span>
           ) : null}
           {attachedDocsForMsg.map((d) => (
             <span
               key={d.id}
-              className="inline-flex items-center gap-1 rounded border border-[#DCE7E4] bg-white px-1.5 py-0.2 text-[10.5px] text-[#172B29]"
+              className="inline-flex items-center gap-1 rounded border border-line bg-bg px-1.5 py-0.2 text-[10.5px] text-ink"
             >
-              <FileText className="h-2.5 w-2.5 text-[#087F73]" />
+              <FileText className="h-2.5 w-2.5 text-brand" />
               {d.fileName}
             </span>
           ))}
@@ -127,10 +127,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             <img
               src={message.imageDataUrl}
               alt="Ảnh đính kèm"
-              className="max-h-56 w-auto rounded-lg border border-[#DCE7E4] bg-white object-contain"
+              className="max-h-56 w-auto rounded-lg border border-line bg-bg object-contain"
             />
           ) : null}
-          <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#172B29]">
+          <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink">
             {message.content}
           </p>
         </div>
@@ -149,15 +149,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         </div>
       ) : message.streaming && !message.content ? (
         <div className="space-y-2 py-1.5" aria-live="polite">
-          <div className="flex items-center gap-2 text-xs text-[#647C79]">
-            <span className="h-1.5 w-1.5 animate-ping rounded-full bg-[#087F73]" />
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <span className="h-1.5 w-1.5 animate-ping rounded-full bg-brand" />
             <span>{message.progressLabel || "Đang tìm thông tin trong tài liệu..."}</span>
           </div>
           {message.reasoningSteps && message.reasoningSteps.length > 0 ? (
-            <div className="space-y-1 rounded-lg border border-[#DCE7E4] bg-[#F1F6F5]/70 px-3 py-2 text-[11px] text-[#172B29]">
+            <div className="space-y-1 rounded-lg border border-line bg-bg-secondary/70 px-3 py-2 text-[11px] text-ink">
               {message.reasoningSteps.map((st) => (
                 <div key={st.step} className="flex items-start gap-1.5">
-                  <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-[#087F73]" />
+                  <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-brand" />
                   <span>
                     <strong>Bước {st.step} ({st.title}):</strong> {st.detail}
                   </span>
@@ -172,37 +172,37 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   key={c.refId}
                   type="button"
                   onClick={() => onSelectCitation(c.refId)}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#DCE7E4] bg-[#F1F6F5] px-2 py-0.5 text-[11px] text-[#172B29] hover:border-[#087F73] hover:text-[#087F73]"
+                  className="inline-flex items-center gap-1 rounded-full border border-line bg-bg-secondary px-2 py-0.5 text-[11px] text-ink hover:border-brand hover:text-brand"
                 >
-                  <span className="font-semibold text-[#087F73]">[{c.refId}]</span>
+                  <span className="font-semibold text-brand">[{c.refId}]</span>
                   <span className="max-w-[160px] truncate">{c.documentName}</span>
                 </button>
               ))}
             </div>
           ) : (
-            <div className="h-2.5 w-1/2 animate-pulse rounded bg-[#F1F6F5]" />
+            <div className="h-2.5 w-1/2 animate-pulse rounded bg-bg-secondary" />
           )}
         </div>
       ) : (
-        <div className="space-y-3 text-[#172B29]">
+        <div className="space-y-3 text-ink">
           {reasoningSteps.length > 0 ? (
-            <details className="rounded-lg border border-[#DCE7E4] bg-[#F1F6F5]/60 px-3 py-2 text-xs">
-              <summary className="flex cursor-pointer items-center justify-between font-medium text-[#087F73] select-none">
+            <details className="rounded-lg border border-line bg-bg-secondary/60 px-3 py-2 text-xs">
+              <summary className="flex cursor-pointer items-center justify-between font-medium text-brand select-none">
                 <span className="flex items-center gap-1.5">
                   <Brain className="h-3.5 w-3.5" />
                   <span>Quá trình AI tự suy luận ({reasoningSteps.length} bước)</span>
                   {message.actionArtifact?.sandbox?.ok ? (
-                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-semibold text-success">
                       Đã kiểm chứng Python Sandbox
                     </span>
                   ) : null}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#647C79]" />
+                <ChevronDown className="h-3.5 w-3.5 text-muted" />
               </summary>
-              <div className="mt-2 space-y-1.5 border-t border-[#DCE7E4]/70 pt-2 text-[11.5px] text-[#172B29]">
+              <div className="mt-2 space-y-1.5 border-t border-line/70 pt-2 text-[11.5px] text-ink">
                 {reasoningSteps.map((st) => (
                   <div key={st.step} className="flex items-start gap-1.5">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#087F73]" />
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
                     <div>
                       <span className="font-semibold">
                         Bước {st.step} — {st.title}:
@@ -212,8 +212,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   </div>
                 ))}
                 {message.actionArtifact?.sandbox?.ok ? (
-                  <div className="mt-1.5 rounded border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-[11px]">
-                    <div className="font-sans text-[10.5px] font-semibold text-emerald-700">
+                  <div className="mt-1.5 rounded border border-success/30 bg-bg px-2.5 py-1.5 font-mono text-[11px]">
+                    <div className="font-sans text-[10.5px] font-semibold text-success">
                       Chi tiết kiểm chứng tính toán / điều kiện:
                     </div>
                     {message.actionArtifact.sandbox.steps.map((sb, sIdx) => (
@@ -244,8 +244,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       )}
 
       {!isUser && suggestions.length > 0 && !message.streaming ? (
-        <div className="mt-3.5 space-y-2 border-t border-[#DCE7E4]/70 pt-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[#087F73]">
+        <div className="mt-3.5 space-y-2 border-t border-line/70 pt-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-brand">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Gợi ý tìm hiểu tiếp:</span>
           </div>
@@ -256,10 +256,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 type="button"
                 disabled={busy}
                 onClick={() => onAskSuggestion(sug)}
-                className="group inline-flex items-center gap-1.5 rounded-full border border-[#DCE7E4] bg-white px-3 py-1.5 text-left text-xs text-[#172B29] shadow-xs transition hover:border-[#087F73] hover:bg-[#F1F6F5] hover:text-[#087F73] disabled:opacity-50"
+                className="group inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1.5 text-left text-xs text-ink shadow-xs transition hover:border-brand hover:bg-bg-secondary hover:text-brand disabled:opacity-50"
               >
                 <span>{sug}</span>
-                <ArrowUpRight className="h-3 w-3 text-[#647C79] transition group-hover:text-[#087F73]" />
+                <ArrowUpRight className="h-3 w-3 text-muted transition group-hover:text-brand" />
               </button>
             ))}
           </div>
@@ -276,14 +276,14 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 className={cn(
                   "inline-flex h-6.5 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors",
                   isPinned
-                    ? "border-[#087F73]/40 bg-[#E8F4F2] text-[#087F73]"
-                    : "border-[#DCE7E4] bg-white text-[#172B29] hover:border-[#087F73] hover:text-[#087F73]",
+                    ? "border-brand/40 bg-brand-soft text-brand"
+                    : "border-line bg-bg text-ink hover:border-brand hover:text-brand",
                 )}
               >
                 {isPinned ? (
                   <Check className="h-3 w-3" />
                 ) : (
-                  <StickyNote className="h-3 w-3 text-[#087F73]" />
+                  <StickyNote className="h-3 w-3 text-brand" />
                 )}
                 <span className="text-[11px]">
                   {isPinned ? "Đã lưu Studio" : "Lưu ghi chú"}
@@ -293,10 +293,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <button
                 type="button"
                 onClick={() => onCopy(message)}
-                className="inline-flex h-6.5 items-center gap-1 rounded px-1.5 text-xs text-[#647C79] transition-colors hover:bg-[#F1F6F5] hover:text-[#172B29]"
+                className="inline-flex h-6.5 items-center gap-1 rounded px-1.5 text-xs text-muted transition-colors hover:bg-bg-hover hover:text-ink"
               >
                 {isCopied ? (
-                  <Check className="h-3 w-3 text-[#087F73]" />
+                  <Check className="h-3 w-3 text-brand" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -309,13 +309,13 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 type="button"
                 disabled={busy}
                 onClick={() => onRetry(message.id)}
-                className="inline-flex h-6.5 items-center gap-1 rounded px-1.5 text-xs text-[#647C79] transition-colors hover:bg-[#F1F6F5] hover:text-[#172B29] disabled:opacity-40"
+                className="inline-flex h-6.5 items-center gap-1 rounded px-1.5 text-xs text-muted transition-colors hover:bg-bg-hover hover:text-ink disabled:opacity-40"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span className="text-[11px]">Tạo lại</span>
               </button>
 
-              <div className="mx-1 h-3 w-px bg-[#DCE7E4]" />
+              <div className="mx-1 h-3 w-px bg-line" />
 
               <Tooltip content="Hữu ích" side="bottom">
                 <button
@@ -325,8 +325,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   className={cn(
                     "inline-flex h-6.5 w-6.5 items-center justify-center rounded transition-colors",
                     vote === "up"
-                      ? "text-[#087F73]"
-                      : "text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]",
+                      ? "text-brand"
+                      : "text-muted hover:bg-bg-hover hover:text-ink",
                   )}
                 >
                   <ThumbsUp className="h-3 w-3" />
@@ -341,8 +341,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   className={cn(
                     "inline-flex h-6.5 w-6.5 items-center justify-center rounded transition-colors",
                     vote === "down"
-                      ? "text-rose-600"
-                      : "text-[#647C79] hover:bg-[#F1F6F5] hover:text-[#172B29]",
+                      ? "text-error"
+                      : "text-muted hover:bg-bg-hover hover:text-ink",
                   )}
                 >
                   <ThumbsDown className="h-3 w-3" />
@@ -350,7 +350,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               </Tooltip>
 
               {message.modelId || message.latencySeconds != null ? (
-                <span className="ml-1 hidden items-center gap-1 rounded-md bg-[#F1F6F5] px-2 py-0.5 text-[10.5px] text-[#647C79] sm:inline-flex">
+                <span className="ml-1 hidden items-center gap-1 rounded-md bg-bg-secondary px-2 py-0.5 text-[10.5px] text-muted sm:inline-flex">
                   <Clock className="h-2.5 w-2.5" />
                   <span>
                     {[
@@ -371,9 +371,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               trigger={
                 <button
                   type="button"
-                  className="inline-flex h-6.5 items-center gap-1 rounded border border-[#DCE7E4] bg-white px-2 text-[11px] font-medium text-[#172B29] transition-colors hover:border-[#087F73] hover:text-[#087F73]"
+                  className="inline-flex h-6.5 items-center gap-1 rounded border border-line bg-bg px-2 text-[11px] font-medium text-ink transition-colors hover:border-brand hover:text-brand"
                 >
-                  <GraduationCap className="h-3 w-3 text-[#087F73]" />
+                  <GraduationCap className="h-3 w-3 text-brand" />
                   <span>Tạo học liệu</span>
                 </button>
               }

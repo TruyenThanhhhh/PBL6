@@ -20,6 +20,7 @@ import {
 } from "@/services/api"
 import { getAuthToken } from "@/services/auth-service"
 import { ConfirmDialog, NameDialog } from "@/components/common/NameDialog"
+import { ICON_TILE_THEMES } from "@/components/common/pebble-themes"
 import {
   Button,
   DropdownMenu,
@@ -99,18 +100,20 @@ export function AppSidebar() {
       location.pathname === "/studio" ||
       location.pathname === "/dashboard")
 
-  // Chỉ highlight duy nhất 1 mục đang active: Chat AI, Tài liệu hoặc Học liệu
-  const activeNavId: "chat" | "documents" | "study" = isDocsRoute
+  const activeNavId: "chat" | "documents" | "study" | null = isDocsRoute
     ? "documents"
     : isStudyRoute
       ? "study"
-      : "chat"
+      : isChatRoute
+        ? "chat"
+        : null
 
   const navItems = [
     {
       id: "chat" as const,
       label: "Chat AI",
       icon: MessageSquare,
+      tile: ICON_TILE_THEMES[0], // Terracotta
       onClick: () => {
         navigate("/chat")
         setMobile(false)
@@ -120,6 +123,7 @@ export function AppSidebar() {
       id: "documents" as const,
       label: "Tài liệu",
       icon: FileText,
+      tile: ICON_TILE_THEMES[3], // Sky
       onClick: () => {
         navigate("/documents")
         setMobile(false)
@@ -129,6 +133,7 @@ export function AppSidebar() {
       id: "study" as const,
       label: "Học liệu",
       icon: GraduationCap,
+      tile: ICON_TILE_THEMES[1], // Amber
       onClick: () => {
         navigate("/study")
         setMobile(false)
@@ -142,12 +147,14 @@ export function AppSidebar() {
     return wsConversations[0]?.id ?? null
   }, [location.pathname, wsConversations])
 
+  const settingsActive = location.pathname.startsWith("/settings")
+
   return (
     <>
       {mobile ? (
         <button
           type="button"
-          className="fixed inset-0 z-30 bg-[#172B29]/30 md:hidden"
+          className="fixed inset-0 z-30 bg-[#231F1D]/30 backdrop-blur-[2px] md:hidden"
           aria-label="Đóng menu điều hướng"
           onClick={() => setMobile(false)}
         />
@@ -156,18 +163,18 @@ export function AppSidebar() {
       <aside
         aria-label="Thanh điều hướng Workspace Studio"
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex h-full shrink-0 flex-col border-r border-[#DCE7E4] bg-[#F1F6F5] text-[13px] transition-[width,transform] duration-150 md:static md:translate-x-0",
+          "fixed inset-y-0 left-0 z-40 flex h-full shrink-0 flex-col border-r border-line bg-bg-sidebar text-[13px] transition-[width,transform] duration-200 md:static md:z-auto md:translate-x-0",
           collapsed
-            ? "w-[220px] md:w-[56px]"
-            : "w-[220px] md:w-[16%] md:min-w-[200px] md:max-w-[250px]",
+            ? "w-[232px] md:w-[60px]"
+            : "w-[232px] md:w-[17%] md:min-w-[216px] md:max-w-[260px]",
           mobile ? "translate-x-0" : "-translate-x-full md:translate-x-0",
         )}
       >
-        {/* Nút Hội thoại mới (Nút chính duy nhất) + Nút thu gọn Sidebar */}
+        {/* Top New Chat CTA (Espresso Pill) + Collapse Button */}
         <div
           className={cn(
-            "flex items-center justify-between gap-1.5 px-2.5 pt-2.5 pb-2",
-            collapsed && "md:flex-col md:justify-center md:px-1.5",
+            "flex items-center justify-between gap-1.5 px-3 pt-3 pb-2.5",
+            collapsed && "md:flex-col md:justify-center md:px-2",
           )}
         >
           {collapsed ? (
@@ -175,7 +182,7 @@ export function AppSidebar() {
               <button
                 type="button"
                 onClick={toggle}
-                className="hidden h-7 w-7 items-center justify-center rounded-lg text-[#647C79] transition-colors hover:bg-white hover:text-[#172B29] md:flex"
+                className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg hover:text-ink md:flex"
                 aria-label="Mở rộng Sidebar"
               >
                 <PanelLeftOpen className="h-4 w-4" />
@@ -188,12 +195,12 @@ export function AppSidebar() {
               type="button"
               onClick={handleNewChat}
               className={cn(
-                "inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#087F73] text-xs font-semibold text-white transition-colors hover:bg-[#06665C] shadow-2xs",
-                collapsed ? "h-8 w-8 md:px-0" : "h-8 flex-1 px-2.5",
+                "group inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary text-xs font-semibold text-primary-fg shadow-[0_4px_12px_-4px_rgba(35,31,29,0.35)] transition-all duration-200 hover:brightness-110",
+                collapsed ? "h-9 w-9 md:px-0" : "h-9 flex-1 px-3.5",
               )}
               aria-label="Hội thoại mới"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <Plus className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:rotate-90" />
               <span className={cn("truncate", collapsed && "md:hidden")}>Hội thoại mới</span>
             </button>
           </Tooltip>
@@ -202,11 +209,11 @@ export function AppSidebar() {
             <Tooltip content="Thu gọn thanh bên" side="bottom">
               <button
                 type="button"
-                className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#647C79] hover:bg-white/80 hover:text-[#172B29] md:inline-flex"
+                className="hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg/80 hover:text-ink md:inline-flex"
                 onClick={toggle}
                 aria-label="Thu gọn Sidebar"
               >
-                <PanelLeftClose className="h-3.5 w-3.5" />
+                <PanelLeftClose className="h-4 w-4" />
               </button>
             </Tooltip>
           ) : null}
@@ -214,7 +221,7 @@ export function AppSidebar() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 text-[#647C79] md:hidden"
+            className="h-7 w-7 shrink-0 text-muted md:hidden"
             onClick={() => setMobile(false)}
             aria-label="Đóng menu"
           >
@@ -222,8 +229,8 @@ export function AppSidebar() {
           </Button>
         </div>
 
-        {/* 1. Menu chính: Giảm padding, chỉ highlight mục đang active */}
-        <nav className="flex shrink-0 flex-col gap-0.5 px-2 py-1" aria-label="Chức năng Studio">
+        {/* 1. Main Navigation with Colorful Animated Icon Tiles */}
+        <nav className="flex shrink-0 flex-col gap-1 px-2.5 py-1.5" aria-label="Chức năng Studio">
           {navItems.map((item) => {
             const active = activeNavId === item.id
             const btn = (
@@ -232,19 +239,23 @@ export function AppSidebar() {
                 type="button"
                 onClick={item.onClick}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                  "group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-[13px] transition-all duration-200",
                   active
-                    ? "bg-white font-semibold text-[#172B29] shadow-2xs border border-[#DCE7E4]"
-                    : "font-medium text-[#647C79] hover:bg-white/60 hover:text-[#172B29]",
-                  collapsed && "md:justify-center md:px-1.5",
+                    ? "border border-line bg-bg font-semibold text-ink shadow-[0_2px_8px_rgba(35,31,29,0.05)]"
+                    : "border border-transparent font-medium text-muted hover:bg-bg/65 hover:text-ink",
+                  collapsed && "md:justify-center md:px-1",
                 )}
               >
-                <item.icon
+                <span
                   className={cn(
-                    "h-3.5 w-3.5 shrink-0",
-                    active ? "text-[#087F73]" : "text-[#647C79]",
+                    "pebble-icon-tile flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg ring-1",
+                    active
+                      ? cn(item.tile.bg, item.tile.text, item.tile.ring)
+                      : "bg-bg/75 text-muted ring-line group-hover:bg-bg group-hover:text-ink",
                   )}
-                />
+                >
+                  <item.icon className="h-3.5 w-3.5" />
+                </span>
                 <span className={cn("flex-1 truncate", collapsed && "md:hidden")}>
                   {item.label}
                 </span>
@@ -261,32 +272,31 @@ export function AppSidebar() {
           })}
         </nav>
 
-        {/* 2. Lịch sử hội thoại & Tài liệu gần đây (Danh sách gọn, không dùng khung rỗng hay card lồng) */}
+        {/* 2. Conversation History */}
         <div
           className={cn(
-            "mt-1 flex-1 space-y-4 overflow-y-auto border-t border-[#DCE7E4] px-2 py-2.5",
+            "mt-1 flex-1 space-y-4 overflow-y-auto border-t border-line px-2.5 py-3",
             collapsed && "md:hidden",
           )}
         >
-          {/* Lịch sử hội thoại */}
           <div>
-            <div className="mb-1 flex items-center justify-between px-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#647C79]">
+            <div className="mb-1.5 flex items-center justify-between px-1.5">
+              <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
                 Lịch sử
               </span>
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="text-[#647C79] hover:text-[#087F73]"
+                className="cursor-pointer rounded-md p-0.5 text-muted transition-colors hover:bg-bg hover:text-brand"
                 title="Hội thoại mới"
                 aria-label="Hội thoại mới"
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
 
             {wsConversations.length === 0 ? (
-              <p className="px-1 text-[11px] text-[#647C79]">Chưa có hội thoại</p>
+              <p className="px-1.5 text-xs text-muted">Chưa có hội thoại</p>
             ) : (
               <ul className="space-y-0.5">
                 {wsConversations.map((c) => {
@@ -295,10 +305,10 @@ export function AppSidebar() {
                     <li
                       key={c.id}
                       className={cn(
-                        "group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-xs transition-colors",
+                        "group flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-xs transition-colors",
                         active
-                          ? "bg-white font-semibold text-[#087F73] border border-[#DCE7E4]/80 shadow-2xs"
-                          : "text-[#647C79] hover:bg-white/50 hover:text-[#172B29]",
+                          ? "border border-line bg-bg font-semibold text-brand shadow-[0_1px_4px_rgba(35,31,29,0.04)]"
+                          : "text-muted hover:bg-bg/60 hover:text-ink",
                       )}
                     >
                       <button
@@ -307,7 +317,7 @@ export function AppSidebar() {
                           navigate(`/chat/${c.id}`)
                           setMobile(false)
                         }}
-                        className="min-w-0 flex-1 truncate text-left text-[11.5px]"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs"
                       >
                         {c.title}
                       </button>
@@ -318,9 +328,9 @@ export function AppSidebar() {
                           <button
                             type="button"
                             aria-label={`Tùy chọn cho ${c.title}`}
-                            className="rounded p-0.5 text-[#647C79] opacity-0 transition-opacity hover:text-[#172B29] group-hover:opacity-100 focus:opacity-100"
+                            className="cursor-pointer rounded-md p-0.5 text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus:opacity-100"
                           >
-                            <MoreHorizontal className="h-3 w-3" />
+                            <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
                         }
                       >
@@ -347,8 +357,8 @@ export function AppSidebar() {
           </div>
         </div>
 
-        {/* Footer Sidebar: Nút Cài đặt hệ thống */}
-        <div className="shrink-0 border-t border-[#DCE7E4] p-2">
+        {/* Footer Sidebar: Settings */}
+        <div className="shrink-0 border-t border-line p-2.5">
           {collapsed ? (
             <Tooltip content="Cài đặt hệ thống" side="right">
               <button
@@ -358,9 +368,9 @@ export function AppSidebar() {
                   setMobile(false)
                 }}
                 className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-lg text-[#647C79] transition-colors hover:bg-white hover:text-[#172B29]",
-                  location.pathname.startsWith("/settings") &&
-                    "border border-[#DCE7E4] bg-white font-semibold text-[#087F73] shadow-2xs",
+                  "flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-bg hover:text-ink",
+                  settingsActive &&
+                    "border border-line bg-bg font-semibold text-success shadow-2xs",
                 )}
                 aria-label="Cài đặt"
               >
@@ -375,19 +385,23 @@ export function AppSidebar() {
                 setMobile(false)
               }}
               className={cn(
-                "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-                location.pathname.startsWith("/settings")
-                  ? "border border-[#DCE7E4] bg-white font-semibold text-[#172B29] shadow-2xs"
-                  : "font-medium text-[#647C79] hover:bg-white/60 hover:text-[#172B29]",
+                "group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-[13px] transition-colors",
+                settingsActive
+                  ? "border border-line bg-bg font-semibold text-ink shadow-[0_2px_8px_rgba(35,31,29,0.04)]"
+                  : "font-medium text-muted hover:bg-bg/65 hover:text-ink",
               )}
               aria-label="Cài đặt"
             >
-              <Settings
+              <span
                 className={cn(
-                  "h-3.5 w-3.5 shrink-0",
-                  location.pathname.startsWith("/settings") ? "text-[#087F73]" : "text-[#647C79]",
+                  "pebble-icon-tile flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg ring-1",
+                  settingsActive
+                    ? cn(ICON_TILE_THEMES[2].bg, ICON_TILE_THEMES[2].text, ICON_TILE_THEMES[2].ring)
+                    : "bg-bg/75 text-muted ring-line group-hover:bg-bg group-hover:text-ink",
                 )}
-              />
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </span>
               <span className="flex-1 truncate">Cài đặt</span>
             </button>
           )}

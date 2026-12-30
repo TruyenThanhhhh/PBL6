@@ -43,7 +43,7 @@ export function FlashcardEditorForm({
       className="space-y-3.5"
     >
       <div className="space-y-1.5">
-        <label htmlFor="fc-edit-front" className="block text-xs font-medium text-[#647C79]">
+        <label htmlFor="fc-edit-front" className="block text-xs font-medium text-[#786F68]">
           Mặt trước (Thuật ngữ / Câu hỏi / Từ vựng)
         </label>
         <Textarea
@@ -58,7 +58,7 @@ export function FlashcardEditorForm({
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="fc-edit-back" className="block text-xs font-medium text-[#647C79]">
+        <label htmlFor="fc-edit-back" className="block text-xs font-medium text-[#786F68]">
           Mặt sau (Định nghĩa / Đáp án / Nghĩa)
         </label>
         <Textarea
@@ -73,7 +73,7 @@ export function FlashcardEditorForm({
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="fc-edit-example" className="block text-xs font-medium text-[#647C79]">
+        <label htmlFor="fc-edit-example" className="block text-xs font-medium text-[#786F68]">
           Ví dụ minh họa / Ghi chú thêm (không bắt buộc)
         </label>
         <Textarea
@@ -88,7 +88,7 @@ export function FlashcardEditorForm({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="sm:col-span-2 space-y-1.5">
-          <label htmlFor="fc-edit-doc" className="block text-xs font-medium text-[#647C79]">
+          <label htmlFor="fc-edit-doc" className="block text-xs font-medium text-[#786F68]">
             Tài liệu nguồn liên kết
           </label>
           <Select
@@ -107,7 +107,7 @@ export function FlashcardEditorForm({
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="fc-edit-page" className="block text-xs font-medium text-[#647C79]">
+          <label htmlFor="fc-edit-page" className="block text-xs font-medium text-[#786F68]">
             Số trang
           </label>
           <Input
@@ -121,7 +121,7 @@ export function FlashcardEditorForm({
         </div>
       </div>
 
-      <div className="flex justify-end gap-2 pt-2 border-t border-[#DCE7E4]">
+      <div className="flex justify-end gap-2 pt-2 border-t border-[#EAE2D9]">
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
           Hủy
         </Button>
@@ -129,7 +129,7 @@ export function FlashcardEditorForm({
           type="submit"
           size="sm"
           disabled={!front.trim() || !back.trim()}
-          className="bg-[#087F73] hover:bg-[#076b61] text-white"
+          className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
         >
           {initialCard ? "Lưu thay đổi" : "Thêm vào bộ thẻ"}
         </Button>

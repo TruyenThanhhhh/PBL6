@@ -94,22 +94,22 @@ export function QuizActiveView({
   return (
     <div className="space-y-5">
       {/* Header thanh điều khiển bài làm */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#DCE7E4] pb-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EAE2D9] pb-4">
         <div className="space-y-1">
           <button
             type="button"
             onClick={onBackToList}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#087F73] hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#C8754B] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Danh sách bộ đề</span>
           </button>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold text-[#172B29]">{activeQuiz.title}</h2>
+            <h2 className="text-lg font-bold text-[#231F1D]">{activeQuiz.title}</h2>
             <Badge tone="neutral">{DIFFICULTY_LABEL[activeQuiz.difficulty]}</Badge>
             {activeQuiz.isMock ? <Badge tone="neutral">Mô phỏng</Badge> : null}
           </div>
-          <p className="text-xs text-[#647C79]">
+          <p className="text-xs text-[#786F68]">
             {activeQuiz.questions.length} câu ·{" "}
             {activeQuiz.documentName || "Toàn bộ tài liệu workspace"} ·{" "}
             {attempts.length} lần làm
@@ -123,25 +123,25 @@ export function QuizActiveView({
                 "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
                 secondsLeft !== null && secondsLeft <= 60
                   ? "border-amber-300 bg-amber-50 text-amber-800"
-                  : "border-[#DCE7E4] bg-[#F1F6F5] text-[#172B29]",
+                  : "border-[#EAE2D9] bg-[#F5F0EA] text-[#231F1D]",
               )}
             >
-              <Clock className="h-3.5 w-3.5 text-[#087F73]" />
+              <Clock className="h-3.5 w-3.5 text-[#C8754B]" />
               {secondsLeft !== null
                 ? `Còn ${formatDuration(secondsLeft)}`
                 : formatDuration(elapsedSeconds)}
             </span>
           ) : null}
 
-          <div className="inline-flex rounded-lg border border-[#DCE7E4] bg-[#F1F6F5] p-0.5 text-xs">
+          <div className="inline-flex rounded-lg border border-[#EAE2D9] bg-[#F5F0EA] p-0.5 text-xs">
             <button
               type="button"
               onClick={() => onDisplayModeChange("single")}
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors",
                 displayMode === "single"
-                  ? "bg-white text-[#087F73] shadow-2xs"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-white text-[#C8754B] shadow-2xs"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               Từng câu
@@ -152,8 +152,8 @@ export function QuizActiveView({
               className={cn(
                 "rounded-md px-2.5 py-1 font-medium transition-colors",
                 displayMode === "all"
-                  ? "bg-white text-[#087F73] shadow-2xs"
-                  : "text-[#647C79] hover:text-[#172B29]",
+                  ? "bg-white text-[#C8754B] shadow-2xs"
+                  : "text-[#786F68] hover:text-[#231F1D]",
               )}
             >
               Toàn bộ đề
@@ -176,16 +176,16 @@ export function QuizActiveView({
       {/* Banner kết quả & Ôn tập câu sai sau khi nộp bài */}
       {activeQuiz.submitted ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DCE7E4] bg-[#F0FDFA] p-4 text-[#172B29]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAE2D9] bg-[#F9EBE2] p-4 text-[#231F1D]">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#087F73] text-white">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8754B] text-white">
                 <Check className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-sm font-bold text-[#087F73]">
+                <p className="text-sm font-bold text-[#C8754B]">
                   Kết quả: {correctCount} / {activeQuiz.questions.length} câu đúng ({scorePct}%)
                 </p>
-                <p className="text-xs text-[#647C79]">
+                <p className="text-xs text-[#786F68]">
                   {inspectedAttempt
                     ? `Lần làm lúc ${formatDateTime(inspectedAttempt.submittedAt)}${
                         inspectedAttempt.durationSeconds
@@ -211,7 +211,7 @@ export function QuizActiveView({
               <Button
                 size="sm"
                 leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
-                className="bg-[#087F73] text-white hover:bg-[#076b61]"
+                className="bg-[#C8754B] text-white hover:bg-[#B4623B]"
                 onClick={onRetakeQuiz}
               >
                 Làm lại bộ đề
@@ -220,11 +220,11 @@ export function QuizActiveView({
           </div>
 
           {showAttemptHistory && attempts.length > 0 ? (
-            <div className="rounded-xl border border-[#DCE7E4] bg-white p-4 space-y-2.5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#647C79]">
+            <div className="rounded-xl border border-[#EAE2D9] bg-white p-4 space-y-2.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#786F68]">
                 Lịch sử các lần làm ({attempts.length})
               </h4>
-              <div className="divide-y divide-[#DCE7E4]/70">
+              <div className="divide-y divide-[#EAE2D9]/70">
                 {attempts.map((att, idx) => {
                   const isInspecting = (inspectedAttempt?.id ?? attempts[0]?.id) === att.id
                   return (
@@ -233,18 +233,18 @@ export function QuizActiveView({
                       className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-[#172B29]">
+                        <span className="font-semibold text-[#231F1D]">
                           Lần {attempts.length - idx}
                         </span>
                         <Badge tone={att.percentage >= 70 ? "success" : "neutral"}>
                           {att.score}/{att.total} điểm ({att.percentage}%)
                         </Badge>
                         {att.durationSeconds != null ? (
-                          <span className="text-[#647C79]">
+                          <span className="text-[#786F68]">
                             · {formatDuration(att.durationSeconds)}
                           </span>
                         ) : null}
-                        <span className="text-[#647C79]">
+                        <span className="text-[#786F68]">
                           · {relativeTime(att.submittedAt)}
                         </span>
                       </div>
@@ -300,7 +300,7 @@ export function QuizActiveView({
                   size="sm"
                   loading={isGenerating}
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
-                  className="bg-[#087F73] text-white hover:bg-[#076b61]"
+                  className="bg-[#C8754B] text-white hover:bg-[#B4623B]"
                   onClick={() => onGenerateWeakQuiz(buildWeakTopicsPrompt(wrongQuestions))}
                 >
                   Tạo Quiz mới phần còn yếu
@@ -320,8 +320,8 @@ export function QuizActiveView({
                 className={cn(
                   "rounded-full px-3 py-1 text-xs font-medium border transition-colors",
                   reviewFilter === "all"
-                    ? "border-[#087F73] bg-[#087F73] text-white"
-                    : "border-[#DCE7E4] bg-white text-[#647C79] hover:text-[#172B29]",
+                    ? "border-[#C8754B] bg-[#C8754B] text-white"
+                    : "border-[#EAE2D9] bg-white text-[#786F68] hover:text-[#231F1D]",
                 )}
               >
                 Tất cả câu ({activeQuiz.questions.length})
@@ -336,7 +336,7 @@ export function QuizActiveView({
                   "rounded-full px-3 py-1 text-xs font-medium border transition-colors",
                   reviewFilter === "wrong"
                     ? "border-rose-600 bg-rose-600 text-white"
-                    : "border-[#DCE7E4] bg-white text-rose-700 hover:border-rose-400",
+                    : "border-[#EAE2D9] bg-white text-rose-700 hover:border-rose-400",
                 )}
               >
                 Chỉ câu sai ({wrongQuestions.length})
@@ -355,13 +355,13 @@ export function QuizActiveView({
             const isRight = sel === q.answerIndex
             const isCurrent = displayMode === "single" && idx === safeIdx
 
-            let pillStyle = "border-[#DCE7E4] bg-white text-[#647C79]"
+            let pillStyle = "border-[#EAE2D9] bg-white text-[#786F68]"
             if (activeQuiz.submitted) {
               pillStyle = isRight
                 ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                 : "border-rose-300 bg-rose-50 text-rose-800"
             } else if (isAnswered) {
-              pillStyle = "border-[#087F73]/40 bg-[#E6F3F1] text-[#087F73]"
+              pillStyle = "border-[#C8754B]/40 bg-[#F9EBE2] text-[#C8754B]"
             }
 
             return (
@@ -379,7 +379,7 @@ export function QuizActiveView({
                 className={cn(
                   "h-7 min-w-7 rounded-lg border px-2 text-xs font-semibold transition-all",
                   pillStyle,
-                  isCurrent ? "ring-2 ring-[#087F73] ring-offset-1" : "",
+                  isCurrent ? "ring-2 ring-[#C8754B] ring-offset-1" : "",
                 )}
               >
                 {idx + 1}
@@ -401,7 +401,7 @@ export function QuizActiveView({
             onSelect={(optIdx) => onSelectAnswer(singleQuestion.id, optIdx)}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE7E4] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EAE2D9] pt-4">
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
@@ -426,14 +426,14 @@ export function QuizActiveView({
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="text-xs text-[#647C79]">
+              <span className="text-xs text-[#786F68]">
                 {activeQuiz.submitted
                   ? `Câu ${safeIdx + 1} / ${visibleQuestions.length}`
                   : `Đã chọn ${answeredCount} / ${activeQuiz.questions.length} câu`}
               </span>
               {!activeQuiz.submitted ? (
                 <Button
-                  className="bg-[#087F73] text-white hover:bg-[#076b61]"
+                  className="bg-[#C8754B] text-white hover:bg-[#B4623B]"
                   onClick={onSubmitQuiz}
                 >
                   Nộp bài
@@ -457,14 +457,14 @@ export function QuizActiveView({
           ))}
 
           {!activeQuiz.submitted ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DCE7E4] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EAE2D9] pt-4">
               <Button
-                className="bg-[#087F73] text-white hover:bg-[#076b61]"
+                className="bg-[#C8754B] text-white hover:bg-[#B4623B]"
                 onClick={onSubmitQuiz}
               >
                 Nộp bài
               </Button>
-              <span className="text-xs text-[#647C79]">
+              <span className="text-xs text-[#786F68]">
                 Đã trả lời {answeredCount} / {activeQuiz.questions.length} câu
               </span>
             </div>

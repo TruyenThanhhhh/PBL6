@@ -22,7 +22,18 @@ export async function authorizedFetch(path: string, init?: RequestInit): Promise
   if (!res.ok) {
     if (res.status === 401) clearSession()
     const text = await res.text()
-    throw new Error(text || `HTTP ${res.status}`)
+    let message = text || `HTTP ${res.status}`
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { detail?: unknown }
+        if (parsed && typeof parsed.detail === "string" && parsed.detail.trim()) {
+          message = parsed.detail.trim()
+        }
+      } catch {
+        // Giữ nguyên nội dung text gốc nếu không phải JSON
+      }
+    }
+    throw new Error(message)
   }
   return res
 }

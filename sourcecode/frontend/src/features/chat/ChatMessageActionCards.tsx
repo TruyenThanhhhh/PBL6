@@ -19,14 +19,14 @@ export function ChatMessageActionCards({
       {["create_quiz", "create_flashcards", "create_mindmap", "create_plan"].includes(
         artifact.action_type,
       ) ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#087F73]/30 bg-[#F1F6F5] px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand/30 bg-bg-secondary px-3.5 py-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#087F73]">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
               <GraduationCap className="h-4 w-4 shrink-0" />
               <span className="truncate">{artifact.title || "Học liệu AI"}</span>
             </div>
             {artifact.summary ? (
-              <div className="mt-0.5 text-[11px] text-[#647C79]">{artifact.summary}</div>
+              <div className="mt-0.5 text-[11px] text-muted">{artifact.summary}</div>
             ) : null}
           </div>
           <Button
@@ -40,13 +40,13 @@ export function ChatMessageActionCards({
       ) : null}
 
       {artifact.action_type === "compose_document" && artifact.markdown ? (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#087F73]/30 bg-[#F1F6F5] px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-brand/30 bg-bg-secondary px-3.5 py-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B29]">
-              <FileText className="h-4 w-4 shrink-0 text-[#087F73]" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <FileText className="h-4 w-4 shrink-0 text-brand" />
               <span className="truncate">{artifact.title || "Văn bản đã soạn thảo"}</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-[#647C79]">
+            <div className="mt-0.5 text-[11px] text-muted">
               {artifact.summary || "Xuất trực tiếp ra Word (.docx), PDF hoặc Markdown."}
             </div>
           </div>
@@ -75,13 +75,13 @@ export function ChatMessageActionCards({
       ) : null}
 
       {artifact.action_type === "version_diff" && artifact.markdown ? (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#DCE7E4] bg-[#F1F6F5] px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-line bg-bg-secondary px-3.5 py-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B29]">
-              <GitCompare className="h-4 w-4 shrink-0 text-[#087F73]" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <GitCompare className="h-4 w-4 shrink-0 text-brand" />
               <span className="truncate">{artifact.title}</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-[#647C79]">
+            <div className="mt-0.5 text-[11px] text-muted">
               Tương đồng: {artifact.similarity_percent ?? 100}% · Phát hiện{" "}
               {artifact.total_changes ?? 0} điểm khác biệt
             </div>

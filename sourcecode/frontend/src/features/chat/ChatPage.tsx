@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   createConversationApi,
   deleteConversationApi,
   fetchConversationMessagesPage,
-  fetchSystemStatus,
   renameConversationApi,
-  updateHardwareProfileApi,
 } from "@/services/api"
 import { Button } from "@/components/ui"
 import { getAuthToken } from "@/services/auth-service"
@@ -18,7 +16,6 @@ import type {
   ChatImageAttachment,
   ChatMessage,
   Conversation,
-  HardwareProfileMode,
   ReasoningMode,
 } from "@/types"
 import { ChatComposer } from "./ChatComposer"
@@ -43,6 +40,8 @@ const MESSAGES_PAGE_SIZE = 30
 export function ChatPage() {
   const { conversationId } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const consumedHeroQueryRef = useRef(false)
 
   const conversations = useAppStore((s) => s.conversations)
   const workspaces = useAppStore((s) => s.workspaces)
@@ -67,7 +66,6 @@ export function ChatPage() {
   const setCitationOpen = useAppStore((s) => s.setCitationOpen)
   const setActiveCitation = useAppStore((s) => s.setActiveCitation)
   const status = useAppStore((s) => s.status)
-  const setStatus = useAppStore((s) => s.setStatus)
   const toast = useAppStore((s) => s.toast)
   const webSearchEnabled = useAppStore((s) => s.webSearchEnabled)
   const confirmBeforeExternal = useAppStore((s) => s.confirmBeforeExternal)
@@ -80,7 +78,6 @@ export function ChatPage() {
   const [feedbackMap, setFeedbackMap] = useState<Record<string, "up" | "down">>({})
   const [sourcesOpen, setSourcesOpen] = useState(true)
   const [rightTab, setRightTab] = useState<"citations" | "notes">("citations")
-  const [switchingProfile, setSwitchingProfile] = useState(false)
 
   const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(null)
   const [attachedDocIds, setAttachedDocIds] = useState<string[]>([])
@@ -289,6 +286,17 @@ export function ChatPage() {
     onRenameConversation: handleRenameConversation,
   })
 
+  useEffect(() => {
+    if (consumedHeroQueryRef.current) return
+    const q = searchParams.get("q")?.trim()
+    if (!q) return
+    consumedHeroQueryRef.current = true
+    const next = new URLSearchParams(searchParams)
+    next.delete("q")
+    setSearchParams(next, { replace: true })
+    void sendQuery(q)
+  }, [searchParams, sendQuery, setSearchParams])
+
   const lastMessageId =
     conversation && conversation.messages.length > 0
       ? conversation.messages[conversation.messages.length - 1].id
@@ -490,30 +498,10 @@ export function ChatPage() {
     )
   }
 
-  const handleSwitchHardwareProfile = async (mode: HardwareProfileMode) => {
-    if (switchingProfile) return
-    setSwitchingProfile(true)
-    try {
-      const res = await updateHardwareProfileApi(mode)
-      const fresh = await fetchSystemStatus().catch(() => null)
-      if (fresh) setStatus(fresh)
-      else if (res.hardwareProfile) setStatus({ ...status, hardwareProfile: res.hardwareProfile })
-      toast({
-        title: `Đã chuyển cấu hình: ${res.hardwareProfile?.activeLabel || mode}`,
-        description: res.message,
-        tone: "success",
-      })
-    } catch {
-      toast({ title: "Không thể đổi cấu hình hiệu năng lúc này", tone: "error" })
-    } finally {
-      setSwitchingProfile(false)
-    }
-  }
-
   const citationCount = lastAssistant?.citations.length ?? 0
 
   return (
-    <div className="relative flex h-full w-full min-w-0 overflow-hidden bg-white">
+    <div className="relative flex h-full w-full min-w-0 overflow-hidden bg-bg">
       <ChatSourcesSidePane
         open={sourcesOpen}
         workspaceId={currentWsId}
@@ -529,7 +517,7 @@ export function ChatPage() {
         onClose={() => setSourcesOpen(false)}
       />
 
-      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-bg">
         <ChatHeaderBar
           sourcesOpen={sourcesOpen}
           onOpenSources={() => setSourcesOpen(true)}
@@ -539,9 +527,6 @@ export function ChatPage() {
             void handleRenameConversation(convId, next)
             toast({ title: "Đã đổi tên hội thoại", tone: "success" })
           }}
-          status={status}
-          switchingProfile={switchingProfile}
-          onSwitchHardwareProfile={(mode) => void handleSwitchHardwareProfile(mode)}
           aiMode={aiMode}
           onModeChange={handleModeChange}
           citationOpen={citationOpen}
@@ -553,12 +538,12 @@ export function ChatPage() {
           onOpenDeleteDialog={setDeleteTarget}
         />
 
-        <div className="min-h-0 flex-1 overflow-y-auto bg-white px-4 py-4 md:px-8">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-bg px-4 py-4 md:px-8">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
             {loadingMessages ? (
               <div className="my-auto flex flex-col items-center justify-center py-12 text-center">
-                <div className="flex items-center gap-2 text-xs text-[#647C79]">
-                  <span className="h-2 w-2 animate-ping rounded-full bg-[#087F73]" />
+                <div className="flex items-center gap-2 text-xs text-muted">
+                  <span className="h-2 w-2 animate-ping rounded-full bg-brand" />
                   <span>Đang tải lịch sử trò chuyện...</span>
                 </div>
               </div>

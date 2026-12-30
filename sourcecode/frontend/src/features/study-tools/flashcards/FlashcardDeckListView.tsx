@@ -98,20 +98,20 @@ export function FlashcardDeckListView({
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#172B29]">Flashcards AI</h2>
-          <p className="mt-0.5 text-xs text-[#647C79]">
+          <h2 className="text-lg font-bold text-[#231F1D]">Flashcards AI</h2>
+          <p className="mt-0.5 text-xs text-[#786F68]">
             Quản lý các bộ thẻ ghi nhớ độc lập theo chủ đề, kiểu thẻ và chế độ ôn tập thông minh SRS.
           </p>
         </div>
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F1F6F5] text-[#087F73]">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F5F0EA] text-[#C8754B]">
           <Layers className="h-4.5 w-4.5" />
         </div>
       </div>
 
       {/* Form tạo bộ thẻ mới */}
-      <div className="rounded-2xl border border-[#DCE7E4] bg-[#FBFDFC] p-5 space-y-4">
+      <div className="rounded-2xl border border-[#EAE2D9] bg-[#F5F0EA] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-[#172B29]">Tạo bộ Flashcards mới</h3>
+          <h3 className="text-sm font-bold text-[#231F1D]">Tạo bộ Flashcards mới</h3>
           <Button
             type="button"
             variant="outline"
@@ -127,7 +127,7 @@ export function FlashcardDeckListView({
         <div className="space-y-1.5">
           <label
             htmlFor="fc-focus-input"
-            className="block text-xs font-medium text-[#647C79]"
+            className="block text-xs font-medium text-[#786F68]"
           >
             Chủ đề / Tên bộ thẻ (không bắt buộc)
           </label>
@@ -145,7 +145,7 @@ export function FlashcardDeckListView({
           <div className="space-y-1.5">
             <label
               htmlFor="fc-doc-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Tài liệu nguồn
             </label>
@@ -168,7 +168,7 @@ export function FlashcardDeckListView({
           <div className="space-y-1.5">
             <label
               htmlFor="fc-style-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Kiểu thẻ Flashcard
             </label>
@@ -189,7 +189,7 @@ export function FlashcardDeckListView({
           <div className="space-y-1.5">
             <label
               htmlFor="fc-count-select"
-              className="block text-xs font-medium text-[#647C79]"
+              className="block text-xs font-medium text-[#786F68]"
             >
               Số lượng thẻ
             </label>
@@ -213,7 +213,7 @@ export function FlashcardDeckListView({
             <div className="space-y-1.5">
               <label
                 htmlFor="fc-custom-count-input"
-                className="block text-xs font-medium text-[#647C79]"
+                className="block text-xs font-medium text-[#786F68]"
               >
                 Nhập số thẻ (1–40)
               </label>
@@ -250,7 +250,7 @@ export function FlashcardDeckListView({
             leftIcon={<Sparkles className="h-3.5 w-3.5" />}
             loading={isGenerating}
             onClick={onGenerateDeck}
-            className="bg-[#087F73] hover:bg-[#076b61] text-white"
+            className="bg-[#C8754B] hover:bg-[#B4623B] text-white"
           >
             {isGenerating
               ? `Đang tạo ${effectiveCount} thẻ...`
@@ -262,14 +262,14 @@ export function FlashcardDeckListView({
       {/* Danh sách Bộ thẻ của tôi */}
       <div className="space-y-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-sm font-bold text-[#172B29]">
+          <h3 className="text-sm font-bold text-[#231F1D]">
             Bộ thẻ của tôi ({decks.length})
           </h3>
 
           <div className="flex flex-wrap items-center gap-2">
             {decks.length >= 2 ? (
               <div className="relative w-full sm:w-52">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#647C79]" />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#786F68]" />
                 <Input
                   value={deckSearch}
                   onChange={(e) => onDeckSearchChange(e.target.value)}
@@ -279,7 +279,7 @@ export function FlashcardDeckListView({
               </div>
             ) : null}
 
-            <div className="inline-flex rounded-full border border-[#DCE7E4] bg-white p-0.5 text-xs">
+            <div className="inline-flex rounded-full border border-[#EAE2D9] bg-white p-0.5 text-xs">
               {(
                 [
                   { id: "all", label: `Tất cả (${decks.length})` },
@@ -294,8 +294,8 @@ export function FlashcardDeckListView({
                   className={cn(
                     "rounded-full px-3 py-1 font-medium transition-colors",
                     deckFilter === item.id
-                      ? "bg-[#172B29] text-white"
-                      : "text-[#647C79] hover:text-[#172B29]",
+                      ? "bg-[#231F1D] text-white"
+                      : "text-[#786F68] hover:text-[#231F1D]",
                   )}
                 >
                   {item.label}
@@ -306,11 +306,11 @@ export function FlashcardDeckListView({
         </div>
 
         {decks.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-6 text-center text-xs text-[#647C79]">
+          <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#F5F0EA] px-4 py-6 text-center text-xs text-[#786F68]">
             Chưa có bộ thẻ Flashcards nào trong workspace này. Hãy chọn tài liệu, kiểu thẻ và số lượng ở khung trên để tạo bộ thẻ đầu tiên.
           </p>
         ) : filteredDecks.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#DCE7E4] bg-[#F9FCFB] px-4 py-6 text-center text-xs text-[#647C79]">
+          <p className="rounded-xl border border-dashed border-[#EAE2D9] bg-[#F5F0EA] px-4 py-6 text-center text-xs text-[#786F68]">
             Không có bộ thẻ nào phù hợp bộ lọc hiện tại.
           </p>
         ) : (
@@ -327,12 +327,12 @@ export function FlashcardDeckListView({
               return (
                 <div
                   key={deck.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#DCE7E4] bg-white p-4 transition-all hover:border-[#087F73]/40 hover:shadow-xs space-y-3"
+                  className="flex flex-col justify-between rounded-2xl border border-[#EAE2D9] bg-white p-4 transition-all hover:border-[#C8754B]/40 hover:shadow-xs space-y-3"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
-                        <h4 className="text-sm font-bold text-[#172B29] line-clamp-1">
+                        <h4 className="text-sm font-bold text-[#231F1D] line-clamp-1">
                           {deck.title}
                         </h4>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -355,7 +355,7 @@ export function FlashcardDeckListView({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-[#647C79] hover:text-[#087F73]"
+                          className="h-7 w-7 text-[#786F68] hover:text-[#C8754B]"
                           onClick={() => onOpenRenameDeck(deck)}
                           aria-label={`Đổi tên ${deck.title}`}
                         >
@@ -365,7 +365,7 @@ export function FlashcardDeckListView({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-[#647C79] hover:text-red-600"
+                          className="h-7 w-7 text-[#786F68] hover:text-red-600"
                           onClick={() => onRequestDeleteDeck(deck)}
                           aria-label={`Xóa bộ thẻ ${deck.title}`}
                         >
@@ -374,31 +374,31 @@ export function FlashcardDeckListView({
                       </div>
                     </div>
 
-                    <p className="text-xs text-[#647C79] line-clamp-1">
+                    <p className="text-xs text-[#786F68] line-clamp-1">
                       {total} thẻ · {deck.documentName || "Toàn bộ workspace"}
                     </p>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-[#647C79]">
+                      <div className="flex items-center justify-between text-[11px] text-[#786F68]">
                         <span>
                           Đã nhớ{" "}
-                          <strong className="text-[#172B29]">
+                          <strong className="text-[#231F1D]">
                             {remembered}/{total}
                           </strong>
                         </span>
                         <span>{progressPct}%</span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EAF2F0]">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F9EBE2]">
                         <div
-                          className="h-full rounded-full bg-[#087F73] transition-all"
+                          className="h-full rounded-full bg-[#C8754B] transition-all"
                           style={{ width: `${progressPct}%` }}
                         />
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#DCE7E4]/60">
-                    <span className="text-[11px] text-[#647C79]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EAE2D9]/60">
+                    <span className="text-[11px] text-[#786F68]">
                       {deck.lastStudiedAt
                         ? `Học ${relativeTime(deck.lastStudiedAt)}`
                         : `Tạo ${relativeTime(deck.createdAt)}`}
@@ -415,7 +415,7 @@ export function FlashcardDeckListView({
                       </Button>
                       <Button
                         size="sm"
-                        className="h-8 bg-[#087F73] hover:bg-[#076b61] text-white text-xs"
+                        className="h-8 bg-[#C8754B] hover:bg-[#B4623B] text-white text-xs"
                         onClick={() => onOpenDeckStudy(deck)}
                       >
                         <span>Học ngay</span>
